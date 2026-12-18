@@ -541,11 +541,11 @@ mod tests {
         let dir = temp_dir("prefs");
         let path = dir.join("prefs.json");
         assert_eq!(load_pref_in(&path, "base_url"), None);
-        store_pref_in(&path, "base_url", "https://hunter.tail95ea7b.ts.net").unwrap();
+        store_pref_in(&path, "base_url", "https://your-pc.your-tailnet.ts.net").unwrap();
         store_pref_in(&path, "other", "keep").unwrap();
         assert_eq!(
             load_pref_in(&path, "base_url").as_deref(),
-            Some("https://hunter.tail95ea7b.ts.net")
+            Some("https://your-pc.your-tailnet.ts.net")
         );
         assert_eq!(load_pref_in(&path, "other").as_deref(), Some("keep"));
         store_pref_in(&path, "base_url", "http://100.1.2.3:9120").unwrap();
