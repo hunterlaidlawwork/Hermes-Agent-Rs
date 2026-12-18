@@ -4,6 +4,26 @@ All notable changes to Hermes-Agent-Rs.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-18
+
+### Added
+
+- Spend screen (`token-spend-rs`): costs, savings, burn rate and animated daily/cumulative/savings
+  charts; wired into the Tools rail, phone More sheet and stack hub.
+- ErrFix screen (`errfix-rs`): error list with severity/occurrences, detail pane, Fix/Dry-run
+  buttons and job status; wired into the Tools rail, phone More sheet and stack hub mapping.
+- Dual licence under MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`, `LICENSE` naming both).
+
+### Changed
+
+- Repository renamed `hunterlaidlawwork/Hermes-Agent-Rs` → `Hermes-cli-rs/Hermes-Agent-Rs`
+  (git remote, crate repository URL, CI, docs).
+- Realistic shaded portrait avatars from `bot-avatars-rs` 0.2.0.
+- Hermes Powerkit guard runs once on startup/connect.
+- README: About/Quick start/Install/Requirements/Stack/Tests sections, hero banner, clean
+  screenshots; host-specific `.cargo/config.toml` untracked (example + gitignore).
+- Tests no longer reference a real tailnet hostname.
+
 ## [0.1.2] - 2026-12-18
 
 ### Added

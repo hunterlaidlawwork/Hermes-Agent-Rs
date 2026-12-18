@@ -45,7 +45,7 @@ fn rail_groups() -> [NavGroup; 2] {
                 ("Port", Screen::Port, Icon::Tray),
                 ("Craft Studio", Screen::Craft, Icon::Chip),
                 ("Spend", Screen::Spend, Icon::Gauge),
-        ("Report errors", Screen::ErrFix, Icon::Shield),
+                ("Report errors", Screen::ErrFix, Icon::Shield),
             ],
         ),
     ]
