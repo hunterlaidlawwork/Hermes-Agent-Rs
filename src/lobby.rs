@@ -23,6 +23,7 @@ enum Tab {
     #[default]
     Group,
     Board,
+    Brief,
     Receipts,
 }
 
@@ -260,6 +261,13 @@ fn http(method: &'static str, url: String, token: String, body: Option<Value>, s
             }
             r.send_json(&b.unwrap_or_else(|| json!({})))
         }
+        ("PUT", b) => {
+            let mut r = agent.put(&url);
+            if !tok.is_empty() {
+                r = r.header("X-Lobby-Token", tok);
+            }
+            r.send_json(&b.unwrap_or_else(|| json!({})))
+        }
         _ => return Err(format!("unsupported request {method}")),
     };
     let mut resp = resp.map_err(|e| format!("network: {e}"))?;
@@ -279,6 +287,9 @@ pub(crate) struct State {
     hub_token: String,
     board_url: String,
     board_token: String,
+    // join from anywhere
+    invite_link: String,
+    invite_msg: String,
     // group form
     question: String,
     users: u32,
@@ -294,6 +305,19 @@ pub(crate) struct State {
     ask: Option<Result<AskView, String>>,
     receipts_rx: Option<Answer>,
     receipts: Option<Result<Vec<ReceiptRow>, String>>,
+    // brief / rules panel + scope gate dialog
+    brief_rx: Option<Answer>,
+    brief: Option<Result<Value, String>>,
+    brief_goal: String,
+    brief_deliverables: String,
+    brief_constraints: String,
+    brief_save_rx: Option<Answer>,
+    brief_save_msg: String,
+    scope_open: bool,
+    scope_proposal: String,
+    scope_rationale: String,
+    scope_rx: Option<Answer>,
+    scope_result: Option<Result<Value, String>>,
     // board
     board_rx: Option<Answer>,
     board: Option<Result<Value, String>>,
@@ -311,6 +335,8 @@ impl Default for State {
             hub_token: String::new(),
             board_url: String::new(),
             board_token: String::new(),
+            invite_link: String::new(),
+            invite_msg: String::new(),
             question: String::new(),
             users: 1,
             mode: ProfMode::All,
@@ -324,6 +350,18 @@ impl Default for State {
             ask: None,
             receipts_rx: None,
             receipts: None,
+            brief_rx: None,
+            brief: None,
+            brief_goal: String::new(),
+            brief_deliverables: String::new(),
+            brief_constraints: String::new(),
+            brief_save_rx: None,
+            brief_save_msg: String::new(),
+            scope_open: false,
+            scope_proposal: String::new(),
+            scope_rationale: String::new(),
+            scope_rx: None,
+            scope_result: None,
             board_rx: None,
             board: None,
             post_rx: None,
@@ -332,6 +370,103 @@ impl Default for State {
             idea: String::new(),
         }
     }
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct InviteParts {
+    base: String,
+    token: String,
+}
+
+fn pct_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Parse an invite link carrying the hub URL + token:
+/// `https://host/?token=T`, `https://host/#token=T`, `http://host:8790/?token=T`,
+/// `lobby://join?url=<enc>&token=T`, or a bare `token=T` with `base` supplied by the caller.
+fn parse_invite(raw: &str) -> Option<InviteParts> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if let Some(rest) = t.strip_prefix("lobby://") {
+        let (_, q) = rest.split_once('?').unwrap_or(("", rest));
+        let mut out = InviteParts::default();
+        for pair in q.split(['&', '#']) {
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            match k {
+                "url" | "hub" | "lobby" => out.base = pct_decode(v).trim_end_matches('/').to_string(),
+                "token" => out.token = pct_decode(v),
+                _ => {}
+            }
+        }
+        if out.base.is_empty() {
+            // lobby://host:port/?token=T
+            let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+            if !host.is_empty() {
+                out.base = format!("http://{host}");
+            }
+        }
+        return if out.base.is_empty() { None } else { Some(out) };
+    }
+    let with_scheme = if t.contains("://") { t.to_string() } else { format!("http://{t}") };
+    let (scheme, rest) = with_scheme.split_once("://")?;
+    let cut = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..cut];
+    let tail = &rest[cut..];
+    if authority.is_empty() {
+        return None;
+    }
+    let mut out = InviteParts { base: format!("{scheme}://{authority}"), token: String::new() };
+    if let Some((_, frag_or_query)) = tail.split_once(['?', '#']) {
+        for pair in frag_or_query.split(['&', '#']) {
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            match k {
+                "token" => out.token = pct_decode(v),
+                "url" | "hub" | "lobby" if v.starts_with("http") || v.starts_with("http%3A") => {
+                    out.base = pct_decode(v).trim_end_matches('/').to_string();
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(out)
+}
+
+fn list_of_strings(v: &Value, key: &str) -> Vec<String> {
+    v[key]
+        .as_array()
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).filter(|x| !x.trim().is_empty()).collect())
+        .unwrap_or_default()
+}
+
+fn lines_to_json(s: &str) -> Value {
+    Value::Array(
+        s.lines()
+            .map(|l| l.trim().trim_start_matches(['-', '*']).trim())
+            .filter(|l| !l.is_empty())
+            .map(|l| Value::String(l.to_string()))
+            .collect(),
+    )
+}
+
+fn list_text(v: &Value, key: &str) -> String {
+    list_of_strings(v, key).join("\n")
 }
 
 fn lobby_card<R>(wide: bool, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) {
@@ -366,6 +501,35 @@ impl HermesApp {
             self.lobby.hub_token = powerkit::hub_token_from_env("LOBBY_HUB_TOKEN");
         }
         self.lobby_check_hub();
+        self.lobby_load_brief();
+    }
+
+    fn lobby_load_brief(&mut self) {
+        let (u, t) = (self.lobby_hub("/brief"), self.lobby.hub_token.clone());
+        self.lobby.brief_rx = Some(self.lobby_call("GET", u, t, None, 8));
+    }
+
+    fn lobby_save_brief(&mut self) {
+        let body = json!({
+            "goal": self.lobby.brief_goal.trim(),
+            "deliverables": lines_to_json(&self.lobby.brief_deliverables),
+            "constraints": lines_to_json(&self.lobby.brief_constraints),
+            "author": "host",
+        });
+        let (u, t) = (self.lobby_hub("/brief"), self.lobby.hub_token.clone());
+        self.lobby.brief_save_rx = Some(self.lobby_call("PUT", u, t, Some(body), 12));
+        self.lobby.brief_save_msg = "Saving brief and compiling rules…".into();
+    }
+
+    fn lobby_scope_check(&mut self) {
+        let mut body = json!({"proposal": self.lobby.scope_proposal.trim()});
+        let rat = self.lobby.scope_rationale.trim();
+        if !rat.is_empty() {
+            body["rationale"] = json!(rat);
+        }
+        let (u, t) = (self.lobby_hub("/scope/check"), self.lobby.hub_token.clone());
+        self.lobby.scope_rx = Some(self.lobby_call("POST", u, t, Some(body), 12));
+        self.lobby.scope_result = None;
     }
 
     fn lobby_call(&self, method: &'static str, url: String, token: String, body: Option<Value>, secs: u64) -> Answer {
@@ -413,6 +577,7 @@ impl HermesApp {
     }
 
     fn lobby_poll(&mut self) {
+        let mut reload_brief = false;
         let l = &mut self.lobby;
         if let Some(rx) = &l.health_rx {
             if let Ok(r) = rx.try_recv() {
@@ -426,6 +591,37 @@ impl HermesApp {
                 l.receipts = Some(r.map(|v| parse_receipts(&v)));
             }
         }
+        if let Some(rx) = &l.brief_rx {
+            if let Ok(r) = rx.try_recv() {
+                l.brief_rx = None;
+                if let Ok(v) = &r {
+                    if let Some(b) = v.get("brief").filter(|x| x.is_object()) {
+                        l.brief_goal = s(b, "goal");
+                        l.brief_deliverables = list_text(b, "deliverables");
+                        l.brief_constraints = list_text(b, "constraints");
+                    }
+                }
+                l.brief = Some(r);
+            }
+        }
+        if let Some(rx) = &l.brief_save_rx {
+            if let Ok(r) = rx.try_recv() {
+                l.brief_save_rx = None;
+                match r {
+                    Ok(_) => {
+                        l.brief_save_msg = "Saved. BUILD RULES compiled and served to the room.".into();
+                        reload_brief = true;
+                    }
+                    Err(e) => l.brief_save_msg = format!("Failed: {e}"),
+                }
+            }
+        }
+        if let Some(rx) = &l.scope_rx {
+            if let Ok(r) = rx.try_recv() {
+                l.scope_rx = None;
+                l.scope_result = Some(r);
+            }
+        }
         if let Some(rx) = &l.ask_rx {
             if let Ok(r) = rx.try_recv() {
                 l.ask_rx = None;
@@ -434,6 +630,9 @@ impl HermesApp {
                 let (u, t) = (self.lobby_hub("/api/receipts"), self.lobby.hub_token.clone());
                 self.lobby.receipts_rx = Some(self.lobby_call("GET", u, t, None, 8));
             }
+        }
+        if reload_brief {
+            self.lobby_load_brief();
         }
         let l = &mut self.lobby;
         if let Some(rx) = &l.board_rx {
@@ -469,6 +668,7 @@ impl HermesApp {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut tab, Tab::Group, "Group");
             ui.selectable_value(&mut tab, Tab::Board, "Board");
+            ui.selectable_value(&mut tab, Tab::Brief, "Brief / Rules");
             ui.selectable_value(&mut tab, Tab::Receipts, "Receipts");
         });
         self.lobby.tab = tab;
@@ -476,13 +676,16 @@ impl HermesApp {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match tab {
             Tab::Group => self.lobby_group(ui),
             Tab::Board => self.lobby_board(ui),
+            Tab::Brief => self.lobby_brief(ui),
             Tab::Receipts => self.lobby_receipts(ui),
         });
+        self.lobby_scope_dialog(ui.ctx());
     }
 
     fn lobby_hub_bar(&mut self, ui: &mut egui::Ui) {
         let wide = self.wide;
         let mut recheck = false;
+        let mut use_invite = false;
         lobby_card(wide, ui, |ui| {
             ui.label(RichText::new("Hub (lobby-hub, runs `lobby group ask` on the PC)").color(MUTED).size(13.0));
             ui.add(egui::TextEdit::singleline(&mut self.lobby.hub_url).desired_width(f32::INFINITY).hint_text("http://host:8790"));
@@ -493,6 +696,19 @@ impl HermesApp {
                     .hint_text("hub token (empty if the hub has none)"),
             );
             recheck = lobby_btn(wide, ui, "Check hub").clicked();
+            ui.label(RichText::new("Join from anywhere — paste the invite link (hub URL + token)").color(MUTED).size(13.0));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.lobby.invite_link)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("https://host.ts.net/?token=…  or  http://host:8787/i/CODE"),
+            );
+            ui.horizontal(|ui| {
+                use_invite = lobby_btn(wide, ui, "Use invite").clicked();
+                if !self.lobby.invite_msg.is_empty() {
+                    let c = if self.lobby.invite_msg.starts_with("Failed") { Color32::LIGHT_RED } else { MUTED };
+                    ui.colored_label(c, &self.lobby.invite_msg);
+                }
+            });
             match &self.lobby.health {
                 None if self.lobby.health_rx.is_some() => {
                     ui.label(RichText::new("Checking…").color(MUTED));
@@ -513,8 +729,227 @@ impl HermesApp {
                 }
             }
         });
+        if use_invite {
+            match parse_invite(&self.lobby.invite_link) {
+                Some(p) => {
+                    self.lobby.hub_url = p.base.clone();
+                    if !p.token.is_empty() {
+                        self.lobby.hub_token = p.token.clone();
+                    }
+                    self.lobby.invite_msg = if p.token.is_empty() {
+                        format!("Invite applied (no token in link): {}", p.base)
+                    } else {
+                        format!("Invite applied: {} (token set, hidden)", p.base)
+                    };
+                    recheck = true;
+                }
+                None => self.lobby.invite_msg = "Failed: not an invite link (need URL + ?token=… or #token=…)".into(),
+            }
+        }
         if recheck {
             self.lobby_check_hub();
+            self.lobby_load_brief();
+        }
+    }
+
+    fn rules_lines(ui: &mut egui::Ui, rules: &Value, head: Color32) {
+        for (key, label) in [
+            ("in_scope", "IN SCOPE"),
+            ("out_of_scope", "OUT OF SCOPE"),
+            ("artifacts", "ARTIFACTS"),
+            ("definition_of_done", "DEFINITION OF DONE"),
+            ("conventions", "CONVENTIONS"),
+            ("ownership", "WHO TOUCHES WHAT"),
+        ] {
+            let items = list_of_strings(rules, key);
+            if items.is_empty() {
+                continue;
+            }
+            ui.label(RichText::new(format!("{label} ({})", items.len())).size(14.0).color(ACCENT));
+            for it in items {
+                ui.add(egui::Label::new(RichText::new(format!("• {it}")).color(head)).wrap().selectable(true));
+            }
+            ui.add_space(4.0);
+        }
+    }
+
+    fn lobby_brief(&mut self, ui: &mut egui::Ui) {
+        let wide = self.wide;
+        let head = if wide { D_HEAD } else { Color32::WHITE };
+        self.lobby_hub_bar(ui);
+        let saving = self.lobby.brief_save_rx.is_some();
+        let mut save = false;
+        let mut refresh = false;
+        let mut open_scope = false;
+        lobby_card(wide, ui, |ui| {
+            ui.label(RichText::new("Host brief → BUILD RULES").size(17.0).color(head));
+            ui.label(
+                RichText::new("Goal, deliverables and constraints. Saving compiles explicit BUILD RULES (in/out of scope, artifacts, definition of done, conventions, who touches what) stored on the hub and served to every participant and group prompt.")
+                    .color(MUTED)
+                    .size(12.0),
+            );
+            ui.label(RichText::new("Goal").color(MUTED).size(13.0));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.lobby.brief_goal)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("What this build is"),
+            );
+            ui.label(RichText::new("Deliverables (one per line)").color(MUTED).size(13.0));
+            ui.add(
+                egui::TextEdit::multiline(&mut self.lobby.brief_deliverables)
+                    .desired_rows(4)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("PUT /brief and /rules endpoints\nscope gate rejects unrelated work"),
+            );
+            ui.label(RichText::new("Constraints (one per line — start with No/Do not for out-of-scope rules)").color(MUTED).size(13.0));
+            ui.add(
+                egui::TextEdit::multiline(&mut self.lobby.brief_constraints)
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("No telemetry or analytics\nuse Rust std only\neni touches src/server.rs"),
+            );
+            ui.horizontal_wrapped(|ui| {
+                let can_save = !saving
+                    && (!self.lobby.brief_goal.trim().is_empty()
+                        || !self.lobby.brief_deliverables.trim().is_empty()
+                        || !self.lobby.brief_constraints.trim().is_empty());
+                save = ui.add_enabled_ui(can_save, |ui| lobby_btn(wide, ui, "Save brief")).inner.clicked();
+                refresh = lobby_btn(wide, ui, "Refresh").clicked();
+                open_scope = lobby_btn(wide, ui, "Scope gate…").clicked();
+                if saving {
+                    ui.spinner();
+                }
+            });
+            if !self.lobby.brief_save_msg.is_empty() {
+                let c = if self.lobby.brief_save_msg.starts_with("Failed") { Color32::LIGHT_RED } else { MUTED };
+                ui.colored_label(c, &self.lobby.brief_save_msg);
+            }
+        });
+        if save {
+            self.lobby_save_brief();
+        }
+        if refresh {
+            self.lobby_load_brief();
+        }
+        if open_scope {
+            self.lobby.scope_open = true;
+            self.lobby.scope_result = None;
+        }
+        match &self.lobby.brief {
+            None if self.lobby.brief_rx.is_some() => {
+                ui.label(RichText::new("Loading brief and rules…").color(MUTED));
+            }
+            None => {
+                ui.label(RichText::new("Not loaded. Check the hub above or save a brief.").color(MUTED));
+            }
+            Some(Err(e)) => {
+                ui.colored_label(Color32::LIGHT_RED, format!("Failed: {e}"));
+            }
+            Some(Ok(v)) => {
+                let rules = &v["rules"];
+                if rules.is_object() && !rules.is_null() {
+                    let goal = s(rules, "goal");
+                    let source = s(rules, "source");
+                    lobby_card(wide, ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("BUILD RULES — served to everyone").size(16.0).color(head));
+                            if !source.is_empty() {
+                                ui.label(RichText::new(format!("source: {source}")).color(MUTED).size(12.0));
+                            }
+                        });
+                        if !goal.is_empty() {
+                            ui.label(RichText::new(format!("Goal: {goal}")).color(MUTED));
+                        }
+                        Self::rules_lines(ui, rules, head);
+                    });
+                } else {
+                    lobby_card(wide, ui, |ui| {
+                        ui.label(RichText::new("No build rules yet").size(16.0).color(head));
+                        ui.label(RichText::new("Write a brief above and Save — the hub compiles explicit rules for the room.").color(MUTED));
+                    });
+                }
+            }
+        }
+    }
+
+    fn lobby_scope_dialog(&mut self, ctx: &egui::Context) {
+        if !self.lobby.scope_open {
+            return;
+        }
+        let res = self.lobby.scope_result.clone();
+        let busy = self.lobby.scope_rx.is_some();
+        let wide = self.wide;
+        let mut open = true;
+        let mut check = false;
+        egui::Window::new("Scope gate")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_width(420.0)
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new("Unrelated work is refused. If the check asks how it relates, write the explanation here; it is recorded and checked against the BUILD RULES.")
+                        .color(MUTED)
+                        .size(12.0),
+                );
+                ui.label(RichText::new("Proposal").color(MUTED).size(13.0));
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.lobby.scope_proposal)
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("What do you want to build?"),
+                );
+                ui.label(RichText::new("Explanation — how it relates (needed only after needs_explanation)").color(MUTED).size(13.0));
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.lobby.scope_rationale)
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("It serves the <in_scope rule> because …"),
+                );
+                ui.horizontal(|ui| {
+                    let ok = !busy && !self.lobby.scope_proposal.trim().is_empty();
+                    check = ui.add_enabled_ui(ok, |ui| lobby_btn(wide, ui, "Check scope")).inner.clicked();
+                    if busy {
+                        ui.spinner();
+                    }
+                });
+                if let Some(r) = &res {
+                    match r {
+                        Ok(v) => {
+                            let verdict = s(v, "verdict");
+                            let color = match verdict.as_str() {
+                                "in_scope" => ACCENT,
+                                "needs_explanation" => Color32::from_rgb(255, 190, 90),
+                                _ => Color32::LIGHT_RED,
+                            };
+                            ui.label(RichText::new(format!("Verdict: {verdict}")).color(color).size(16.0));
+                            ui.add(egui::Label::new(RichText::new(s(v, "reason")).color(if self.wide { D_HEAD } else { Color32::WHITE })).wrap().selectable(true));
+                            let recorded = v["recorded"].as_bool().unwrap_or(false);
+                            ui.label(
+                                RichText::new(format!(
+                                    "Explanation recorded: {} · accepted: {}",
+                                    if recorded { "yes" } else { "no" },
+                                    if v["accepted"].as_bool().unwrap_or(false) { "yes" } else { "no" }
+                                ))
+                                .color(MUTED)
+                                .size(12.0),
+                            );
+                            let matched = list_of_strings(v, "matched");
+                            if !matched.is_empty() {
+                                ui.label(RichText::new(format!("Matched rules: {}", matched.join(" · "))).color(MUTED).size(12.0));
+                            }
+                        }
+                        Err(e) => {
+                            ui.colored_label(Color32::LIGHT_RED, format!("Failed: {e}"));
+                        }
+                    }
+                }
+            });
+        if !open {
+            self.lobby.scope_open = false;
+        }
+        if check {
+            self.lobby_scope_check();
         }
     }
 
@@ -970,5 +1405,32 @@ mod tests {
         assert_eq!(event_line(&json!({"kind": "lobby.opened", "data": {}})), "lobby.opened");
         assert_eq!(ago(0.0), "");
         assert!(ago(1.0).ends_with("d ago"));
+    }
+
+    #[test]
+    fn invite_link_parsing() {
+        let p = parse_invite("https://box.ts.net/?token=abc123").unwrap();
+        assert_eq!(p.base, "https://box.ts.net");
+        assert_eq!(p.token, "abc123");
+        let p = parse_invite("https://box.ts.net/#token=tok").unwrap();
+        assert_eq!((p.base.as_str(), p.token.as_str()), ("https://box.ts.net", "tok"));
+        let p = parse_invite("http://box:8790?token=t").unwrap();
+        assert_eq!((p.base.as_str(), p.token.as_str()), ("http://box:8790", "t"));
+        let p = parse_invite("lobby://join?url=http%3A%2F%2Fhost%3A8790&token=zz").unwrap();
+        assert_eq!((p.base.as_str(), p.token.as_str()), ("http://host:8790", "zz"));
+        assert!(parse_invite("").is_none());
+    }
+
+    #[test]
+    fn brief_and_rules_helpers() {
+        let lines = lines_to_json("  - /brief endpoint\n\n  scope gate\n");
+        assert_eq!(lines, json!(["/brief endpoint", "scope gate"]));
+        let rules = json!({"in_scope": ["a", "b"], "out_of_scope": ["No telemetry"], "definition_of_done": ["tests pass"]});
+        assert_eq!(list_text(&rules, "in_scope"), "a\nb");
+        assert_eq!(list_of_strings(&rules, "out_of_scope"), vec!["No telemetry"]);
+        assert_eq!(list_of_strings(&rules, "missing"), Vec::<String>::new());
+        let check = json!({"verdict": "needs_explanation", "reason": "explain", "recorded": false, "accepted": false, "matched": []});
+        assert_eq!(s(&check, "verdict"), "needs_explanation");
+        assert!(!check["recorded"].as_bool().unwrap_or(false));
     }
 }
