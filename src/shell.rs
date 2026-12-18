@@ -5,6 +5,9 @@ use super::*;
 
 /// Rail sections, in official order. "Workspace" is the daily surface; "Tools" is everything
 /// else the app carries. Inbox sits at the foot as Notifications, Settings is the last pin.
+/// Every `Screen` variant is reachable from here: Workspace + Tools + the two bottom pins
+/// (+ `Screen::Chat`, which is the open chat under Chats). `rail_screens` lists them and a
+/// test asserts coverage against `Screen::ALL`.
 fn rail_groups() -> [(&'static str, Vec<(&'static str, Screen, Icon)>); 2] {
     [
         (
@@ -12,6 +15,7 @@ fn rail_groups() -> [(&'static str, Vec<(&'static str, Screen, Icon)>); 2] {
             vec![
                 ("Chats", Screen::Home, Icon::Chat),
                 ("Agents", Screen::Agents, Icon::Agent),
+                ("Multiplayer", Screen::Lobby, Icon::Users),
                 ("Connections", Screen::Connections, Icon::Link),
                 ("Hermes Market", Screen::Market, Icon::Market),
                 ("Library", Screen::Library, Icon::Library),
@@ -39,7 +43,6 @@ fn rail_groups() -> [(&'static str, Vec<(&'static str, Screen, Icon)>); 2] {
                 ("Audit", Screen::Audit, Icon::Shield),
                 ("Platform Dev", Screen::PlatformDev, Icon::Bolt),
                 ("LittleBit", Screen::LittleBit, Icon::Chip),
-                ("Lobby", Screen::Lobby, Icon::Users),
                 ("Powerkit", Screen::Powerkit, Icon::Bolt),
             ],
         ),
@@ -71,10 +74,21 @@ pub(crate) fn more_screens() -> Vec<(&'static str, Screen, Icon)> {
         ("Audit", Screen::Audit, Icon::Shield),
         ("Platform Dev", Screen::PlatformDev, Icon::Bolt),
         ("LittleBit", Screen::LittleBit, Icon::Chip),
-        ("Lobby", Screen::Lobby, Icon::Users),
+        ("Multiplayer", Screen::Lobby, Icon::Users),
         ("Powerkit", Screen::Powerkit, Icon::Bolt),
         ("Settings", Screen::Settings, Icon::Gear),
     ]
+}
+
+/// Every screen the desktop rail reaches, in rail order (groups, then Notifications + Settings
+/// pinned at the foot, then the chat-under-Chats alias). Used by the coverage test.
+#[cfg(test)]
+fn rail_screens() -> Vec<Screen> {
+    let mut out: Vec<Screen> = rail_groups().into_iter().flat_map(|(_, items)| items.into_iter().map(|(_, sc, _)| sc)).collect();
+    out.push(Screen::Inbox); // Notifications pin
+    out.push(Screen::Settings); // Settings pin
+    out.push(Screen::Chat); // open chat under Chats (wide)
+    out
 }
 
 fn section_name(s: Screen) -> &'static str {
@@ -99,7 +113,7 @@ fn section_name(s: Screen) -> &'static str {
         Screen::Audit => "Audit",
         Screen::PlatformDev => "Platform Dev",
         Screen::LittleBit => "LittleBit",
-        Screen::Lobby => "Lobby",
+        Screen::Lobby => "Multiplayer",
         Screen::Powerkit => "Powerkit",
         Screen::Terminal => "Terminal",
         Screen::StackHub => "Stack",
@@ -394,5 +408,42 @@ impl HermesApp {
         if !open {
             self.more_open = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rail_covers_every_screen() {
+        let reached = rail_screens();
+        for sc in Screen::ALL {
+            assert!(reached.contains(&sc), "{sc:?} is not reachable from the desktop rail");
+            assert_eq!(reached.iter().filter(|x| **x == sc).count(), 1, "{sc:?} appears more than once");
+        }
+        assert_eq!(reached.len(), Screen::ALL.len());
+    }
+
+    #[test]
+    fn multiplayer_is_a_workspace_tab() {
+        let groups = rail_groups();
+        let workspace: Vec<(&str, Screen)> = groups[0].1.iter().map(|(l, sc, _)| (*l, *sc)).collect();
+        assert!(workspace.contains(&("Multiplayer", Screen::Lobby)));
+        assert_eq!(workspace[2], ("Multiplayer", Screen::Lobby), "Multiplayer sits right after Chats and Agents");
+        let tools: Vec<Screen> = groups[1].1.iter().map(|(_, sc, _)| *sc).collect();
+        assert!(!tools.contains(&Screen::Lobby), "Lobby is not duplicated under Tools");
+        assert_eq!(section_name(Screen::Lobby), "Multiplayer");
+    }
+
+    #[test]
+    fn phone_more_sheet_covers_every_screen() {
+        // Phone bottom nav carries Home, Agents, Market, Library (see phone_nav_ui).
+        let mut reached: Vec<Screen> = vec![Screen::Home, Screen::Chat, Screen::Agents, Screen::Market, Screen::Library];
+        reached.extend(more_screens().into_iter().map(|(_, sc, _)| sc));
+        for sc in Screen::ALL {
+            assert!(reached.contains(&sc), "{sc:?} is missing from the phone More sheet");
+        }
+        assert!(more_screens().iter().any(|(l, sc, _)| *l == "Multiplayer" && *sc == Screen::Lobby));
     }
 }

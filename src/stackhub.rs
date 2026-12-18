@@ -68,7 +68,7 @@ fn screen_label(sc: Screen) -> &'static str {
     match sc {
         Screen::Powerkit => "Powerkit",
         Screen::LittleBit => "LittleBit",
-        Screen::Lobby => "Lobby",
+        Screen::Lobby => "Multiplayer",
         Screen::Council => "Council",
         Screen::Terminal => "Terminal",
         Screen::Research => "Research",

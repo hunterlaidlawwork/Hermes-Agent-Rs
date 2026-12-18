@@ -641,7 +641,7 @@ struct Approval {
 type Booted = Result<(Client, Receiver<Incoming>), String>;
 type Answer = Receiver<Result<Value, String>>;
 
-#[derive(PartialEq, Clone, Copy)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 enum Screen {
     Home,
     Chat,
@@ -672,6 +672,43 @@ enum Screen {
     ClaudeRef,
     HostExec,
     Privacy,
+}
+
+impl Screen {
+    /// Every screen variant, for nav coverage tests. The compiler cannot enumerate variants, so
+    /// keep this list in sync with the enum (the exhaustive matches in shell.rs catch additions).
+    #[allow(dead_code)]
+    pub(crate) const ALL: [Screen; 29] = [
+        Screen::Home,
+        Screen::Chat,
+        Screen::Settings,
+        Screen::Skills,
+        Screen::Plugins,
+        Screen::Files,
+        Screen::Kanban,
+        Screen::Connections,
+        Screen::Commands,
+        Screen::Agents,
+        Screen::Market,
+        Screen::Routines,
+        Screen::Inbox,
+        Screen::Library,
+        Screen::Messaging,
+        Screen::Center,
+        Screen::Council,
+        Screen::Research,
+        Screen::Audit,
+        Screen::PlatformDev,
+        Screen::LittleBit,
+        Screen::Lobby,
+        Screen::Powerkit,
+        Screen::Terminal,
+        Screen::StackHub,
+        Screen::OneStack,
+        Screen::ClaudeRef,
+        Screen::HostExec,
+        Screen::Privacy,
+    ];
 }
 
 #[derive(PartialEq, Clone, Copy)]

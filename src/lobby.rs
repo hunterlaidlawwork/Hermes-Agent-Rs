@@ -15,14 +15,16 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const HUB_PORT: u16 = 8790; // lobby-hub default
 const BOARD_PORT: u16 = 8787; // `lobby up` default
+const LOBBY_BIN: &str = "lobby";
 const MAX_QUESTION: usize = 4000; // lobby-hub validate.rs MAX_QUESTION_CHARS
 const EFFORTS: [&str; 4] = ["auto", "low", "medium", "high"]; // lobby-hub validate.rs EFFORTS
 
 #[derive(PartialEq, Clone, Copy, Default)]
 enum Tab {
     #[default]
-    Group,
+    Host,
     Board,
+    Group,
     Brief,
     Receipts,
 }
@@ -342,6 +344,26 @@ pub(crate) struct State {
     planner_on: bool,
     brain_on: bool,
     auto_on: bool,
+    // host: start `lobby up` from the app + join a running lobby
+    host_repo: String,
+    host_goal: String,
+    host_verify: String,
+    host_name: String,
+    host_port: String,
+    host_msg: String,
+    host_log: String,
+    /// Locally spawned child (desktop). Phone keeps only the pid from the gateway shell.
+    host_child: Option<std::process::Child>,
+    host_pid: Option<u32>,
+    host_sh_rx: Option<Answer>,
+    host_probe_rx: Option<Answer>,
+    host_probe: Option<Result<Value, String>>,
+    host_probed_at: Option<Instant>,
+    join_url: String,
+    join_invite: String,
+    join_name: String,
+    join_msg: String,
+    join_rx: Option<Answer>,
 }
 
 impl Default for State {
@@ -391,6 +413,24 @@ impl Default for State {
             planner_on: true,
             brain_on: true,
             auto_on: true,
+            host_repo: String::new(),
+            host_goal: String::new(),
+            host_verify: String::new(),
+            host_name: "lobby".into(),
+            host_port: BOARD_PORT.to_string(),
+            host_msg: String::new(),
+            host_log: String::new(),
+            host_child: None,
+            host_pid: None,
+            host_sh_rx: None,
+            host_probe_rx: None,
+            host_probe: None,
+            host_probed_at: None,
+            join_url: String::new(),
+            join_invite: String::new(),
+            join_name: String::new(),
+            join_msg: String::new(),
+            join_rx: None,
         }
     }
 }
@@ -511,6 +551,184 @@ fn lobby_btn(wide: bool, ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(egui::Button::new(text).min_size(egui::vec2(88.0, h)))
 }
 
+// ── host: `lobby up` argv + local/gateway process handling ───────────────────────────────────
+
+/// Port from the Host form: blank keeps the CLI default 8787; anything else must fit a port.
+fn host_port_num(text: &str) -> Result<u16, String> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Ok(BOARD_PORT);
+    }
+    match t.parse::<u16>() {
+        Ok(p) if p >= 1 => Ok(p),
+        _ => Err(format!("port must be 1..65535 (got {t})")),
+    }
+}
+
+/// `lobby up --repo .. --goal .. --verify .. --name .. --port ..` — every flag is passed so the
+/// command shown in the hint is exactly what runs. Blank name falls back to the CLI default.
+fn host_argv(repo: &str, goal: &str, verify: &str, name: &str, port: u16) -> Vec<String> {
+    let name = name.trim();
+    vec![
+        "up".into(),
+        "--repo".into(),
+        repo.trim().into(),
+        "--goal".into(),
+        goal.trim().into(),
+        "--verify".into(),
+        verify.trim().into(),
+        "--name".into(),
+        if name.is_empty() { "lobby".into() } else { name.to_string() },
+        "--port".into(),
+        port.to_string(),
+    ]
+}
+
+/// One shell word: plain tokens stay bare, anything with spaces/quotes gets POSIX single quotes.
+fn shell_word(s: &str) -> String {
+    let plain = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:@=,+~".contains(c));
+    if plain {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+fn host_cmd(argv: &[String]) -> String {
+    let mut out = LOBBY_BIN.to_string();
+    for a in argv {
+        out.push(' ');
+        out.push_str(&shell_word(a));
+    }
+    out
+}
+
+/// The copy-paste steps shown in the Host section, with the real URL filled in.
+fn host_hint(argv: &[String], url: &str) -> Vec<String> {
+    let u = url.trim().trim_end_matches('/');
+    let u = if u.is_empty() { "http://127.0.0.1:8787" } else { u };
+    vec![
+        host_cmd(argv),
+        format!("lobby plan --lobby {u} --token <host token>"),
+        format!("lobby invite --lobby {u} --token <token>"),
+        format!("lobby join --lobby {u} --name NAME"),
+        format!("lobby work --lobby {u} --token <member token> --bot NAME-1"),
+        format!("lobby status --lobby {u}"),
+    ]
+}
+
+/// Invite code from `http://host:8787/i/CODE`, a bare code, or `?code=CODE` in a link.
+fn invite_code(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if let Some(pos) = t.find("/i/") {
+        let code = t[pos + 3..].split(['/', '?', '#']).next().unwrap_or("").trim();
+        return if code.is_empty() { None } else { Some(code.to_string()) };
+    }
+    if let Some(rest) = t.split("code=").nth(1) {
+        let code = rest.split(['&', '#', '/']).next().unwrap_or("").trim();
+        return if code.is_empty() { None } else { Some(code.to_string()) };
+    }
+    if t.contains("://") || t.contains('/') || t.contains(' ') {
+        return None; // a URL without a code is not a code
+    }
+    Some(t.to_string())
+}
+
+/// Log for a locally started `lobby up` (0600: the CLI prints the host token on stdout).
+fn host_log_path(port: u16) -> Option<std::path::PathBuf> {
+    home_dir().map(|h| h.join(format!(".lobby/ui-host-{port}.log")))
+}
+
+fn open_host_log(port: u16) -> std::io::Result<std::fs::File> {
+    let path = host_log_path(port).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no home directory"))?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut oo = std::fs::OpenOptions::new();
+    oo.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        oo.mode(0o600);
+    }
+    oo.open(&path)
+}
+
+/// Spawn `lobby up` detached on this machine (never on the UI thread). `lobby` first, then
+/// `~/.local/bin/lobby` when it is not on PATH.
+fn start_host_local(argv: &[String], port: u16) -> Result<std::process::Child, String> {
+    let spawn = |bin: &std::path::Path| -> Result<std::process::Child, std::io::Error> {
+        let log = open_host_log(port)?;
+        let log2 = log.try_clone()?;
+        std::process::Command::new(bin)
+            .args(argv)
+            .stdin(std::process::Stdio::null())
+            .stdout(log)
+            .stderr(log2)
+            .spawn()
+    };
+    match spawn(std::path::Path::new(LOBBY_BIN)) {
+        Ok(c) => Ok(c),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let alt = home_dir().map(|h| h.join(".local/bin").join(LOBBY_BIN)).ok_or_else(|| format!("{LOBBY_BIN} is not installed on this machine ({e})"))?;
+            spawn(&alt).map_err(|e2| format!("{LOBBY_BIN} is not installed on this machine ({e2})"))
+        }
+        Err(e) => Err(format!("{LOBBY_BIN}: {e}")),
+    }
+}
+
+/// Last lines of the local `lobby up` log, minus anything with a token in it.
+fn host_log_tail(port: u16) -> String {
+    let Some(p) = host_log_path(port) else { return String::new() };
+    let Ok(t) = std::fs::read_to_string(p) else { return String::new() };
+    let lines: Vec<&str> = t.lines().filter(|l| !l.trim().is_empty() && !l.to_lowercase().contains("token")).collect();
+    let start = lines.len().saturating_sub(8);
+    lines[start..].join("\n")
+}
+
+/// `~/x` -> `<home>/x` for the local process (a spawned Command does not expand `~`).
+fn expand_home(p: &str) -> String {
+    if let Some(rest) = p.strip_prefix("~/") {
+        if let Some(h) = home_dir() {
+            return h.join(rest).to_string_lossy().into_owned();
+        }
+    }
+    if p == "~" {
+        if let Some(h) = home_dir() {
+            return h.to_string_lossy().into_owned();
+        }
+    }
+    p.to_string()
+}
+
+/// Status probe: `GET <lobby>/health` when a build serves it, else `GET /api/state`.
+/// lobby-multiplayer-rs has no `/health` route; `/api/state` is its real readiness endpoint.
+fn probe_lobby(base: &str) -> Result<Value, String> {
+    let base = base.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err("no lobby URL".into());
+    }
+    match http("GET", format!("{base}/health"), String::new(), None, 3) {
+        Ok(v) => Ok(v),
+        Err(e) => http("GET", format!("{base}/api/state"), String::new(), None, 5).map_err(|e2| format!("{e} / state: {e2}")),
+    }
+}
+
+/// One-line status from a probe answer.
+fn probe_line(v: &Value) -> String {
+    let lob = &v["lobby"];
+    if lob.is_object() && !s(lob, "name").is_empty() {
+        let tasks = v["tasks"].as_array().map(|a| a.len()).unwrap_or(0);
+        let members = v["members"].as_array().map(|a| a.len()).unwrap_or(0);
+        format!("Running — {} · {} tasks · {} members", s(lob, "name"), tasks, members)
+    } else {
+        "Running — /health ok".into()
+    }
+}
+
 impl HermesApp {
     /// Called each time the user navigates to this screen: kick off loads here.
     pub(crate) fn lobby_open(&mut self) {
@@ -523,9 +741,150 @@ impl HermesApp {
         if self.lobby.hub_token.trim().is_empty() {
             self.lobby.hub_token = powerkit::hub_token_from_env("LOBBY_HUB_TOKEN");
         }
+        if self.lobby.join_url.is_empty() {
+            self.lobby.join_url = self.lobby.board_url.clone();
+        }
+        self.lobby_probe_now();
         self.lobby_check_hub();
         self.lobby_load_brief();
         self.lobby_load_toggles();
+    }
+
+    /// Ask the lobby board (or /health) whether it is up. Never blocks the UI thread.
+    fn lobby_probe_now(&mut self) {
+        let base = self.lobby.board_url.trim().trim_end_matches('/').to_string();
+        if base.is_empty() || self.lobby.host_probe_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(probe_lobby(&base));
+            ctx.request_repaint();
+        });
+        self.lobby.host_probe_rx = Some(rx);
+        self.lobby.host_probed_at = Some(Instant::now());
+    }
+
+    /// Start `lobby up` from the Host form: desktop spawns it detached, phone runs it on the
+    /// gateway host through shell.exec (backgrounded, pid echoed back for Stop).
+    fn lobby_host_start(&mut self) {
+        if self.lobby.host_sh_rx.is_some() {
+            return;
+        }
+        let repo = self.lobby.host_repo.trim().to_string();
+        if repo.is_empty() {
+            self.lobby.host_msg = "Failed: repo path is required".into();
+            return;
+        }
+        let port = match host_port_num(&self.lobby.host_port) {
+            Ok(p) => p,
+            Err(e) => {
+                self.lobby.host_msg = format!("Failed: {e}");
+                return;
+            }
+        };
+        let port_text = port.to_string();
+        // The board's URL follows the port the user chose; keep the host if one was typed.
+        let base = self.lobby.board_url.trim().trim_end_matches('/').to_string();
+        let host = if base.is_empty() { host_of(&self.settings.base_url) } else { host_of(&base) };
+        let host = if host.is_empty() { "127.0.0.1".into() } else { host };
+        self.lobby.board_url = format!("http://{host}:{port_text}");
+        self.lobby.join_url = self.lobby.board_url.clone();
+        self.lobby.host_log.clear();
+
+        if cfg!(target_os = "android") {
+            if self.conn != Conn::On || self.client.is_none() {
+                self.lobby.host_msg = "Failed: not connected — connect to the gateway first.".into();
+                return;
+            }
+            let sid = match self.util_sid.clone() {
+                Some(sid) => sid,
+                None => {
+                    if self.util_rx.is_none() {
+                        if let Some(c) = &self.client {
+                            self.util_rx = Some(c.call("session.create", json!({})));
+                        }
+                    }
+                    self.lobby.host_msg = "Failed: waiting for a gateway session — tap Start again when it is ready.".into();
+                    return;
+                }
+            };
+            let argv = host_argv(&repo, &self.lobby.host_goal, &self.lobby.host_verify, &self.lobby.host_name, port);
+            let cmd = format!(
+                "umask 077; mkdir -p ~/.lobby; nohup {} > ~/.lobby/ui-host-{port_text}.log 2>&1 & echo $!",
+                host_cmd(&argv)
+            );
+            if let Some(c) = &self.client {
+                self.lobby.host_sh_rx = Some(c.call("shell.exec", json!({"session_id": sid, "command": cmd})));
+                self.lobby.host_msg = format!("Starting lobby on the PC (port {port_text})…");
+            }
+            return;
+        }
+
+        let argv = host_argv(&expand_home(&repo), &self.lobby.host_goal, &self.lobby.host_verify, &self.lobby.host_name, port);
+        match start_host_local(&argv, port) {
+            Ok(child) => {
+                self.lobby.host_pid = Some(child.id());
+                self.lobby.host_child = Some(child);
+                self.lobby.host_msg = format!("Starting lobby on port {port_text} (pid {})…", self.lobby.host_pid.unwrap_or(0));
+                self.lobby.host_probe = None;
+                self.lobby.host_probed_at = None;
+                self.lobby_probe_now();
+            }
+            Err(e) => self.lobby.host_msg = format!("Failed: {e}"),
+        }
+    }
+
+    /// Stop the lobby this screen started.
+    fn lobby_host_stop(&mut self) {
+        if let Some(mut c) = self.lobby.host_child.take() {
+            let pid = c.id();
+            let _ = c.kill();
+            let _ = c.wait();
+            self.lobby.host_pid = None;
+            self.lobby.host_msg = format!("Stopped lobby (pid {pid})");
+            self.lobby.host_probe = None;
+            return;
+        }
+        if let Some(pid) = self.lobby.host_pid {
+            if cfg!(target_os = "android") {
+                let (Some(c), Some(sid)) = (&self.client, self.util_sid.clone()) else {
+                    self.lobby.host_msg = "Failed: not connected — connect to the gateway first.".into();
+                    return;
+                };
+                self.lobby.host_pid = None;
+                self.lobby.host_sh_rx = Some(c.call("shell.exec", json!({"session_id": sid, "command": format!("kill {pid}")})));
+                self.lobby.host_msg = format!("Stopping lobby pid {pid} on the PC…");
+                return;
+            }
+            self.lobby.host_msg = format!("Failed: lobby pid {pid} was not started here — stop it where it runs.");
+            return;
+        }
+        self.lobby.host_msg = "No lobby started from this screen — nothing to stop.".into();
+    }
+
+    /// Join a lobby: redeem an invite code/link or plain join to get a member token, save it into
+    /// the Board token field and load the board.
+    fn lobby_join(&mut self) {
+        if self.lobby.join_rx.is_some() {
+            return;
+        }
+        let base = if !self.lobby.join_url.trim().is_empty() { self.lobby.join_url.trim() } else { self.lobby.board_url.trim() };
+        let base = base.trim_end_matches('/').to_string();
+        if base.is_empty() {
+            self.lobby.join_msg = "Failed: lobby URL is required (http://host:8787)".into();
+            return;
+        }
+        let name = self.lobby.join_name.trim().to_string();
+        let code = invite_code(&self.lobby.join_invite);
+        let (path, body) = match &code {
+            Some(c) => ("/api/invite/redeem", json!({"code": c, "name": name})),
+            None => ("/api/join", json!({"name": name})),
+        };
+        let url = format!("{base}{path}");
+        self.lobby.join_rx = Some(self.lobby_call("POST", url, String::new(), Some(body), 12));
+        self.lobby.join_msg = if code.is_some() { "Redeeming invite…".into() } else { "Joining…".into() };
     }
 
     /// `GET /api/toggles` -> (planner, brain, auto_mode); a missing field stays ON (the default).
@@ -733,33 +1092,255 @@ impl HermesApp {
         if reload_toggles {
             self.lobby_load_toggles();
         }
+        // ── host: local child liveness, gateway shell answer, status probe, join answer ──
+        let mut want_probe = false;
+        if let Some(c) = &mut self.lobby.host_child {
+            if let Ok(Some(st)) = c.try_wait() {
+                let port = host_port_num(&self.lobby.host_port).unwrap_or(BOARD_PORT);
+                self.lobby.host_child = None;
+                self.lobby.host_pid = None;
+                self.lobby.host_msg = format!(
+                    "lobby up exited ({})",
+                    st.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into())
+                );
+                self.lobby.host_log = host_log_tail(port);
+                self.lobby.host_probe = None;
+            }
+        }
+        if let Some(rx) = &self.lobby.host_sh_rx {
+            if let Ok(r) = rx.try_recv() {
+                self.lobby.host_sh_rx = None;
+                match r {
+                    Ok(v) => {
+                        let code = v["code"].as_i64().unwrap_or(0);
+                        if code != 0 {
+                            let err = text_of(&v["stderr"]);
+                            self.lobby.host_msg = format!("Failed: lobby up on the PC exited {code}: {}", err.trim());
+                        } else {
+                            let pid = text_of(&v["stdout"]).trim().parse::<u32>().ok();
+                            self.lobby.host_pid = pid;
+                            self.lobby.host_msg = match pid {
+                                Some(p) => format!("lobby up started on the PC (pid {p})"),
+                                None => "lobby up started on the PC".into(),
+                            };
+                            want_probe = true;
+                        }
+                    }
+                    Err(e) => self.lobby.host_msg = format!("Failed: shell.exec: {e}"),
+                }
+            }
+        }
+        if let Some(rx) = &self.lobby.host_probe_rx {
+            if let Ok(r) = rx.try_recv() {
+                self.lobby.host_probe_rx = None;
+                self.lobby.host_probe = Some(r);
+                self.lobby.host_probed_at = Some(Instant::now());
+            }
+        }
+        if let Some(rx) = &self.lobby.join_rx {
+            if let Ok(r) = rx.try_recv() {
+                self.lobby.join_rx = None;
+                match r {
+                    Ok(v) => {
+                        let tok = s(&v, "token");
+                        let name = s(&v["lobby"], "name");
+                        let base = if !self.lobby.join_url.trim().is_empty() {
+                            self.lobby.join_url.trim().trim_end_matches('/').to_string()
+                        } else {
+                            self.lobby.board_url.trim().trim_end_matches('/').to_string()
+                        };
+                        self.lobby.board_url = base;
+                        if !tok.is_empty() {
+                            self.lobby.board_token = tok;
+                        }
+                        self.lobby.join_msg = format!(
+                            "Joined {} (member token saved).",
+                            if name.is_empty() { "lobby".to_string() } else { name }
+                        );
+                        self.lobby.board = None;
+                        want_probe = true;
+                    }
+                    Err(e) => self.lobby.join_msg = format!("Failed: {e}"),
+                }
+            }
+        }
+        if want_probe {
+            self.lobby_probe_now();
+            self.lobby_load_board();
+            self.lobby_load_toggles();
+        }
+        // While a lobby started here is alive, re-probe /health every 3 s so the status is live.
+        let running = self.lobby.host_child.is_some() || self.lobby.host_pid.is_some();
+        let due = self.lobby.host_probed_at.map(|t| t.elapsed() >= Duration::from_secs(3)).unwrap_or(true);
+        if running && due && self.lobby.host_probe_rx.is_none() {
+            self.lobby_probe_now();
+        }
     }
 
     pub(crate) fn lobby_ui(&mut self, ui: &mut egui::Ui) {
-        if self.header(ui, "Lobby") {
+        if self.header(ui, "Multiplayer") {
             return;
         }
         self.lobby_poll();
         if self.lobby.ask_rx.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(500)); // elapsed counter
         }
+        if self.lobby.host_child.is_some() || self.lobby.host_pid.is_some() || self.lobby.host_probe_rx.is_some() || self.lobby.join_rx.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(700)); // live status
+        }
         self.status_line(ui);
         let mut tab = self.lobby.tab;
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut tab, Tab::Group, "Group");
+            ui.selectable_value(&mut tab, Tab::Host, "Host / Join");
             ui.selectable_value(&mut tab, Tab::Board, "Board");
+            ui.selectable_value(&mut tab, Tab::Group, "Group");
             ui.selectable_value(&mut tab, Tab::Brief, "Brief / Rules");
             ui.selectable_value(&mut tab, Tab::Receipts, "Receipts");
         });
         self.lobby.tab = tab;
         ui.separator();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match tab {
+            Tab::Host => self.lobby_host(ui),
             Tab::Group => self.lobby_group(ui),
             Tab::Board => self.lobby_board(ui),
             Tab::Brief => self.lobby_brief(ui),
             Tab::Receipts => self.lobby_receipts(ui),
         });
         self.lobby_scope_dialog(ui.ctx());
+    }
+
+    /// Host / Join tab: start `lobby up` with the real flags, stop it, poll status, and join.
+    fn lobby_host(&mut self, ui: &mut egui::Ui) {
+        let wide = self.wide;
+        let head = if wide { D_HEAD } else { Color32::WHITE };
+        let busy = self.lobby.host_sh_rx.is_some();
+        let running = self.lobby.host_child.is_some() || self.lobby.host_pid.is_some();
+        let mut start = false;
+        let mut stop = false;
+        let mut check = false;
+        lobby_card(wide, ui, |ui| {
+            ui.label(RichText::new("Host a lobby — `lobby up`").size(17.0).color(head));
+            ui.label(
+                RichText::new("Runs on this machine (desktop) or on the PC through the gateway (phone). Repo path must be a clean git checkout; merges land there.")
+                    .color(MUTED)
+                    .size(12.0),
+            );
+            ui.label(RichText::new("Repo path").color(MUTED).size(13.0));
+            ui.add(egui::TextEdit::singleline(&mut self.lobby.host_repo).desired_width(f32::INFINITY).hint_text("~/projects/my-app"));
+            ui.label(RichText::new("Goal").color(MUTED).size(13.0));
+            ui.add(egui::TextEdit::singleline(&mut self.lobby.host_goal).desired_width(f32::INFINITY).hint_text("What the room should build"));
+            ui.label(RichText::new("Verify command").color(MUTED).size(13.0));
+            ui.add(egui::TextEdit::singleline(&mut self.lobby.host_verify).desired_width(f32::INFINITY).hint_text("cargo test --lib"));
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Name:");
+                ui.add(egui::TextEdit::singleline(&mut self.lobby.host_name).desired_width(140.0).hint_text("lobby"));
+                ui.label("Port:");
+                ui.add(egui::TextEdit::singleline(&mut self.lobby.host_port).desired_width(70.0).hint_text("8787"));
+            });
+            ui.horizontal_wrapped(|ui| {
+                let can_start = !busy && !self.lobby.host_repo.trim().is_empty();
+                start = ui.add_enabled_ui(can_start, |ui| lobby_btn(wide, ui, "Start lobby")).inner.clicked();
+                stop = ui.add_enabled_ui(running || busy, |ui| lobby_btn(wide, ui, "Stop lobby")).inner.clicked();
+                check = lobby_btn(wide, ui, "Check status").clicked();
+                if busy || self.lobby.host_probe_rx.is_some() {
+                    ui.spinner();
+                }
+            });
+            if !self.lobby.host_msg.is_empty() {
+                let c = if self.lobby.host_msg.starts_with("Failed") { Color32::LIGHT_RED } else { MUTED };
+                ui.colored_label(c, &self.lobby.host_msg);
+            }
+            match &self.lobby.host_probe {
+                None if self.lobby.host_probe_rx.is_some() => {
+                    ui.label(RichText::new("Checking status…").color(MUTED));
+                }
+                None => {
+                    ui.label(RichText::new("Status not checked yet — Check status probes /health, then /api/state.").color(MUTED));
+                }
+                Some(Ok(v)) => {
+                    let mut line = probe_line(v);
+                    if let Some(pid) = self.lobby.host_pid {
+                        line.push_str(&format!(" · pid {pid}"));
+                    }
+                    ui.colored_label(ACCENT, line);
+                }
+                Some(Err(e)) => {
+                    ui.colored_label(Color32::LIGHT_RED, format!("Not reachable: {e}"));
+                }
+            }
+        });
+        if !self.lobby.host_log.is_empty() {
+            let log = self.lobby.host_log.clone();
+            lobby_card(wide, ui, |ui| {
+                ui.label(RichText::new("lobby up output").size(15.0).color(head));
+                ui.add(egui::Label::new(RichText::new(log).color(MUTED).size(12.0).family(FontFamily::Monospace)).wrap().selectable(true));
+            });
+        }
+        let port = host_port_num(&self.lobby.host_port).unwrap_or(BOARD_PORT);
+        let argv = host_argv(&self.lobby.host_repo, &self.lobby.host_goal, &self.lobby.host_verify, &self.lobby.host_name, port);
+        let hints = host_hint(&argv, &self.lobby.board_url);
+        lobby_card(wide, ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("How to start").size(16.0).color(head));
+                if ui.small_button("Copy").clicked() {
+                    ui.ctx().copy_text(hints.join("\n"));
+                }
+            });
+            ui.label(
+                RichText::new("Start lobby runs the first line. The host token is written to ~/.lobby/server/host.token by the CLI; plan/invite/brief need it.")
+                    .color(MUTED)
+                    .size(12.0),
+            );
+            for l in &hints {
+                ui.add(egui::Label::new(RichText::new(l).color(head).size(12.5).family(FontFamily::Monospace)).wrap().selectable(true));
+            }
+        });
+        let join_busy = self.lobby.join_rx.is_some();
+        let mut join = false;
+        lobby_card(wide, ui, |ui| {
+            ui.label(RichText::new("Join a lobby").size(17.0).color(head));
+            ui.label(
+                RichText::new("Lobby URL plus an invite link/code — or leave the invite empty to join by name. Join saves the member token into the Board tab and loads the board.")
+                    .color(MUTED)
+                    .size(12.0),
+            );
+            ui.label(RichText::new("Lobby URL").color(MUTED).size(13.0));
+            ui.add(egui::TextEdit::singleline(&mut self.lobby.join_url).desired_width(f32::INFINITY).hint_text("http://host:8787"));
+            ui.label(RichText::new("Invite link or code (optional)").color(MUTED).size(13.0));
+            ui.add(egui::TextEdit::singleline(&mut self.lobby.join_invite).desired_width(f32::INFINITY).hint_text("http://host:8787/i/CODE — or CODE"));
+            ui.label(RichText::new("Name").color(MUTED).size(13.0));
+            ui.add(egui::TextEdit::singleline(&mut self.lobby.join_name).desired_width(f32::INFINITY).hint_text("your name"));
+            ui.horizontal_wrapped(|ui| {
+                let can_join = !join_busy && !self.lobby.join_url.trim().is_empty();
+                join = ui.add_enabled_ui(can_join, |ui| lobby_btn(wide, ui, "Join lobby")).inner.clicked();
+                if join_busy {
+                    ui.spinner();
+                }
+                if !self.lobby.join_msg.is_empty() {
+                    let c = if self.lobby.join_msg.starts_with("Failed") { Color32::LIGHT_RED } else { MUTED };
+                    ui.colored_label(c, &self.lobby.join_msg);
+                }
+            });
+            ui.label(RichText::new("Member token (set by Join; paste one to skip)").color(MUTED).size(13.0));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.lobby.board_token)
+                    .password(true)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("member token"),
+            );
+        });
+        if start {
+            self.lobby_host_start();
+        }
+        if stop {
+            self.lobby_host_stop();
+        }
+        if check {
+            self.lobby_probe_now();
+        }
+        if join {
+            self.lobby_join();
+        }
     }
 
     fn lobby_hub_bar(&mut self, ui: &mut egui::Ui) {
@@ -1569,5 +2150,63 @@ mod tests {
         let check = json!({"verdict": "needs_explanation", "reason": "explain", "recorded": false, "accepted": false, "matched": []});
         assert_eq!(s(&check, "verdict"), "needs_explanation");
         assert!(!check["recorded"].as_bool().unwrap_or(false));
+    }
+
+    #[test]
+    fn host_argv_is_exact() {
+        let a = host_argv("~/projects/app", "ship it", "cargo test --lib", "game", 8787);
+        assert_eq!(
+            a,
+            vec![
+                "up", "--repo", "~/projects/app", "--goal", "ship it", "--verify", "cargo test --lib", "--name", "game", "--port", "8787"
+            ]
+        );
+        // blank name falls back to the CLI default; blank goal/verify still pass an empty value
+        let b = host_argv(" /tmp/r ", "", "", "  ", 9000);
+        assert_eq!(b, vec!["up", "--repo", "/tmp/r", "--goal", "", "--verify", "", "--name", "lobby", "--port", "9000"]);
+    }
+
+    #[test]
+    fn host_port_parsing() {
+        assert_eq!(host_port_num(""), Ok(8787));
+        assert_eq!(host_port_num(" 9001 "), Ok(9001));
+        assert!(host_port_num("0").is_err());
+        assert!(host_port_num("70000").is_err());
+        assert!(host_port_num("abc").is_err());
+    }
+
+    #[test]
+    fn host_hint_quotes_and_lists_commands() {
+        let argv = host_argv("~/app", "ship it", "cargo test", "game", 8787);
+        let cmd = host_cmd(&argv);
+        assert_eq!(cmd, "lobby up --repo ~/app --goal 'ship it' --verify 'cargo test' --name game --port 8787");
+        assert_eq!(shell_word("a'b"), "'a'\\''b'");
+        let lines = host_hint(&argv, "http://box:8787/");
+        assert_eq!(lines[0], cmd);
+        assert_eq!(lines[1], "lobby plan --lobby http://box:8787 --token <host token>");
+        assert_eq!(lines[2], "lobby invite --lobby http://box:8787 --token <token>");
+        assert_eq!(lines[3], "lobby join --lobby http://box:8787 --name NAME");
+        assert!(lines[4].starts_with("lobby work --lobby http://box:8787 --token "));
+        // no URL typed -> default board URL
+        assert_eq!(host_hint(&argv, "")[3], "lobby join --lobby http://127.0.0.1:8787 --name NAME");
+    }
+
+    #[test]
+    fn invite_code_shapes() {
+        assert_eq!(invite_code("http://box:8787/i/ABCDEF"), Some("ABCDEF".into()));
+        assert_eq!(invite_code("https://box.ts.net/i/xy12?x=1"), Some("xy12".into()));
+        assert_eq!(invite_code("http://box:8787/?code=zz9"), Some("zz9".into()));
+        assert_eq!(invite_code("  CODE7 "), Some("CODE7".into()));
+        assert_eq!(invite_code(""), None);
+        assert_eq!(invite_code("http://box:8787"), None);
+    }
+
+    #[test]
+    fn probe_line_reads_state_or_health() {
+        assert_eq!(
+            probe_line(&json!({"lobby": {"name": "game"}, "tasks": [1, 2], "members": [1]})),
+            "Running — game · 2 tasks · 1 members"
+        );
+        assert_eq!(probe_line(&json!({"ok": true})), "Running — /health ok");
     }
 }
