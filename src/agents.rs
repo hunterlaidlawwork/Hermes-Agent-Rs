@@ -1,4 +1,4 @@
-//! Agents page (official `app/agents` + `app/profiles`): profile list with ink avatars, detail
+//! Agents page (official `app/agents` + `app/profiles`): profile list with shaded portrait avatars, detail
 //! editor (`profiles.describe` + `profiles.configure`), create, rename, delete, export/import and
 //! avatar asset handling. WORKER-OWNED FILE (see WORKERS.md). Everything in the parent module is
 //! reachable via `super::*`.
@@ -426,7 +426,7 @@ fn avatar_widget(ui: &mut egui::Ui, ctx: &egui::Context, name: &str, size: f32) 
     paint_ink(&p, ctx, r.rect, name);
 }
 
-/// One agent row: ink avatar, display name, description / model / counts. Touch height on phone.
+/// One agent row: shaded portrait avatar, display name, description / model / counts. Touch height on phone.
 fn agent_row(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -958,7 +958,7 @@ fn render_detail(
         );
     }
 
-    // Avatar asset (profiles.get_asset shows what is stored; set_asset writes generated ink PNG).
+    // Avatar asset (profiles.get_asset shows what is stored; set_asset writes the generated portrait PNG).
     ui.add_space(14.0);
     ui.label(
         RichText::new("Avatar")
@@ -970,7 +970,7 @@ fn render_detail(
         let ink_label = if st.setting_asset {
             "Setting…"
         } else {
-            "Use generated ink avatar"
+            "Use generated portrait avatar"
         };
         if ui
             .add_enabled(
@@ -1167,13 +1167,13 @@ impl HermesApp {
                             let mime = text_of(&v["mime"]);
                             let size = v["size"].as_u64().unwrap_or(0);
                             self.agents.asset_note = format!(
-                                "Stored avatar file: {} ({:.1} KB). The ink portrait shown here is generated from the agent name.",
+                                "Stored avatar file: {} ({:.1} KB). The portrait shown here is generated from the agent name.",
                                 if mime.is_empty() { "image" } else { &mime },
                                 size as f64 / 1024.0
                             );
                         } else {
                             self.agents.asset_note =
-                                "No stored avatar file; showing the generated ink portrait.".into();
+                                "No stored avatar file; showing the generated portrait.".into();
                         }
                     }
                     Err(e) => self.agents.asset_note = format!("Avatar lookup failed: {e}"),
@@ -1189,7 +1189,7 @@ impl HermesApp {
                         let size = v["size"].as_u64().unwrap_or(0);
                         if size == 0 {
                             self.agents.asset_note =
-                                "No stored avatar file; showing the generated ink portrait.".into();
+                                "No stored avatar file; showing the generated portrait.".into();
                             self.status = "Avatar cleared".into();
                         } else {
                             self.agents.asset_note = format!(

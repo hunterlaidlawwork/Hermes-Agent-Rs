@@ -1,5 +1,7 @@
-//! Ink-style agent avatars from the `bot-avatars-rs` crate crate (path dependency).
-//! The generator is deterministic: the same agent name always draws the same portrait.
+//! Shaded realistic-style agent portraits from the `bot-avatars-rs` crate (path dependency).
+//! The generator is deterministic: the same agent name always draws the same portrait (same
+//! face proportions, skin tone, eye colour and studio backdrop — gradient skin, soft shadows,
+//! detailed eyes with catchlights, hair strands, thorn-branch crown and red cheek paint).
 //! Textures are cached process-wide by (seed, px) so a repaint never re-renders.
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -17,7 +19,7 @@ fn lock(c: &Cache) -> std::sync::MutexGuard<'_, HashMap<(String, u32), egui::Tex
     c.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Returns a square ink-style avatar texture for an agent name/seed, cached by the caller.
+/// Returns a square shaded portrait avatar texture for an agent name/seed, cached by the caller.
 /// `None` only when the seed is empty or the renderer fails (caller falls back to the letter circle).
 pub(crate) fn texture(ctx: &egui::Context, seed: &str, px: u32) -> Option<egui::TextureHandle> {
     let seed = seed.trim().to_lowercase();
@@ -33,10 +35,10 @@ pub(crate) fn texture(ctx: &egui::Context, seed: &str, px: u32) -> Option<egui::
     let spec = bot_avatars::render::AvatarSpec::new(&seed, "").ok()?;
     let pix = bot_avatars::render::render_pixmap(&spec, px).ok()?;
     let size = [pix.width() as usize, pix.height() as usize];
-    // tiny-skia stores premultiplied RGBA8; the generator paints an opaque white background.
+    // tiny-skia stores premultiplied RGBA8; the generator paints an opaque studio backdrop.
     let image = egui::ColorImage::from_rgba_premultiplied(size, pix.data());
     let handle = ctx.load_texture(
-        format!("ink-avatar:{seed}:{px}"),
+        format!("portrait-avatar:{seed}:{px}"),
         image,
         egui::TextureOptions::LINEAR,
     );
@@ -44,7 +46,7 @@ pub(crate) fn texture(ctx: &egui::Context, seed: &str, px: u32) -> Option<egui::
     Some(handle)
 }
 
-/// PNG bytes of the same deterministic portrait — used by the Agents screen to set a profile
+/// PNG bytes of the same deterministic shaded portrait — used by the Agents screen to set a profile
 /// avatar through `profiles.set_asset` (which accepts PNG/JPEG/WebP ≤ 2 MB).
 pub(crate) fn png(seed: &str, px: u32) -> Result<Vec<u8>, String> {
     let spec =
@@ -106,7 +108,7 @@ mod tests {
     #[test]
     fn texture_is_cached_and_reusable() {
         let ctx = egui::Context::default();
-        let a = texture(&ctx, "alpha", 64).expect("ink avatar texture");
+        let a = texture(&ctx, "alpha", 64).expect("portrait avatar texture");
         let b = texture(&ctx, "ALPHA", 64).expect("seeded cache hit");
         assert_eq!(a.id(), b.id(), "same seed reuses the cached texture");
         assert_eq!(a.resolution_vec2(), egui::vec2(64.0, 64.0));
