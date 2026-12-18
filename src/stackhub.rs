@@ -66,6 +66,7 @@ fn repo_screen(name: &str) -> Option<Screen> {
         "privacy-shield" | "privacy-shield-rs" => Some(Screen::Privacy),
         "hermes-port-rs" => Some(Screen::Port),
         "artbridge-rs" | "craft-bridge-rs" => Some(Screen::Craft),
+        "token-spend-rs" => Some(Screen::Spend),
         _ => None,
     }
 }
@@ -87,6 +88,7 @@ fn screen_label(sc: Screen) -> &'static str {
         Screen::Privacy => "Privacy",
         Screen::Port => "Port",
         Screen::Craft => "Craft Studio",
+        Screen::Spend => "Spend",
         _ => "screen",
     }
 }
@@ -652,6 +654,7 @@ mod tests {
             Some(Screen::HostExec)
         ));
         assert!(matches!(repo_screen("jarvis-vr-rs"), Some(Screen::Jarvis)));
+        assert!(matches!(repo_screen("token-spend-rs"), Some(Screen::Spend)));
         assert!(matches!(
             repo_screen("bot-avatars-rs"),
             Some(Screen::Agents)

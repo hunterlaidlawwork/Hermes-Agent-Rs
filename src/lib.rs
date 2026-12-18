@@ -33,6 +33,7 @@ pub mod routines;
 pub mod rpc;
 pub mod secrets;
 pub mod shell;
+pub mod spend;
 pub mod stackhub;
 pub mod terminal;
 pub mod toolcards;
@@ -1018,13 +1019,14 @@ enum Screen {
     Privacy,
     Port,
     Craft,
+    Spend,
 }
 
 impl Screen {
     /// Every screen variant, for nav coverage tests. The compiler cannot enumerate variants, so
     /// keep this list in sync with the enum (the exhaustive matches in shell.rs catch additions).
     #[allow(dead_code)]
-    pub(crate) const ALL: [Screen; 32] = [
+    pub(crate) const ALL: [Screen; 33] = [
         Screen::Home,
         Screen::Chat,
         Screen::Settings,
@@ -1057,6 +1059,7 @@ impl Screen {
         Screen::Privacy,
         Screen::Port,
         Screen::Craft,
+        Screen::Spend,
     ];
 }
 
@@ -1148,6 +1151,7 @@ pub struct HermesApp {
     onestack: onestack::State,
     claude_ref: claude_ref::State,
     host_exec: host_exec::State,
+    spend: spend::State,
     jarvis: jarvis::State,
     port: port::State,
     craft: craft::State,
@@ -1404,6 +1408,7 @@ impl HermesApp {
             onestack: Default::default(),
             claude_ref: Default::default(),
             host_exec: Default::default(),
+            spend: Default::default(),
             jarvis: Default::default(),
             port: Default::default(),
             craft: Default::default(),
@@ -2535,6 +2540,7 @@ impl HermesApp {
             Screen::HostExec => self.host_exec_open(),
             Screen::Port => self.port_open(),
             Screen::Craft => self.craft_open(),
+            Screen::Spend => self.spend_open(),
             Screen::Jarvis => self.jarvis_open(),
             Screen::Privacy => self.privacy_open(),
             Screen::Settings => {
@@ -3426,6 +3432,7 @@ impl eframe::App for HermesApp {
                     Screen::HostExec => self.host_exec_ui(ui),
                     Screen::Port => self.port_ui(ui),
                     Screen::Craft => self.craft_ui(ui),
+                    Screen::Spend => self.spend_ui(ui),
                     Screen::Jarvis => self.jarvis_ui(ui),
                     Screen::Privacy => self.privacy_ui(ui),
                 }
