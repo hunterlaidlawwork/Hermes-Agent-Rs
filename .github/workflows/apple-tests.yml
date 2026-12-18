@@ -1,0 +1,406 @@
+name: Apple runtime tests
+
+# Free runtime checks on GitHub-hosted macOS runners. No Apple Developer Program account is
+# needed: macOS apps are ad-hoc signed (codesign -s -) and iOS Simulator apps need no signing
+# at all. Device installs / TestFlight / App Store are out of scope and are not attempted.
+#
+# mode=release (workflow_dispatch with `tag`): downloads the macOS arm64/x86_64 .app and the
+#   iossim-arm64 .app from the GitHub Release, launches them, screenshots them. Fast (<5 min).
+# mode=source (push to main / empty tag): builds both from the checked-out commit with a cargo
+#   cache, packages the same .app bundles release.yml produces, then runs the same checks.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to test (e.g. v0.1.3, or latest). Empty = build from source."
+        required: false
+        default: ""
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/apple-tests.yml"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: apple-tests-${{ github.ref }}-${{ inputs.tag || 'source' }}
+  cancel-in-progress: false
+
+jobs:
+  macos-runtime:
+    name: macOS launch + screenshot (no Apple account)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Resolve target
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            echo "mode=source" >> "$GITHUB_OUTPUT"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            echo "Mode: build from source at $GITHUB_SHA"
+            exit 0
+          fi
+          if [ "$TAG" = "latest" ]; then
+            TAG=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          fi
+          test -n "$TAG"
+          echo "mode=release" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Mode: download release $TAG"
+
+      - name: Toolchain (source mode)
+        if: steps.target.outputs.mode == 'source'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cargo cache (source mode)
+        if: steps.target.outputs.mode == 'source'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: apple-tests-macos
+
+      - name: Build + package .app from source
+        if: steps.target.outputs.mode == 'source'
+        run: |
+          cargo build --release --locked --bin hermes-mobile-desktop
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          APP="dist/HermesAgentRs.app"
+          rm -rf dist
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp target/release/hermes-mobile-desktop "$APP/Contents/MacOS/HermesAgentRs"
+          chmod +x "$APP/Contents/MacOS/HermesAgentRs"
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Hermes</string>
+            <key>CFBundleDisplayName</key><string>Hermes</string>
+            <key>CFBundleExecutable</key><string>HermesAgentRs</string>
+            <key>CFBundleIdentifier</key><string>ai.hermes.mobile</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+          plutil -lint "$APP/Contents/Info.plist"
+          codesign --force --deep --sign - "$APP"
+
+      - name: Download macOS release bundle
+        if: steps.target.outputs.mode == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.target.outputs.tag }}
+        run: |
+          ARCH=$(uname -m)
+          case "$ARCH" in arm64|x86_64) ;; *) ARCH=x86_64 ;; esac
+          echo "runner arch: $(uname -m) -> asset suffix: $ARCH"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" \
+            -p "*macos-${ARCH}.tar.gz" -O macos.tar.gz --clobber
+          rm -rf dist && mkdir -p dist
+          tar -xzf macos.tar.gz -C dist
+          ls -la dist
+
+      - name: Inspect bundle (plutil + codesign)
+        run: |
+          mkdir -p out
+          APP=dist/HermesAgentRs.app
+          test -x "$APP/Contents/MacOS/HermesAgentRs"
+          file "$APP/Contents/MacOS/HermesAgentRs" > out/file.txt 2>&1; cat out/file.txt
+          plutil -lint "$APP/Contents/Info.plist" > out/plutil.txt 2>&1; cat out/plutil.txt
+          plutil -p "$APP/Contents/Info.plist" > out/Info.plist.txt
+          codesign --verify --verbose=4 "$APP" > out/codesign-verify.txt 2>&1; cat out/codesign-verify.txt
+          codesign -dv --verbose=4 "$APP" > out/codesign.txt 2>&1; cat out/codesign.txt
+          grep -E "Signature|Identifier|TeamIdentifier|flags" out/codesign.txt || true
+
+      - name: Launch HermesAgentRs.app
+        id: launch
+        run: |
+          APP="$PWD/dist/HermesAgentRs.app"
+          mkdir -p out
+          # Normal LaunchServices path first (same as a double-click).
+          open -n "$APP" > out/open.stdout 2> out/open.err || true
+          sleep 8
+          if pgrep -fl "HermesAgentRs.app/Contents/MacOS/HermesAgentRs" > out/pgrep.txt 2>&1; then
+            echo "launched=open" | tee out/launched.txt
+          else
+            echo "open left no running process; running the bundle binary directly"
+            "$APP/Contents/MacOS/HermesAgentRs" > out/app.stdout.log 2> out/app.stderr.log &
+            echo $! > out/pid.txt
+            sleep 8
+            pgrep -fl HermesAgentRs > out/pgrep.txt 2>&1 || true
+            echo "launched=direct" | tee out/launched.txt
+          fi
+          cat out/pgrep.txt
+
+      - name: Screenshot the desktop
+        continue-on-error: true
+        run: |
+          mkdir -p out
+          screencapture -x out/mac.png > out/screencapture.stdout 2> out/screencapture.err
+          ls -l out/mac.png
+
+      - name: Capture process state + unified log
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p out
+          pgrep -fl HermesAgentRs > out/pgrep-final.txt 2>&1 || true
+          lsappinfo list > out/lsappinfo.txt 2>&1 || true
+          grep -i -B2 -A6 "hermes" out/lsappinfo.txt > out/lsappinfo-hermes.txt 2>&1 || true
+          log show --last 2m --predicate 'process == "HermesAgentRs"' --style compact > out/unified.log 2>&1 || true
+          tail -40 out/unified.log || true
+          cat out/pgrep-final.txt
+
+      - name: Check the app is still running
+        if: always()
+        run: |
+          if pgrep -x HermesAgentRs >/dev/null 2>&1 || pgrep -f "HermesAgentRs.app/Contents/MacOS" >/dev/null 2>&1; then
+            echo "PASS: HermesAgentRs process is alive after launch" | tee -a out/verdict.txt
+          else
+            echo "FAIL: no HermesAgentRs process after launch" | tee -a out/verdict.txt
+            exit 1
+          fi
+
+      - name: Quit the app
+        if: always()
+        continue-on-error: true
+        run: |
+          pkill -f "HermesAgentRs.app/Contents/MacOS/HermesAgentRs" || true
+          pkill -x HermesAgentRs || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out
+          if-no-files-found: warn
+          retention-days: 14
+
+  ios-simulator-runtime:
+    name: iOS Simulator install + launch + screenshot (no Apple account)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    # Experimental platform, mirrors release.yml's ios job: a simulator-only failure is
+    # reported in the job result + artifacts but does not fail the whole workflow.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Resolve target
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            echo "mode=source" >> "$GITHUB_OUTPUT"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            echo "Mode: build from source at $GITHUB_SHA"
+            exit 0
+          fi
+          if [ "$TAG" = "latest" ]; then
+            TAG=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          fi
+          test -n "$TAG"
+          echo "mode=release" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Mode: download release $TAG"
+
+      - name: Toolchain (source mode)
+        if: steps.target.outputs.mode == 'source'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+
+      - name: Cargo cache (source mode)
+        if: steps.target.outputs.mode == 'source'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: apple-tests-iossim
+
+      - name: Build + package simulator .app from source
+        if: steps.target.outputs.mode == 'source'
+        run: |
+          cargo build --release --locked --target aarch64-apple-ios-sim --bin hermes-mobile-desktop
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          APP="dist/HermesAgentRs.app"
+          rm -rf dist
+          mkdir -p "$APP"
+          cp target/aarch64-apple-ios-sim/release/hermes-mobile-desktop "$APP/HermesAgentRs"
+          chmod +x "$APP/HermesAgentRs"
+          cat > "$APP/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Hermes</string>
+            <key>CFBundleDisplayName</key><string>Hermes</string>
+            <key>CFBundleExecutable</key><string>HermesAgentRs</string>
+            <key>CFBundleIdentifier</key><string>ai.hermes.mobile</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>CFBundleSupportedPlatforms</key><array><string>iPhoneSimulator</string></array>
+            <key>DTPlatformName</key><string>iphonesimulator</string>
+            <key>MinimumOSVersion</key><string>15.0</string>
+            <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+            <key>UILaunchScreen</key><dict/>
+            <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+          </dict>
+          </plist>
+          EOF
+          plutil -lint "$APP/Info.plist"
+          codesign --force --sign - "$APP"
+          codesign --verify --verbose "$APP"
+
+      - name: Download iOS Simulator release bundle
+        if: steps.target.outputs.mode == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.target.outputs.tag }}
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" \
+            -p "*iossim*.tar.gz" -O iossim.tar.gz --clobber
+          rm -rf dist && mkdir -p dist
+          tar -xzf iossim.tar.gz -C dist
+          ls -la dist
+
+      - name: Pick and boot an iPhone simulator
+        id: sim
+        run: |
+          mkdir -p out
+          xcrun simctl list devices available > out/simctl-devices.txt
+          cat out/simctl-devices.txt
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          for runtime in sorted(devices):
+              for dev in devices[runtime]:
+                  if "iPhone" in dev.get("name", "") and dev.get("isAvailable", True):
+                      print(dev["udid"])
+                      sys.exit(0)
+          sys.exit(1)
+          ')
+          test -n "$UDID"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          echo "Picked simulator $UDID"
+          xcrun simctl boot "$UDID" > out/sim-boot.txt 2>&1 || true
+          xcrun simctl bootstatus "$UDID" -b 2>&1 | tail -5
+
+      - name: Inspect bundle
+        run: |
+          APP=dist/HermesAgentRs.app
+          test -x "$APP/HermesAgentRs"
+          file "$APP/HermesAgentRs" > out/file.txt 2>&1; cat out/file.txt
+          plutil -lint "$APP/Info.plist" > out/plutil.txt 2>&1; cat out/plutil.txt
+          plutil -p "$APP/Info.plist" > out/Info.plist.txt
+          BUNDLE_ID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
+          echo "bundle_id=$BUNDLE_ID" | tee out/bundle-id.txt
+          echo "bundle_id=$BUNDLE_ID" >> "$GITHUB_OUTPUT"
+          codesign -dv --verbose=4 "$APP" > out/codesign.txt 2>&1 || true
+          cat out/codesign.txt
+
+      - name: Install + launch on simulator
+        id: launch
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          APP=dist/HermesAgentRs.app
+          BUNDLE_ID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
+          xcrun simctl install "$UDID" "$APP" > out/install.txt 2>&1
+          cat out/install.txt
+          xcrun simctl launch "$UDID" "$BUNDLE_ID" > out/launch.txt 2>&1
+          cat out/launch.txt
+          PID=$(awk '{print $NF}' out/launch.txt | tail -n 1)
+          case "$PID" in
+            ''|*[!0-9]*) echo "could not parse pid from launch output"; ;;
+            *) echo "$PID" > out/pid.txt; echo "app pid: $PID";;
+          esac
+
+      - name: Wait, screenshot, collect simulator logs
+        if: always()
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          mkdir -p out
+          if [ -z "$UDID" ]; then echo "no simulator booted"; exit 0; fi
+          sleep 8
+          xcrun simctl io "$UDID" screenshot out/sim.png > out/screenshot.txt 2>&1 || true
+          ls -l out/sim.png 2>&1 || true
+          BUNDLE_ID=$(plutil -extract CFBundleIdentifier raw dist/HermesAgentRs.app/Info.plist 2>/dev/null || echo ai.hermes.mobile)
+          echo "$BUNDLE_ID" > out/bundle-id-check.txt
+          xcrun simctl spawn "$UDID" launchctl list > out/launchctl.txt 2>&1 || true
+          grep -i -E "hermes|UIKitApplication" out/launchctl.txt | grep -i hermes > out/launchctl-hermes.txt 2>&1 || true
+          cat out/launchctl-hermes.txt || true
+          xcrun simctl spawn "$UDID" log show --last 2m --style compact \
+            --predicate 'process == "HermesAgentRs" OR process == "Hermes" OR senderImagePath CONTAINS "HermesAgentRs"' \
+            > out/sim-unified.log 2>&1 || true
+          tail -60 out/sim-unified.log || true
+          xcrun simctl listapps "$UDID" > out/listapps.txt 2>&1 || true
+          grep -i -B2 -A8 "hermes" out/listapps.txt > out/listapps-hermes.txt 2>&1 || true
+          ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -20 > out/host-crashes.txt || true
+          cat out/host-crashes.txt || true
+
+      - name: Check the simulator app is still running
+        if: always()
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          mkdir -p out
+          PID=$(cat out/pid.txt 2>/dev/null || true)
+          BUNDLE_ID=$(plutil -extract CFBundleIdentifier raw dist/HermesAgentRs.app/Info.plist 2>/dev/null || echo ai.hermes.mobile)
+          ALIVE=0
+          if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+            echo "pid $PID is alive"
+            ALIVE=1
+          fi
+          if grep -qi "UIKitApplication:${BUNDLE_ID}" out/launchctl.txt 2>/dev/null; then
+            echo "launchctl lists UIKitApplication:${BUNDLE_ID}"
+            ALIVE=1
+          fi
+          if [ "$ALIVE" = "1" ]; then
+            echo "PASS: HermesAgentRs is running in the simulator" | tee -a out/verdict.txt
+          else
+            echo "FAIL: HermesAgentRs is not running in the simulator after 8s" | tee -a out/verdict.txt
+            exit 1
+          fi
+
+      - name: Shut down simulator
+        if: always()
+        continue-on-error: true
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          if [ -n "$UDID" ]; then xcrun simctl shutdown "$UDID" || true; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out
+          if-no-files-found: warn
+          retention-days: 14
