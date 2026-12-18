@@ -35,5 +35,8 @@ maintainer — none of this would exist without you.
 | [jni](https://github.com/jni-rs/jni-rs) | 0.21 | Android JNI bridge | Thank you to the jni-rs contributors |
 | [ndk-context](https://github.com/rust-mobile/ndk) | 0.1 | Android NDK context | Thank you to the rust-mobile contributors |
 | [android_logger](https://github.com/nercury/android_logger-rs) | 0.15 | Android logcat output | Thank you to the android_logger contributors |
+| [image](https://github.com/image-rs/image) | 0.25 | PNG/JPEG decode for Library previews | Thank you to the image-rs contributors |
+| [base64](https://github.com/marshallpierce/rust-base64) | 0.23 | Base64 for attachments | Thank you to Marshall Pierce and contributors |
+| [rqrr](https://github.com/WanzenBug/rqrr) | 0.10 | QR decoding for the phone pairing scanner | Thank you to the rqrr contributors |
 
 If something here is missing or mis-credited, open an issue and it gets fixed.
