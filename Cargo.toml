@@ -28,6 +28,11 @@ audit-agent = { path = "/home/hunter/Projects/audit-agent-rs", default-features 
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "persistence", "x11", "wayland"] }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 
+# Desktop (all OS): PTY + VT parser for the in-app terminal.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+portable-pty = "0.9"
+vte = "0.15"
+
 # Windows and macOS: native file dialogs (rfd default backend).
 [target.'cfg(not(any(target_os = "android", target_os = "linux")))'.dependencies]
 rfd = "0.15"
