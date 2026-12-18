@@ -1,7 +1,7 @@
 # Hermes-Agent-Rs
 
 [![Rust](https://img.shields.io/badge/rust-2021-orange?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
-[![license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square)](#license)
 [![CI](https://img.shields.io/github/actions/workflow/status/hunterlaidlawwork/Hermes-Agent-Rs/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/hunterlaidlawwork/Hermes-Agent-Rs?style=flat-square&label=release)](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases)
 
@@ -71,3 +71,9 @@ Android: see `Cargo.toml` `[package.metadata.android]` (cargo-apk, aarch64-linux
 
 Every repo and crate this project uses, with thanks to its creators, is listed in
 [CREDITS.md](CREDITS.md).
+
+Original code in this repository is dual-licensed MIT OR Apache-2.0 — see LICENSE-MIT and LICENSE-APACHE; third-party work keeps its own licence.
+
+## License
+
+MIT OR Apache-2.0 — see [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).

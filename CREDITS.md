@@ -56,3 +56,9 @@ tooling. Thank you to Anthropic, OpenAI, DeepSeek and Nous Research.
 People and roles: [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
 If something here is missing or mis-credited, open an issue and it gets fixed.
+
+## Licence
+
+Original code in this repository is dual-licensed under MIT OR Apache-2.0, at your option — see
+[LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE). The repositories and crates listed
+above keep their own licences.

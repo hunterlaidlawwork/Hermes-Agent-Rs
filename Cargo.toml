@@ -2,7 +2,7 @@
 name = "hermes-mobile"
 version = "0.1.2"
 edition = "2021"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 description = "Hermes in Rust: one egui/eframe desktop and Android client for the Hermes gateway"
 repository = "https://github.com/hunterlaidlawwork/Hermes-Agent-Rs"
 readme = "README.md"
