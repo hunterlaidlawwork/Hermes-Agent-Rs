@@ -15,7 +15,6 @@ name = "hermes-mobile-desktop"
 path = "src/main.rs"
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "persistence"] }
 egui = "0.38"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -32,23 +31,32 @@ audit-agent = { path = "deps/audit-agent-rs", default-features = false }
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "persistence", "x11", "wayland"] }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 
-# Desktop (all OS): PTY + VT parser for the in-app terminal.
+# Desktop (not Android/iOS): glow renderer and OS keychain for the gateway token and provider
+# keys (secret-service on Linux, Credential Manager on Windows, Keychain on macOS).
+# Falls back to a 0600 file.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "persistence"] }
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "apple-native", "windows-native"] }
+
+# Desktop (not Android): PTY + VT parser for the in-app terminal.
 [target.'cfg(not(target_os = "android"))'.dependencies]
 portable-pty = "0.9"
 vte = "0.15"
-# OS keychain for the gateway token and provider keys (secret-service on Linux,
-# Windows Credential Manager, macOS Keychain). Falls back to a 0600 file.
-keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "apple-native", "windows-native"] }
 
-# Windows and macOS: native file dialogs (rfd default backend).
-[target.'cfg(not(any(target_os = "android", target_os = "linux")))'.dependencies]
+# Windows and macOS: native file dialogs (rfd default backend; it has no iOS backend).
+[target.'cfg(not(any(target_os = "android", target_os = "linux", target_os = "ios")))'.dependencies]
 rfd = "0.15"
 
 [dependencies.research-worker]
 path = "deps/researcher-loop-rs"
 
+# iOS: Metal through wgpu, because glutin/glow has no iOS backend. Keychain via apple-native.
+[target.'cfg(target_os = "ios")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "persistence"] }
+keyring = { version = "3", features = ["apple-native"] }
+
 [target.'cfg(target_os = "android")'.dependencies]
-eframe = { version = "0.38", default-features = false, features = ["android-native-activity"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "persistence", "android-native-activity"] }
 android_logger = "0.15"
 winit = { version = "0.30", features = ["android-native-activity"] }
 jni = "0.21"

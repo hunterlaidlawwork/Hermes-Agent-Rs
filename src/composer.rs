@@ -2201,14 +2201,15 @@ fn send_btn(ui: &mut egui::Ui, enabled: bool, wide: bool) -> egui::Response {
     r
 }
 
-#[cfg(not(target_os = "android"))]
+// rfd has no iOS backend, so the picker is desktop-only.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn pick_desktop_file() -> Option<String> {
     rfd::FileDialog::new()
         .pick_file()
         .map(|p| p.to_string_lossy().to_string())
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 fn pick_desktop_file() -> Option<String> {
     None
 }

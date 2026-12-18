@@ -87,9 +87,180 @@ jobs:
           name: android-apk
           path: dist/*
 
+  windows:
+    name: windows x86_64-pc-windows-msvc
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Build
+        run: cargo build --release --locked --bin hermes-mobile-desktop
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "Hermes-Agent-Rs-${{ github.ref_name }}-x86_64-windows.exe"
+          Copy-Item "target/release/hermes-mobile-desktop.exe" $name
+          $hash = (Get-FileHash $name -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name" | Set-Content -Encoding ascii "SHA256SUMS-windows.txt"
+          Get-Content "SHA256SUMS-windows.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: |
+            Hermes-Agent-Rs-${{ github.ref_name }}-x86_64-windows.exe
+            SHA256SUMS-windows.txt
+
+  macos:
+    name: macos ${{ matrix.target }}
+    needs: verify
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }} --bin hermes-mobile-desktop
+      - name: Package HermesAgentRs.app
+        run: |
+          TAG="${{ github.ref_name }}"
+          VERSION="${TAG#v}"
+          ARCH=$([ "${{ matrix.target }}" = "aarch64-apple-darwin" ] && echo arm64 || echo x86_64)
+          APP="dist/HermesAgentRs.app"
+          rm -rf dist
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp "target/${{ matrix.target }}/release/hermes-mobile-desktop" "$APP/Contents/MacOS/HermesAgentRs"
+          chmod +x "$APP/Contents/MacOS/HermesAgentRs"
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Hermes</string>
+            <key>CFBundleDisplayName</key><string>Hermes</string>
+            <key>CFBundleExecutable</key><string>HermesAgentRs</string>
+            <key>CFBundleIdentifier</key><string>ai.hermes.mobile</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+          plutil -lint "$APP/Contents/Info.plist"
+          # Ad-hoc signature: Gatekeeper still warns on download, but arm64 binaries need at least
+          # an ad-hoc signature to launch at all.
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --verbose "$APP"
+          tar -czf "Hermes-Agent-Rs-${TAG}-macos-${ARCH}.tar.gz" -C dist HermesAgentRs.app
+          shasum -a 256 "Hermes-Agent-Rs-${TAG}-macos-${ARCH}.tar.gz" > "SHA256SUMS-macos-${ARCH}.txt"
+          cat "SHA256SUMS-macos-${ARCH}.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.target }}
+          path: |
+            Hermes-Agent-Rs-${{ github.ref_name }}-macos-*.tar.gz
+            SHA256SUMS-macos-*.txt
+
+  # Experimental. eframe/egui on iOS needs the wgpu (Metal) renderer because glutin/glow has no
+  # iOS backend, so Cargo.toml selects eframe's wgpu feature for target_os = "ios".
+  # The ipa is unsigned/ad-hoc: installable on a simulator or after re-signing with a real
+  # Apple Developer certificate. Allowed to fail so it never blocks a release.
+  ios:
+    name: ios ${{ matrix.target }} (unsigned, experimental)
+    needs: verify
+    runs-on: macos-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-ios
+            kind: device
+          - target: aarch64-apple-ios-sim
+            kind: simulator
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }} --bin hermes-mobile-desktop
+      - name: Package .app / unsigned .ipa
+        run: |
+          TAG="${{ github.ref_name }}"
+          VERSION="${TAG#v}"
+          if [ "${{ matrix.kind }}" = "device" ]; then
+            PLATFORM="iphoneos"; SUPPORTED="iPhoneOS"; MINOS="15.0"
+            APP="dist/Payload/HermesAgentRs.app"
+            OUT="Hermes-Agent-Rs-${TAG}-ios-arm64-unsigned.ipa"
+          else
+            PLATFORM="iphonesimulator"; SUPPORTED="iPhoneSimulator"; MINOS="15.0"
+            APP="dist/HermesAgentRs.app"
+            OUT="Hermes-Agent-Rs-${TAG}-iossim-arm64.tar.gz"
+          fi
+          rm -rf dist
+          mkdir -p "$APP"
+          cp "target/${{ matrix.target }}/release/hermes-mobile-desktop" "$APP/HermesAgentRs"
+          chmod +x "$APP/HermesAgentRs"
+          cat > "$APP/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Hermes</string>
+            <key>CFBundleDisplayName</key><string>Hermes</string>
+            <key>CFBundleExecutable</key><string>HermesAgentRs</string>
+            <key>CFBundleIdentifier</key><string>ai.hermes.mobile</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>CFBundleSupportedPlatforms</key><array><string>${SUPPORTED}</string></array>
+            <key>DTPlatformName</key><string>${PLATFORM}</string>
+            <key>MinimumOSVersion</key><string>${MINOS}</string>
+            <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+            <key>UILaunchScreen</key><dict/>
+            <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+          </dict>
+          </plist>
+          EOF
+          plutil -lint "$APP/Info.plist"
+          codesign --force --sign - "$APP"
+          codesign --verify --verbose "$APP"
+          if [ "${{ matrix.kind }}" = "device" ]; then
+            (cd dist && zip -qry "../${OUT}" Payload)
+          else
+            tar -czf "${OUT}" -C dist HermesAgentRs.app
+          fi
+          shasum -a 256 "${OUT}" > "SHA256SUMS-ios-${{ matrix.kind }}.txt"
+          cat "SHA256SUMS-ios-${{ matrix.kind }}.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-${{ matrix.kind }}
+          path: |
+            Hermes-Agent-Rs-${{ github.ref_name }}-ios*.ipa
+            Hermes-Agent-Rs-${{ github.ref_name }}-iossim-*.tar.gz
+            SHA256SUMS-ios-*.txt
+
   release:
     name: release
-    needs: [desktop, android]
+    needs: [desktop, android, windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
