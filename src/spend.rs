@@ -239,6 +239,8 @@ pub(crate) struct State {
     last_chart_size: Option<[f32; 2]>,
 }
 
+#[cfg(not(target_os = "android"))]
+#[cfg(not(target_os = "android"))]
 fn run_local_cli(argv: &[String]) -> Result<(i32, String, String), String> {
     let out = match std::process::Command::new(BIN).args(argv).output() {
         Ok(o) => o,
