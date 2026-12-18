@@ -30,6 +30,7 @@ fn rail_groups() -> [(&'static str, Vec<(&'static str, Screen, Icon)>); 2] {
                 ("Files", Screen::Files, Icon::Folder),
                 ("Terminal", Screen::Terminal, Icon::Prompt),
                 ("Stack", Screen::StackHub, Icon::Layers),
+                ("One Stack", Screen::OneStack, Icon::Layers),
                 ("Council", Screen::Council, Icon::Users),
                 ("Research", Screen::Research, Icon::Search),
                 ("Audit", Screen::Audit, Icon::Shield),
@@ -58,6 +59,7 @@ pub(crate) fn more_screens() -> Vec<(&'static str, Screen, Icon)> {
         ("Files", Screen::Files, Icon::Folder),
         ("Terminal", Screen::Terminal, Icon::Prompt),
         ("Stack", Screen::StackHub, Icon::Layers),
+        ("One Stack", Screen::OneStack, Icon::Layers),
         ("Council", Screen::Council, Icon::Users),
         ("Research", Screen::Research, Icon::Search),
         ("Audit", Screen::Audit, Icon::Shield),
@@ -95,6 +97,7 @@ fn section_name(s: Screen) -> &'static str {
         Screen::Powerkit => "Powerkit",
         Screen::Terminal => "Terminal",
         Screen::StackHub => "Stack",
+        Screen::OneStack => "One Stack",
     }
 }
 
