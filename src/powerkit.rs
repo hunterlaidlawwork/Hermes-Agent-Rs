@@ -506,4 +506,25 @@ mod tests {
         assert_eq!(parse_token_env(text, "OTHER"), None);
         assert_eq!(parse_token_env("POWERKIT_HUB_TOKEN=\n", "POWERKIT_HUB_TOKEN"), None);
     }
+
+    #[test]
+    fn hub_spawn_sends_powerkit_token_header() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let srv = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = s.read(&mut buf).unwrap();
+            let _ = tx.send(String::from_utf8_lossy(&buf[..n]).to_string());
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        });
+        let ctx = egui::Context::default();
+        let answer = hub_spawn(&ctx, &format!("http://{addr}"), "s3cret", "GET", "/api/actions".into(), Duration::from_secs(5));
+        let _ = answer.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        srv.join().unwrap();
+        assert!(req.to_ascii_lowercase().contains("x-powerkit-token: s3cret"), "{req}");
+    }
 }
