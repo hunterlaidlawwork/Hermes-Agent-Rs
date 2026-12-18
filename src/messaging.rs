@@ -106,7 +106,6 @@ enum Confirm {
     Revoke(PairUser),
     DeleteHook(String),
     EnableWebhooks,
-    Install(String),
 }
 
 /// All state for this screen.
@@ -320,57 +319,6 @@ fn csv(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Body for PUT /api/messaging/platforms/<id>. The server skips empty values and rejects a redacted
-/// preview, so: secrets are sent only when typed; a plain field changed to empty goes to clear_env.
-fn platform_update(
-    fields: &[Field],
-    buf: &HashMap<String, String>,
-    orig: &HashMap<String, String>,
-    clear: &HashSet<String>,
-    enabled: Option<bool>,
-) -> Result<Value, String> {
-    // List fields are stored as one comma-separated value; an added-but-empty allowlist row must not
-    // look like an edit, so both sides are normalized before comparing.
-    let norm = |f: &Field, text: &str| {
-        if f.is_list {
-            csv(text).join(",")
-        } else {
-            text.trim().to_string()
-        }
-    };
-    let mut env = serde_json::Map::new();
-    let mut clear_env: Vec<String> = Vec::new();
-    for f in fields {
-        let now = norm(f, buf.get(&f.key).map(String::as_str).unwrap_or(""));
-        if now.contains("«redacted:") {
-            return Err(format!(
-                "{}: that is a masked preview, type the real value",
-                f.key
-            ));
-        }
-        if clear.contains(&f.key) && f.is_set {
-            clear_env.push(f.key.clone());
-        } else if f.is_password {
-            if !now.is_empty() {
-                env.insert(f.key.clone(), json!(now));
-            }
-        } else if now != norm(f, orig.get(&f.key).map(String::as_str).unwrap_or("")) {
-            if now.is_empty() {
-                if f.is_set {
-                    clear_env.push(f.key.clone());
-                }
-            } else {
-                env.insert(f.key.clone(), json!(now));
-            }
-        }
-    }
-    let mut body = json!({"env": env, "clear_env": clear_env});
-    if let Some(e) = enabled {
-        body["enabled"] = json!(e);
-    }
-    Ok(body)
-}
-
 /// Body for POST /api/webhooks; mirrors the server's own validation so the error shows before the round trip.
 fn hook_payload(f: &Form) -> Result<Value, String> {
     let name = f.name.trim().to_lowercase().replace(' ', "-");
@@ -470,8 +418,6 @@ fn intro(id: &str) -> &'static str {
 enum Act {
     Refresh,
     Select(Option<String>),
-    Save,
-    Toggle(bool),
     Test,
     Approve(PairUser),
     ApproveCode,
@@ -672,32 +618,6 @@ impl HermesApp {
         };
         let mut refresh = true;
         self.messaging.note = match label {
-            "save" => {
-                self.messaging.reinit = true;
-                let live = &v["live"];
-                if v["hot_served"].as_bool() == Some(true)
-                    || live["applied"].as_bool() == Some(true)
-                {
-                    format!(
-                        "Saved. Live now (state: {}).",
-                        if s(&live["state"]).is_empty() {
-                            "ok".into()
-                        } else {
-                            s(&live["state"])
-                        }
-                    )
-                } else {
-                    format!("Saved. {restart}. {}", s(&live["detail"]))
-                }
-            }
-            "toggle" => {
-                let live = &v["live"];
-                if live["applied"].as_bool() == Some(true) {
-                    "Updated. Live now.".into()
-                } else {
-                    format!("Updated. {restart}. {}", s(&live["detail"]))
-                }
-            }
             "test" => {
                 let msg = s(&v["message"]);
                 if v["ok"].as_bool() == Some(true) {
@@ -718,17 +638,6 @@ impl HermesApp {
                 )
             }
             "revoke" => "Access revoked.".into(),
-            "install" => {
-                if v["ok"].as_bool() == Some(true) {
-                    "Installed. Open it from the list.".into()
-                } else {
-                    format!(
-                        "Failed: install: {} {}",
-                        s(&v["error"]),
-                        s(&v["install_command"])
-                    )
-                }
-            }
             "hook toggle" => format!(
                 "Webhook {} is now {}",
                 s(&v["name"]),
@@ -771,32 +680,15 @@ impl HermesApp {
             Act::Select(id) => self.mg_select(id),
             Act::Cancel => self.messaging.confirm = None,
             Act::Ask(c) => self.messaging.confirm = Some(c),
-            Act::Save | Act::Toggle(_) | Act::Test => {
-                let Some(p) = self
-                    .messaging
-                    .sel
-                    .as_ref()
-                    .and_then(|i| self.messaging.platforms.iter().find(|p| &p.id == i))
-                    .cloned()
-                else {
-                    return;
-                };
-                let base = format!("/api/messaging/platforms/{}", p.id);
-                match a {
-                    Act::Save => match platform_update(
-                        &p.fields,
-                        &self.messaging.buf,
-                        &self.messaging.orig,
-                        &self.messaging.clear,
+            Act::Test => {
+                if let Some(id) = self.messaging.sel.clone() {
+                    self.mg_act(
+                        "test",
+                        "POST",
+                        format!("/api/messaging/platforms/{id}/test"),
                         None,
-                    ) {
-                        Ok(b) => self.mg_act("save", "PUT", base, Some(b), 60),
-                        Err(e) => self.messaging.note = format!("Failed: {e}"),
-                    },
-                    Act::Toggle(on) => {
-                        self.mg_act("toggle", "PUT", base, Some(json!({"enabled": on})), 60)
-                    }
-                    _ => self.mg_act("test", "POST", format!("{base}/test"), None, 60),
+                        60,
+                    );
                 }
             }
             Act::Approve(u) => {
@@ -853,13 +745,6 @@ impl HermesApp {
                     "/api/webhooks/enable".into(),
                     None,
                     60,
-                ),
-                Some(Confirm::Install(n)) => self.mg_act(
-                    "install",
-                    "POST",
-                    format!("/api/messaging/catalog/{n}/install"),
-                    Some(json!({})),
-                    300,
                 ),
                 None => {}
             },
@@ -957,10 +842,18 @@ impl HermesApp {
 
     fn mg_confirm_ui(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Act>) {
         let text = match &self.messaging.confirm {
-            Some(Confirm::Revoke(u)) => format!("Revoke access for {} on {}? They will have to pair again.", user_label(u), u.platform),
-            Some(Confirm::DeleteHook(n)) => format!("Delete webhook '{n}'? Senders using its URL will start failing."),
-            Some(Confirm::EnableWebhooks) => "Enable the webhook platform? This changes config and tries to restart the gateway.".to_string(),
-            Some(Confirm::Install(n)) => format!("Install the '{n}' platform plugin? It clones the plugin and installs its dependencies (can take minutes)."),
+            Some(Confirm::Revoke(u)) => format!(
+                "Revoke access for {} on {}? They will have to pair again.",
+                user_label(u),
+                u.platform
+            ),
+            Some(Confirm::DeleteHook(n)) => {
+                format!("Delete webhook '{n}'? Senders using its URL will start failing.")
+            }
+            Some(Confirm::EnableWebhooks) => {
+                "Enable the webhook platform? This changes config and tries to restart the gateway."
+                    .to_string()
+            }
             None => return,
         };
         egui::Frame::new()
@@ -1013,7 +906,9 @@ impl HermesApp {
                 if has_sel {
                     self.mg_detail_ui(&mut c[1], acts);
                 } else {
-                    c[1].label(RichText::new("Pick a platform to set it up.").color(MUTED));
+                    c[1].label(
+                        RichText::new("Pick a platform to see who may message it.").color(MUTED),
+                    );
                 }
             });
         } else if has_sel {
@@ -1062,38 +957,6 @@ impl HermesApp {
             let selected = self.messaging.sel.as_deref() == Some(id.as_str());
             if list_row(ui, &name, &sub, &right, Some(&name), 0.0).clicked() {
                 acts.push(Act::Select(if selected { None } else { Some(id) }));
-            }
-        }
-        if !self.messaging.available.is_empty() {
-            ui.add_space(10.0);
-            ui.label(
-                RichText::new("More platforms (plugins)")
-                    .family(bold())
-                    .size(18.0),
-            );
-            for c in self.messaging.available.clone() {
-                egui::Frame::new()
-                    .fill(CARD)
-                    .corner_radius(14)
-                    .inner_margin(12)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&c.name).strong());
-                            if !c.badge.is_empty() {
-                                ui.label(RichText::new(&c.badge).color(MUTED));
-                            }
-                        });
-                        let sum: String = c.summary.chars().take(160).collect();
-                        ui.label(RichText::new(sum).color(MUTED).size(13.0));
-                        if !c.blocked.is_empty() {
-                            ui.label(
-                                RichText::new(format!("Blocked: {}", c.blocked))
-                                    .color(Color32::LIGHT_RED),
-                            );
-                        } else if self.mg_btn(ui, "Install").clicked() {
-                            acts.push(Act::Ask(Confirm::Install(c.name.clone())));
-                        }
-                    });
             }
         }
     }
@@ -1155,150 +1018,17 @@ impl HermesApp {
                 .open_url(egui::OpenUrl::new_tab(p.docs_url.clone()));
         }
         ui.add_space(6.0);
-        let on = p.enabled;
-        ui.horizontal_wrapped(|ui| {
-            if self
-                .mg_btn(ui, if on { "Turn off" } else { "Turn on" })
-                .clicked()
-            {
-                acts.push(Act::Toggle(!on));
-            }
-            if self.mg_btn(ui, "Test").clicked() {
-                acts.push(Act::Test);
-            }
-        });
-        ui.add_space(6.0);
-        ui.label(RichText::new("Settings").family(bold()).size(18.0));
-        let btn = if self.wide { 28.0 } else { 44.0 };
-        let field_ui = |ui: &mut egui::Ui, f: &Field, this: &mut State| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(if f.prompt.is_empty() {
-                        &f.key
-                    } else {
-                        &f.prompt
-                    })
-                    .strong(),
-                );
-                if f.required {
-                    ui.label(
-                        RichText::new("required")
-                            .color(Color32::from_rgb(230, 170, 60))
-                            .size(12.0),
-                    );
-                }
-                if f.is_list {
-                    ui.label(RichText::new("allowlist").color(MUTED).size(12.0));
-                }
-            });
-            if !f.description.is_empty() {
-                ui.label(RichText::new(&f.description).color(MUTED).size(12.5));
-            }
-            if f.is_list {
-                // One box per entry (official allowlist-field): stored back as comma-separated.
-                let b = this.buf.entry(f.key.clone()).or_default();
-                let mut rows: Vec<String> = if b.trim().is_empty() {
-                    vec![String::new()]
-                } else {
-                    b.split(',').map(|x| x.trim().to_string()).collect()
-                };
-                let mut changed = false;
-                let mut remove: Option<usize> = None;
-                for (i, row) in rows.iter_mut().enumerate() {
-                    ui.horizontal(|ui| {
-                        let w = (ui.available_width() - btn - 8.0).max(80.0);
-                        if ui
-                            .add(
-                                egui::TextEdit::singleline(row)
-                                    .hint_text("user id / number")
-                                    .desired_width(w),
-                            )
-                            .changed()
-                        {
-                            changed = true;
-                        }
-                        if ui
-                            .add(egui::Button::new("Remove").min_size(egui::vec2(btn + 24.0, btn)))
-                            .clicked()
-                        {
-                            remove = Some(i);
-                        }
-                    });
-                }
-                if let Some(i) = remove {
-                    rows.remove(i);
-                    changed = true;
-                }
-                if ui
-                    .add(egui::Button::new("+ Add").min_size(egui::vec2(0.0, btn)))
-                    .clicked()
-                {
-                    rows.push(String::new());
-                    changed = true;
-                }
-                if changed {
-                    *b = rows.iter().map(|x| x.trim()).collect::<Vec<_>>().join(",");
-                }
-            } else {
-                let hint = if f.is_password && f.is_set {
-                    format!("saved: {} (type to replace)", f.redacted)
-                } else {
-                    String::new()
-                };
-                let b = this.buf.entry(f.key.clone()).or_default();
-                ui.add(
-                    egui::TextEdit::singleline(b)
-                        .password(f.is_password)
-                        .hint_text(hint)
-                        .desired_width(f32::INFINITY),
-                );
-            }
-            if f.is_set {
-                let mut c = this.clear.contains(&f.key);
-                if ui.checkbox(&mut c, "Remove saved value").changed() {
-                    if c {
-                        this.clear.insert(f.key.clone());
-                    } else {
-                        this.clear.remove(&f.key);
-                    }
-                }
-            }
-        };
-        let (basic, adv): (Vec<&Field>, Vec<&Field>) = p.fields.iter().partition(|f| !f.advanced);
-        if basic.is_empty() && adv.is_empty() {
-            ui.label(RichText::new("This platform has no settings.").color(MUTED));
+        if self.mg_btn(ui, "Test connection").clicked() {
+            acts.push(Act::Test);
         }
-        for f in basic {
-            field_ui(ui, f, &mut self.messaging);
-        }
-        if !adv.is_empty() {
-            ui.collapsing("Advanced", |ui| {
-                for f in adv {
-                    field_ui(ui, f, &mut self.messaging);
-                }
-            });
-        }
-        ui.add_space(6.0);
-        if self.mg_btn(ui, "Save settings").clicked() {
-            acts.push(Act::Save);
-        }
-        if self.messaging.gw_cmd.is_empty() {
-            ui.label(
-                RichText::new("Saving applies live when the gateway can; otherwise restart it.")
-                    .color(MUTED)
-                    .size(12.0),
-            );
-        } else {
-            ui.label(
-                RichText::new(format!(
-                    "Saving applies live when the gateway can. Otherwise run: {}",
-                    self.messaging.gw_cmd
-                ))
-                .color(MUTED)
-                .size(12.0),
-            );
-        }
+        // Credentials, allowlists, on/off and plugin installs live in Market > Messaging.
+        ui.label(
+            RichText::new(
+                "Credentials, allowlists and turning a platform on or off: Market > Messaging.",
+            )
+            .color(MUTED)
+            .size(12.5),
+        );
 
         // Pairing: unknown people who DM the bot get a code and wait here for approval.
         ui.add_space(12.0);
@@ -1310,7 +1040,7 @@ impl HermesApp {
         if self.messaging.pair_off {
             ui.label(
                 RichText::new(
-                    "This gateway has no pairing endpoint; manage access with the allowlist above.",
+                    "This gateway has no pairing endpoint; manage access with the allowlist in Market > Messaging.",
                 )
                 .color(MUTED),
             );
@@ -1583,59 +1313,6 @@ mod tests {
         assert_eq!(a.len(), 2);
         assert_eq!(a[1].blocked, "no");
         assert_eq!(cmd, "hermes -p default gateway start");
-    }
-
-    #[test]
-    fn update_sends_only_real_changes() {
-        let (l, _, _) = parse_platforms(&sample_platforms());
-        let f = &l[0].fields;
-        let orig: HashMap<String, String> = [
-            ("TELEGRAM_BOT_TOKEN".to_string(), String::new()),
-            ("TELEGRAM_ALLOWED_USERS".to_string(), "1,2".to_string()),
-        ]
-        .into();
-        // nothing typed: empty body
-        let b = platform_update(f, &orig, &orig, &HashSet::new(), None).unwrap();
-        assert_eq!(b, json!({"env": {}, "clear_env": []}));
-        // token typed, list changed, enable flag
-        let mut buf = orig.clone();
-        buf.insert("TELEGRAM_BOT_TOKEN".into(), " 123:abc ".into());
-        buf.insert("TELEGRAM_ALLOWED_USERS".into(), "1,2,3".into());
-        let b = platform_update(f, &buf, &orig, &HashSet::new(), Some(true)).unwrap();
-        assert_eq!(b["env"]["TELEGRAM_BOT_TOKEN"], "123:abc");
-        assert_eq!(b["env"]["TELEGRAM_ALLOWED_USERS"], "1,2,3");
-        assert_eq!(b["enabled"], true);
-    }
-
-    #[test]
-    fn emptied_set_field_is_cleared_and_redacted_is_refused() {
-        let (l, _, _) = parse_platforms(&sample_platforms());
-        let f = &l[0].fields;
-        let orig: HashMap<String, String> =
-            [("TELEGRAM_ALLOWED_USERS".to_string(), "1,2".to_string())].into();
-        let mut buf = orig.clone();
-        buf.insert("TELEGRAM_ALLOWED_USERS".into(), "".into());
-        let b = platform_update(f, &buf, &orig, &HashSet::new(), None).unwrap();
-        assert_eq!(b["clear_env"], json!(["TELEGRAM_ALLOWED_USERS"]));
-        buf.insert("TELEGRAM_BOT_TOKEN".into(), "«redacted:abc...def»".into());
-        assert!(platform_update(f, &buf, &orig, &HashSet::new(), None).is_err());
-    }
-
-    #[test]
-    fn allowlist_rows_normalize_before_compare() {
-        let (l, _, _) = parse_platforms(&sample_platforms());
-        let f = &l[0].fields;
-        let orig: HashMap<String, String> =
-            [("TELEGRAM_ALLOWED_USERS".to_string(), "1,2".to_string())].into();
-        // An added empty row (trailing comma) or spacing is not an edit.
-        let mut buf = orig.clone();
-        buf.insert("TELEGRAM_ALLOWED_USERS".into(), "1, 2,".into());
-        let b = platform_update(f, &buf, &orig, &HashSet::new(), None).unwrap();
-        assert_eq!(b, json!({"env": {}, "clear_env": []}));
-        // A typed entry is sent in the comma form the server stores.
-        buf.insert("TELEGRAM_ALLOWED_USERS".into(), "1, 2, 3 ".into());
-        let b = platform_update(f, &buf, &orig, &HashSet::new(), None).unwrap();
-        assert_eq!(b["env"]["TELEGRAM_ALLOWED_USERS"], "1,2,3");
     }
 
     #[test]

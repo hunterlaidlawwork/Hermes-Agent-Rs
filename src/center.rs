@@ -404,6 +404,14 @@ pub(crate) struct State {
     mig_rx: Option<Answer>,
     mig_out: String,
     mig_err: Option<String>,
+    // logs
+    logs_file: u8,
+    logs_level: u8,
+    logs_q: String,
+    logs_open: bool,
+    logs: Vec<String>,
+    logs_rx: Option<Answer>,
+    logs_err: Option<String>,
 }
 
 impl State {
@@ -949,6 +957,24 @@ fn ct_action_text(v: &Value) -> String {
         }
     }
     o
+}
+
+const CT_LOG_FILES: [&str; 4] = ["agent", "errors", "gateway", "desktop"];
+const CT_LOG_LEVELS: [&str; 4] = ["ALL", "INFO", "WARNING", "ERROR"];
+
+/// `GET /api/logs` path as the official `getLogs` builds it (level only when not ALL).
+fn ct_logs_path(file: u8, level: u8, q: &str) -> String {
+    let mut p = format!(
+        "/api/logs?file={}&lines=200",
+        CT_LOG_FILES[file as usize % 4]
+    );
+    if level % 4 != 0 {
+        p.push_str(&format!("&level={}", CT_LOG_LEVELS[level as usize % 4]));
+    }
+    if !q.trim().is_empty() {
+        p.push_str(&format!("&search={}", ct_enc(q.trim())));
+    }
+    p
 }
 
 fn ct_enc(v: &str) -> String {
@@ -1970,6 +1996,18 @@ impl HermesApp {
         self.center.curator_rx = Some(self.ct_req("GET", "/api/curator".into(), None, 15));
     }
 
+    fn center_load_logs(&mut self) {
+        if self.center.logs_rx.is_some() {
+            return;
+        }
+        let path = ct_logs_path(
+            self.center.logs_file,
+            self.center.logs_level,
+            &self.center.logs_q,
+        );
+        self.center.logs_rx = Some(self.ct_req("GET", path, None, 20));
+    }
+
     fn center_load_graph(&mut self) {
         if self.center.graph_rx.is_some() {
             return;
@@ -2224,6 +2262,23 @@ impl HermesApp {
                     }
                 }
                 Err(e) => self.center.insights_err = Some(e),
+            }
+        }
+        if let Some(r) = ct_take(&mut self.center.logs_rx) {
+            match r {
+                Ok(v) => {
+                    self.center.logs = v["lines"]
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|l| l.as_str())
+                                .map(|l| l.trim_end().to_string())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    self.center.logs_err = None;
+                }
+                Err(e) => self.center.logs_err = Some(e),
             }
         }
         if let Some(r) = ct_take(&mut self.center.curator_rx) {
@@ -2538,6 +2593,7 @@ impl HermesApp {
                         self.ct_cc_sessions(ui, &p, wide);
                         self.ct_cc_usage(ui, &p, wide);
                         self.ct_cc_curator(ui, &p, wide);
+                        self.ct_cc_logs(ui, &p, wide);
                         ui.add_space(40.0);
                     });
             },
@@ -3220,6 +3276,104 @@ impl HermesApp {
             if self.center.show_insights {
                 self.center_load_insights();
             }
+        }
+    }
+
+    /// Log tail (official command-center "System" logs: agent/errors/gateway/desktop + level + search).
+    fn ct_cc_logs(&mut self, ui: &mut egui::Ui, p: &Pal, wide: bool) {
+        let touch = ct_tap(wide);
+        let (mut file, mut level) = (self.center.logs_file, self.center.logs_level);
+        let mut q = self.center.logs_q.clone();
+        let mut open = self.center.logs_open;
+        let (lines, err, pending) = (
+            self.center.logs.clone(),
+            self.center.logs_err.clone(),
+            self.center.logs_rx.is_some(),
+        );
+        let mut load = false;
+        ct_card(ui, p, wide, "Logs", |ui| {
+            if ui
+                .add(
+                    egui::Button::new(if open { "Hide logs" } else { "Show logs" })
+                        .min_size(egui::vec2(0.0, touch)),
+                )
+                .clicked()
+            {
+                open = !open;
+                load = open && lines.is_empty();
+            }
+            if !open {
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (i, f) in CT_LOG_FILES.iter().enumerate() {
+                    if ui.selectable_label(file as usize == i, *f).clicked() {
+                        file = i as u8;
+                        load = true;
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (i, l) in CT_LOG_LEVELS.iter().enumerate() {
+                    if ui.selectable_label(level as usize == i, *l).clicked() {
+                        level = i as u8;
+                        load = true;
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut q)
+                        .hint_text("Search logs")
+                        .desired_width(ui.available_width() - 80.0),
+                );
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui
+                    .add(egui::Button::new("Search").min_size(egui::vec2(0.0, touch)))
+                    .clicked()
+                    || enter
+                {
+                    load = true;
+                }
+            });
+            if pending {
+                ui.spinner();
+            }
+            if let Some(e) = &err {
+                ui.label(
+                    RichText::new(format!("Failed: {e}"))
+                        .color(p.bad)
+                        .size(12.5),
+                );
+            } else if lines.is_empty() && !pending {
+                ui.label(RichText::new("No log lines match.").color(p.sub).size(12.5));
+            }
+            egui::ScrollArea::both()
+                .id_salt("ct_logs")
+                .max_height(260.0)
+                .show(ui, |ui| {
+                    for l in &lines {
+                        let c = if l.contains(" ERROR ") {
+                            p.bad
+                        } else if l.contains(" WARNING ") {
+                            p.warn
+                        } else {
+                            p.text
+                        };
+                        ui.add(
+                            egui::Label::new(RichText::new(l).monospace().size(11.0).color(c))
+                                .extend(),
+                        );
+                    }
+                });
+        });
+        self.center.logs_file = file;
+        self.center.logs_level = level;
+        self.center.logs_q = q;
+        self.center.logs_open = open;
+        if load {
+            self.center.logs_rx = None;
+            self.center_load_logs();
         }
     }
 
@@ -4282,6 +4436,11 @@ mod tests {
         assert_eq!(ct_trunc("hello", 4), "hell…");
         assert_eq!(ct_trunc("hi", 4), "hi");
         assert_eq!(ct_enc("a b/c"), "a%20b%2Fc");
+        assert_eq!(ct_logs_path(1, 0, ""), "/api/logs?file=errors&lines=200");
+        assert_eq!(
+            ct_logs_path(3, 3, " a b "),
+            "/api/logs?file=desktop&lines=200&level=ERROR&search=a%20b"
+        );
         assert_eq!(ct_kind_label(Kind::Memory), "memory note");
         // State::days maps 0 -> 30
         let s = State::default();

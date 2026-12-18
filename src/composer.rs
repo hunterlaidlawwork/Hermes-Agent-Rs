@@ -1,2217 +1,1238 @@
-//! Chat composer: multiline input, attach menu + chips, model/reasoning chips, mic,
-//! slash autocomplete, busy queue/steer/stop, approval + clarify cards.
-//! WORKER-OWNED FILE (see WORKERS.md). Everything in the parent module is reachable via `super::*`.
-
+//! Chat composer: pill input, attachments, model + reasoning pickers, slash autocomplete, queue/steer/stop,
+//! approval and clarify cards. WORKER-OWNED FILE (see WORKERS.md). Everything in the parent module is reachable via `super::*`.
+//!
+//! HermesApp has no composer field and lib.rs is not ours, so the state lives in one process-wide
+//! `Mutex<State>` (the app has exactly one composer). `composer_ui` is the entry point.
 use super::*;
+use std::collections::HashMap;
+use std::sync::mpsc::Sender;
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
-// Composer-only state lives beside the app because `src/lib.rs` is owned by another worker.
-// One process hosts one HermesApp, so a process-global guarded cell is enough.
-static STATE: std::sync::LazyLock<std::sync::Mutex<Comp>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(Comp::default()));
+// ── state ────────────────────────────────────────────────────────────────────────────────────
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    Image,
+    Pdf,
+    Media,
+    File,
+}
+
+enum AttState {
+    Uploading,
+    Ready,
+    Failed(String),
+}
+
+struct Att {
+    name: String,
+    kind: Kind,
+    state: AttState,
+    /// Gateway-side paths (image.detach takes these).
+    paths: Vec<String>,
+    /// `@file:` reference to put in the prompt (file.attach only).
+    ref_text: String,
+    rx: Option<Answer>,
+}
+
+/// Result of the file picker thread: (file name, kind, request body without session_id).
+type Picked = Result<(String, Kind, Value), String>;
+
+struct Prov {
+    slug: String,
+    name: String,
+    authed: bool,
+    models: Vec<String>,
+    /// model -> (supports reasoning, can switch it off)
+    caps: HashMap<String, (bool, bool)>,
+}
 
 #[derive(Default)]
-struct Comp {
-    /// Session the composer state belongs to: switching chats drops chips/cards/pickers.
-    sid_seen: Option<String>,
-    chips: Vec<Chip>,
-    attach_open: bool,
-    path_open: bool,
-    path_input: String,
-    attach_rx: Option<Answer>,
-    attach_label: String,
-    attach_queued: bool,
-    detach_rx: Option<Answer>,
-    models: Option<Models>,
-    models_rx: Option<Answer>,
-    models_tried: bool,
-    models_open: bool,
-    model_q: String,
-    pending_model: Option<PendingModel>,
-    model_confirm: Option<String>,
-    set_model_rx: Option<Answer>,
-    reasoning: String,
-    reasoning_display: String,
-    reasoning_loaded: bool,
-    reasoning_get_rx: Option<Answer>,
-    reasoning_set_rx: Option<Answer>,
-    reasoning_open: bool,
-    slash: Vec<SlashItem>,
-    slash_rx: Option<Answer>,
-    slash_for: String,
-    slash_replace_from: Option<usize>,
-    slash_sel: usize,
-    queue_rx: Option<Answer>,
-    pending_queue_text: Option<String>,
-    steer_rx: Option<Answer>,
-    pending_steer_text: Option<String>,
-    interrupt_rx: Option<Answer>,
-    clarify: Option<Clarify>,
-    clarify_done: Option<String>,
-    clarify_answers: Vec<String>,
-    clarify_multi: Vec<Vec<String>>,
-    clarify_poll_rx: Option<Answer>,
-    clarify_poll_at: Option<std::time::Instant>,
-    clarify_locks: Vec<Answer>,
-}
-
-#[derive(Clone)]
-struct Chip {
-    label: String,
-    /// Gateway-side path (used by `image.detach`); empty for non-media refs.
-    path: String,
-    /// True when the gateway queued the file in attached_images/attached_media.
-    queued: bool,
-    /// Exact text inserted into the input; removed again when the chip is detached.
-    token: String,
-}
-
-#[derive(Clone, Default)]
 struct Models {
     model: String,
     provider: String,
-    providers: Vec<ProviderRow>,
+    provs: Vec<Prov>,
 }
 
-#[derive(Clone)]
-struct ProviderRow {
-    slug: String,
-    name: String,
-    models: Vec<String>,
-}
-
-#[derive(Clone)]
-struct PendingModel {
-    model: String,
-    provider: String,
-    confirmed: bool,
-}
-
-#[derive(Clone)]
-struct SlashItem {
+struct Sl {
+    text: String,
     display: String,
     meta: String,
-    text: String,
-    kind: String,
 }
 
-#[derive(Clone)]
-struct Clarify {
-    id: String,
-    questions: Vec<CQ>,
-}
-
-#[derive(Clone)]
-struct CQ {
+struct Question {
     qid: String,
-    question: String,
+    text: String,
     choices: Vec<String>,
     multi: bool,
 }
 
-#[derive(PartialEq, Clone, Copy)]
-enum AKind {
-    Image,
-    Media,
-    Pdf,
-    File,
+struct Clarify {
+    request_id: String,
+    qs: Vec<Question>,
+    cur: usize,
+    typed: String,
+    picked: Vec<bool>,
 }
 
-impl HermesApp {
-    /// Bottom panel of the chat screen. Must be called BEFORE `transcript_ui` so the transcript takes the remaining height.
-    pub(crate) fn composer_ui(&mut self, ui: &mut egui::Ui) {
-        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
-        sync_session(self, &mut st);
-        poll_composer(self, &mut st);
-
-        let mut approval_choice: Option<String> = None;
-        let mut do_send = false;
-        let mut do_queue = false;
-        let mut do_steer = false;
-        let mut do_stop = false;
-        let mut do_voice = false;
-        let mut attach_phone = false;
-        let mut attach_desktop = false;
-        let mut attach_path_submit = false;
-        let mut detach_idx: Option<usize> = None;
-        let mut model_pick: Option<(String, String)> = None;
-        let mut model_confirm_yes = false;
-        let mut model_confirm_no = false;
-        let mut reasoning_pick: Option<String> = None;
-        let mut clarify_confirm = false;
-        let mut clarify_skip = false;
-        let mut want_slash: Option<String> = None;
-        let mut slash_changed = false;
-
-        let wide = self.wide;
-        let phone = !wide;
-        egui::Panel::bottom("composer")
-            .show_separator_line(false)
-            .show(ui, |ui| {
-                // ── approval card ────────────────────────────────────────────────────────────────
-                if let Some(a) = self.approval.as_ref() {
-                    let amber = Color32::from_rgb(0xd2, 0x99, 0x22);
-                    let (bg, fg) = if wide {
-                        (D_CARD, D_FG)
-                    } else {
-                        (CARD, Color32::from_rgb(236, 236, 238))
-                    };
-                    egui::Frame::new()
-                        .fill(bg)
-                        .stroke(Stroke::new(1.0, amber))
-                        .corner_radius(if wide { 12 } else { 18 })
-                        .inner_margin(14)
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("●").color(amber).size(13.0));
-                                ui.label(
-                                    RichText::new("Hermes asks permission")
-                                        .font(FontId::new(15.0, bold()))
-                                        .color(amber),
-                                );
-                            });
-                            ui.add(
-                                egui::Label::new(RichText::new(&a.text).size(if wide {
-                                    15.0
-                                } else {
-                                    17.0
-                                }))
-                                .wrap()
-                                .selectable(true),
-                            );
-                            ui.add_space(4.0);
-                            ui.horizontal_wrapped(|ui| {
-                                for c in &a.choices {
-                                    let deny = choice_is_deny(c);
-                                    let label = choice_label(c);
-                                    let color = if deny {
-                                        Color32::from_rgb(0xf8, 0x51, 0x49)
-                                    } else {
-                                        fg
-                                    };
-                                    let b = egui::Button::new(
-                                        RichText::new(label).size(15.0).color(color),
-                                    )
-                                    .fill(if deny {
-                                        bg
-                                    } else if wide {
-                                        D_ACTIVE
-                                    } else {
-                                        BUBBLE
-                                    })
-                                    .stroke(Stroke::new(
-                                        1.0,
-                                        if deny {
-                                            Color32::from_rgb(0x5a, 0x22, 0x22)
-                                        } else {
-                                            if wide {
-                                                D_BORDER
-                                            } else {
-                                                Color32::from_gray(58)
-                                            }
-                                        },
-                                    ))
-                                    .corner_radius(8)
-                                    .min_size(egui::vec2(
-                                        if phone { 96.0 } else { 0.0 },
-                                        if phone { 44.0 } else { 34.0 },
-                                    ));
-                                    if ui.add(b).clicked() {
-                                        approval_choice = Some(c.clone());
-                                    }
-                                }
-                            });
-                        });
-                    ui.add_space(8.0);
-                }
-
-                // ── clarify card ────────────────────────────────────────────────────────────────
-                if let Some(cl) = st.clarify.clone() {
-                    let accent = if wide { D_PRIMARY } else { ACCENT };
-                    let (bg, fg, sub) = if wide {
-                        (D_CARD, D_FG, D_SUB)
-                    } else {
-                        (CARD, Color32::WHITE, MUTED)
-                    };
-                    egui::Frame::new()
-                        .fill(bg)
-                        .stroke(Stroke::new(1.0, accent))
-                        .corner_radius(if wide { 12 } else { 18 })
-                        .inner_margin(14)
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.label(
-                                RichText::new("Hermes needs your answer")
-                                    .font(FontId::new(15.0, bold()))
-                                    .color(if wide { D_HEAD } else { Color32::WHITE }),
-                            );
-                            for (i, q) in cl.questions.iter().enumerate() {
-                                ui.add_space(6.0);
-                                ui.add(
-                                    egui::Label::new(RichText::new(&q.question).size(if wide {
-                                        15.0
-                                    } else {
-                                        17.0
-                                    }))
-                                    .wrap(),
-                                );
-                                if q.choices.is_empty() {
-                                    if i < st.clarify_answers.len() {
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut st.clarify_answers[i])
-                                                .hint_text("Type your answer")
-                                                .desired_width(f32::INFINITY),
-                                        );
-                                    }
-                                } else if q.multi {
-                                    if i >= st.clarify_multi.len() {
-                                        st.clarify_multi.resize_with(cl.questions.len(), Vec::new);
-                                    }
-                                    ui.horizontal_wrapped(|ui| {
-                                        for ch in &q.choices {
-                                            let on = st.clarify_multi[i].iter().any(|s| s == ch);
-                                            let b = egui::Button::new(
-                                                RichText::new(ch.as_str()).size(14.0).color(
-                                                    if on {
-                                                        if wide {
-                                                            D_HEAD
-                                                        } else {
-                                                            Color32::WHITE
-                                                        }
-                                                    } else {
-                                                        sub
-                                                    },
-                                                ),
-                                            )
-                                            .fill(if on {
-                                                if wide {
-                                                    D_ACTIVE
-                                                } else {
-                                                    BUBBLE
-                                                }
-                                            } else {
-                                                bg
-                                            })
-                                            .corner_radius(14)
-                                            .min_size(egui::vec2(
-                                                0.0,
-                                                if phone { 44.0 } else { 32.0 },
-                                            ));
-                                            if ui.add(b).clicked() {
-                                                let v = &mut st.clarify_multi[i];
-                                                if let Some(pos) = v.iter().position(|s| s == ch) {
-                                                    v.remove(pos);
-                                                } else {
-                                                    v.push(ch.clone());
-                                                }
-                                            }
-                                        }
-                                    });
-                                } else {
-                                    ui.horizontal_wrapped(|ui| {
-                                        for ch in &q.choices {
-                                            let on =
-                                                st.clarify_answers.get(i).is_some_and(|a| a == ch);
-                                            let b = egui::Button::new(
-                                                RichText::new(ch.as_str()).size(14.0).color(
-                                                    if on {
-                                                        if wide {
-                                                            D_HEAD
-                                                        } else {
-                                                            Color32::WHITE
-                                                        }
-                                                    } else {
-                                                        fg
-                                                    },
-                                                ),
-                                            )
-                                            .fill(if on {
-                                                if wide {
-                                                    D_ACTIVE
-                                                } else {
-                                                    BUBBLE
-                                                }
-                                            } else {
-                                                bg
-                                            })
-                                            .stroke(Stroke::new(
-                                                1.0,
-                                                if on {
-                                                    accent
-                                                } else {
-                                                    if wide {
-                                                        D_BORDER
-                                                    } else {
-                                                        Color32::from_gray(52)
-                                                    }
-                                                },
-                                            ))
-                                            .corner_radius(14)
-                                            .min_size(egui::vec2(
-                                                0.0,
-                                                if phone { 44.0 } else { 32.0 },
-                                            ));
-                                            if ui.add(b).clicked() && i < st.clarify_answers.len() {
-                                                st.clarify_answers[i] = ch.clone();
-                                            }
-                                        }
-                                    });
-                                }
-                            }
-                            ui.add_space(8.0);
-                            let ready = (0..cl.questions.len()).all(|i| {
-                                let q = &cl.questions[i];
-                                if q.choices.is_empty() {
-                                    st.clarify_answers
-                                        .get(i)
-                                        .is_some_and(|a| !a.trim().is_empty())
-                                } else if q.multi {
-                                    st.clarify_multi.get(i).is_some_and(|v| !v.is_empty())
-                                } else {
-                                    st.clarify_answers
-                                        .get(i)
-                                        .is_some_and(|a| !a.trim().is_empty())
-                                }
-                            });
-                            ui.horizontal(|ui| {
-                                let yes = egui::Button::new(
-                                    RichText::new("Answer").size(15.0).color(Color32::WHITE),
-                                )
-                                .fill(accent)
-                                .corner_radius(8)
-                                .min_size(egui::vec2(
-                                    if phone { 96.0 } else { 0.0 },
-                                    if phone { 44.0 } else { 34.0 },
-                                ));
-                                if ui.add_enabled(ready, yes).clicked() {
-                                    clarify_confirm = true;
-                                }
-                                let skip =
-                                    egui::Button::new(RichText::new("Skip").size(15.0).color(sub))
-                                        .fill(bg)
-                                        .corner_radius(8)
-                                        .min_size(egui::vec2(
-                                            if phone { 80.0 } else { 0.0 },
-                                            if phone { 44.0 } else { 34.0 },
-                                        ));
-                                if ui.add(skip).clicked() {
-                                    clarify_skip = true;
-                                }
-                            });
-                        });
-                    ui.add_space(8.0);
-                }
-
-                // ── model picker ────────────────────────────────────────────────────────────────
-                if st.models_open {
-                    let (bg, border, fg, sub, accent) = if wide {
-                        (D_PANEL, D_BORDER, D_FG, D_SUB, D_PRIMARY)
-                    } else {
-                        (CARD, Color32::from_gray(48), Color32::WHITE, MUTED, ACCENT)
-                    };
-                    egui::Frame::new()
-                        .fill(bg)
-                        .stroke(Stroke::new(1.0, border))
-                        .corner_radius(if wide { 12 } else { 18 })
-                        .inner_margin(12)
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("Model")
-                                        .font(FontId::new(16.0, bold()))
-                                        .color(fg),
-                                );
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                RichText::new("Close").size(14.0).color(sub),
-                                            )
-                                            .frame(false),
-                                        )
-                                        .clicked()
-                                    {
-                                        st.models_open = false;
-                                    }
-                                });
-                            });
-                            ui.add(
-                                egui::TextEdit::singleline(&mut st.model_q)
-                                    .hint_text("Search models")
-                                    .frame(egui::Frame::new().fill(if wide {
-                                        D_BG
-                                    } else {
-                                        Color32::from_rgb(12, 12, 14)
-                                    }))
-                                    .desired_width(f32::INFINITY),
-                            );
-                            if let Some(msg) = st.model_confirm.clone() {
-                                ui.add_space(4.0);
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(msg)
-                                            .size(14.0)
-                                            .color(Color32::from_rgb(0xd2, 0x99, 0x22)),
-                                    )
-                                    .wrap(),
-                                );
-                                ui.horizontal(|ui| {
-                                    let yes = egui::Button::new(
-                                        RichText::new("Confirm").size(15.0).color(Color32::WHITE),
-                                    )
-                                    .fill(accent)
-                                    .corner_radius(8);
-                                    if ui.add(yes).clicked() {
-                                        model_confirm_yes = true;
-                                    }
-                                    let no = egui::Button::new(
-                                        RichText::new("Cancel").size(15.0).color(sub),
-                                    )
-                                    .fill(bg)
-                                    .corner_radius(8);
-                                    if ui.add(no).clicked() {
-                                        model_confirm_no = true;
-                                    }
-                                });
-                            }
-                            let q = st.model_q.trim().to_lowercase();
-                            if let Some(m) = st.models.clone() {
-                                let mut shown = 0usize;
-                                egui::ScrollArea::vertical()
-                                    .id_salt("composer_models")
-                                    .max_height(if phone { 200.0 } else { 240.0 })
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        for p in &m.providers {
-                                            let hit: Vec<&String> = p
-                                                .models
-                                                .iter()
-                                                .filter(|s| {
-                                                    q.is_empty()
-                                                        || s.to_lowercase().contains(&q)
-                                                        || p.name.to_lowercase().contains(&q)
-                                                })
-                                                .collect();
-                                            if hit.is_empty() {
-                                                continue;
-                                            }
-                                            ui.add_space(4.0);
-                                            ui.label(RichText::new(&p.name).size(13.0).color(sub));
-                                            for model in hit {
-                                                shown += 1;
-                                                let selected = m.model == *model
-                                                    && (m.provider == p.slug
-                                                        || m.provider.is_empty());
-                                                if pick_row(
-                                                    ui,
-                                                    &format!("{}  ·  {}", model, p.slug),
-                                                    selected,
-                                                    phone,
-                                                )
-                                                .clicked()
-                                                {
-                                                    model_pick =
-                                                        Some((model.clone(), p.slug.clone()));
-                                                }
-                                            }
-                                        }
-                                    });
-                                if shown == 0 {
-                                    ui.label(
-                                        RichText::new("No models match.").size(14.0).color(sub),
-                                    );
-                                }
-                            } else {
-                                let msg = if st.models_rx.is_some() {
-                                    "Loading models…"
-                                } else {
-                                    "No model list loaded."
-                                };
-                                ui.label(RichText::new(msg).size(14.0).color(sub));
-                            }
-                        });
-                    ui.add_space(8.0);
-                }
-
-                // ── reasoning picker ────────────────────────────────────────────────────────────
-                if st.reasoning_open {
-                    let (bg, border, fg, _sub, accent) = if wide {
-                        (D_PANEL, D_BORDER, D_FG, D_SUB, D_PRIMARY)
-                    } else {
-                        (CARD, Color32::from_gray(48), Color32::WHITE, MUTED, ACCENT)
-                    };
-                    egui::Frame::new()
-                        .fill(bg)
-                        .stroke(Stroke::new(1.0, border))
-                        .corner_radius(if wide { 12 } else { 18 })
-                        .inner_margin(12)
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.label(
-                                RichText::new("Reasoning effort")
-                                    .font(FontId::new(16.0, bold()))
-                                    .color(fg),
-                            );
-                            for lvl in REASONING_LEVELS {
-                                if pick_row(
-                                    ui,
-                                    &reasoning_label(lvl),
-                                    st.reasoning.eq_ignore_ascii_case(lvl),
-                                    phone,
-                                )
-                                .clicked()
-                                {
-                                    reasoning_pick = Some((*lvl).to_string());
-                                }
-                            }
-                            ui.add_space(4.0);
-                            let showing = st.reasoning_display != "hide";
-                            let label = if showing {
-                                "Hide thinking"
-                            } else {
-                                "Show thinking"
-                            };
-                            if pick_row(ui, label, false, phone).clicked() {
-                                reasoning_pick = Some(if showing {
-                                    "hide".into()
-                                } else {
-                                    "show".into()
-                                });
-                            }
-                            let _ = accent;
-                        });
-                    ui.add_space(8.0);
-                }
-
-                // ── attach menu ─────────────────────────────────────────────────────────────────
-                if st.attach_open {
-                    let (bg, border, sub, accent) = if wide {
-                        (D_PANEL, D_BORDER, D_SUB, D_PRIMARY)
-                    } else {
-                        (CARD, Color32::from_gray(48), MUTED, ACCENT)
-                    };
-                    egui::Frame::new()
-                        .fill(bg)
-                        .stroke(Stroke::new(1.0, border))
-                        .corner_radius(if wide { 12 } else { 18 })
-                        .inner_margin(10)
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal_wrapped(|ui| {
-                                let h = if phone { 44.0 } else { 34.0 };
-                                let pick_label = if phone {
-                                    "Attach file"
-                                } else {
-                                    "Attach file…"
-                                };
-                                if ui
-                                    .add(
-                                        egui::Button::new(RichText::new(pick_label).size(15.0))
-                                            .fill(if wide { D_CARD } else { BUBBLE })
-                                            .corner_radius(8)
-                                            .min_size(egui::vec2(0.0, h)),
-                                    )
-                                    .clicked()
-                                {
-                                    if phone {
-                                        attach_phone = true;
-                                    } else {
-                                        attach_desktop = true;
-                                    }
-                                }
-                                if ui
-                                    .add(
-                                        egui::Button::new(RichText::new("Attach path…").size(15.0))
-                                            .fill(if wide { D_CARD } else { BUBBLE })
-                                            .corner_radius(8)
-                                            .min_size(egui::vec2(0.0, h)),
-                                    )
-                                    .clicked()
-                                {
-                                    st.path_open = !st.path_open;
-                                }
-                            });
-                            if st.path_open {
-                                ui.horizontal(|ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut st.path_input)
-                                            .hint_text("Path on the gateway")
-                                            .desired_width(ui.available_width() - 90.0),
-                                    );
-                                    let h = if phone { 44.0 } else { 34.0 };
-                                    let ok = !st.path_input.trim().is_empty();
-                                    if ui
-                                        .add_enabled(
-                                            ok,
-                                            egui::Button::new(
-                                                RichText::new("Attach")
-                                                    .size(15.0)
-                                                    .color(Color32::WHITE),
-                                            )
-                                            .fill(accent)
-                                            .corner_radius(8)
-                                            .min_size(egui::vec2(0.0, h)),
-                                        )
-                                        .clicked()
-                                    {
-                                        attach_path_submit = true;
-                                    }
-                                });
-                            }
-                            let _ = sub;
-                        });
-                    ui.add_space(6.0);
-                }
-
-                // ── attachment chips ────────────────────────────────────────────────────────────
-                if !st.chips.is_empty() {
-                    let mut del = None;
-                    ui.horizontal_wrapped(|ui| {
-                        for (i, c) in st.chips.iter().enumerate() {
-                            let (bg, border, fg) = if wide {
-                                (D_CARD, D_BORDER, D_FG)
-                            } else {
-                                (CARD, Color32::from_gray(52), Color32::WHITE)
-                            };
-                            egui::Frame::new()
-                                .fill(bg)
-                                .stroke(Stroke::new(1.0, border))
-                                .corner_radius(14)
-                                .inner_margin(egui::Margin::symmetric(10, 4))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new(&c.label).size(13.0).color(fg));
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    RichText::new("×").size(15.0).color(MUTED),
-                                                )
-                                                .frame(false),
-                                            )
-                                            .clicked()
-                                        {
-                                            del = Some(i);
-                                        }
-                                    });
-                                });
-                        }
-                    });
-                    if del.is_some() {
-                        detach_idx = del;
-                    }
-                    ui.add_space(4.0);
-                }
-
-                // ── slash completion state (RPC result wins when it matches the typed text) ──────
-                let input_now = self.input.clone();
-                let slash_typing = slash_typing(&input_now);
-                let rpc_fresh = !st.slash_for.is_empty() && st.slash_for == input_now;
-                let mut items: Vec<SlashItem> = if slash_typing {
-                    if rpc_fresh && !st.slash.is_empty() {
-                        st.slash.clone()
-                    } else {
-                        local_slash(&self.cmds, &input_now)
-                    }
-                } else {
-                    Vec::new()
-                };
-                if !slash_typing {
-                    if !st.slash_for.is_empty() || !st.slash.is_empty() {
-                        st.slash_for.clear();
-                        st.slash.clear();
-                        slash_changed = true;
-                    }
-                    st.slash_sel = 0;
-                }
-                if slash_typing
-                    && self.client.is_some()
-                    && st.slash_rx.is_none()
-                    && st.slash_for != input_now
-                {
-                    want_slash = Some(input_now.clone());
-                }
-                if items.len() > 12 {
-                    items.truncate(12);
-                }
-                let slash_open = slash_typing && !items.is_empty();
-                if st.slash_sel >= items.len() {
-                    st.slash_sel = 0;
-                }
-
-                let input_id = egui::Id::unique("composer_input");
-                let input_focused = ui.memory(|m| m.has_focus(input_id));
-                let mut apply_slash: Option<SlashItem> = None;
-                let mut slash_key_enter = false;
-
-                if input_focused && slash_open {
-                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown))
-                    {
-                        st.slash_sel = (st.slash_sel + 1) % items.len();
-                    }
-                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
-                        st.slash_sel = (st.slash_sel + items.len() - 1) % items.len();
-                    }
-                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)) {
-                        apply_slash = items.get(st.slash_sel).cloned();
-                    }
-                    if wide
-                        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
-                    {
-                        slash_key_enter = true;
-                        apply_slash = items.get(st.slash_sel).cloned();
-                    }
-                }
-
-                if slash_open {
-                    let (bg, border, accent) = if wide {
-                        (D_PANEL, D_BORDER, D_PRIMARY)
-                    } else {
-                        (CARD, Color32::from_gray(48), ACCENT)
-                    };
-                    egui::Frame::new()
-                        .fill(bg)
-                        .stroke(Stroke::new(1.0, border))
-                        .corner_radius(if wide { 10 } else { 16 })
-                        .inner_margin(8)
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            egui::ScrollArea::vertical()
-                                .id_salt("composer_slash")
-                                .max_height(if phone { 180.0 } else { 220.0 })
-                                .show(ui, |ui| {
-                                    for (i, it) in items.iter().enumerate() {
-                                        let tag = if it.kind.is_empty() { "" } else { &it.kind };
-                                        let label = if it.meta.is_empty() {
-                                            it.display.clone()
-                                        } else if it.meta.chars().count() > 64 {
-                                            format!(
-                                                "{}  {}",
-                                                it.display,
-                                                it.meta.chars().take(64).collect::<String>()
-                                            )
-                                        } else {
-                                            format!("{}  {}", it.display, it.meta)
-                                        };
-                                        let label = if tag.is_empty() {
-                                            label
-                                        } else {
-                                            format!("{label}  [{tag}]")
-                                        };
-                                        if pick_row(ui, &label, i == st.slash_sel, phone).clicked()
-                                        {
-                                            apply_slash = Some(it.clone());
-                                        }
-                                    }
-                                });
-                            let _ = accent;
-                        });
-                    ui.add_space(6.0);
-                }
-
-                if let Some(it) = apply_slash.clone() {
-                    apply_slash_item(&mut self.input, &it, st.slash_replace_from);
-                    st.slash.clear();
-                    st.slash_for.clear();
-                    st.slash_rx = None;
-                    st.slash_sel = 0;
-                    slash_changed = true;
-                    ui.memory_mut(|m| m.request_focus(input_id));
-                }
-                let suppress_send = slash_key_enter && apply_slash.is_some();
-
-                // ── input + controls ────────────────────────────────────────────────────────────
-                let (card_bg, card_border, fg, sub) = if wide {
-                    (D_COMPOSER, D_BORDER, D_FG, D_SUB)
-                } else {
-                    (
-                        Color32::from_rgb(16, 16, 18),
-                        Color32::from_gray(48),
-                        Color32::WHITE,
-                        MUTED,
-                    )
-                };
-                let ready_conn = self.conn == Conn::On && self.sid.is_some();
-                let has_text = !self.input.trim().is_empty();
-                let mut enter_send = false;
-                let mut enter_cmd = false;
-                if input_focused && !slash_key_enter {
-                    enter_cmd =
-                        ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
-                    if wide {
-                        enter_send = ui
-                            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-                    }
-                }
-
-                egui::Frame::new()
-                    .fill(card_bg)
-                    .stroke(Stroke::new(1.0, card_border))
-                    .corner_radius(if wide { 14 } else { 28 })
-                    .inner_margin(egui::Margin::symmetric(12, 10))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let hint =
-                            format!("Message {}…", self.profile.as_deref().unwrap_or("Hermes"));
-                        egui::ScrollArea::vertical()
-                            .id_salt("composer_scroll")
-                            .max_height(if phone { 140.0 } else { 180.0 })
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::TextEdit::multiline(&mut self.input)
-                                        .id(input_id)
-                                        .desired_rows(1)
-                                        .desired_width(f32::INFINITY)
-                                        .frame(egui::Frame::NONE)
-                                        .hint_text(hint)
-                                        .text_color(fg),
-                                );
-                            });
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            let sz = if phone { 44.0 } else { 34.0 };
-                            if plus_btn(ui, sz).clicked() {
-                                st.attach_open = !st.attach_open;
-                                if !st.attach_open {
-                                    st.path_open = false;
-                                }
-                            }
-                            if phone && mic_btn(ui, sz).clicked() {
-                                do_voice = true;
-                            }
-                            // model chip
-                            let model_label = model_chip_label(self, &st, phone);
-                            if chip_btn(ui, &model_label, wide, st.models_open).clicked() {
-                                st.models_open = !st.models_open;
-                                st.reasoning_open = false;
-                                st.attach_open = false;
-                                if st.models_open && st.models.is_none() {
-                                    st.models_tried = false;
-                                }
-                            }
-                            // reasoning chip
-                            let r_label = reasoning_label(&st.reasoning);
-                            if chip_btn(ui, &r_label, wide, st.reasoning_open).clicked() {
-                                st.reasoning_open = !st.reasoning_open;
-                                st.models_open = false;
-                                st.attach_open = false;
-                            }
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if self.busy {
-                                    let stop = egui::Button::new(
-                                        RichText::new("Stop")
-                                            .size(14.0)
-                                            .color(Color32::from_rgb(0xf8, 0x51, 0x49)),
-                                    )
-                                    .fill(card_bg)
-                                    .stroke(Stroke::new(1.0, Color32::from_rgb(0x5a, 0x22, 0x22)))
-                                    .corner_radius(16)
-                                    .min_size(egui::vec2(
-                                        if phone { 68.0 } else { 0.0 },
-                                        if phone { 44.0 } else { 34.0 },
-                                    ));
-                                    if ui.add(stop).clicked() {
-                                        do_stop = true;
-                                    }
-                                    let h = if phone { 44.0 } else { 34.0 };
-                                    let queue = egui::Button::new(
-                                        RichText::new("Queue").size(14.0).color(fg),
-                                    )
-                                    .fill(if wide { D_CARD } else { BUBBLE })
-                                    .corner_radius(16)
-                                    .min_size(egui::vec2(if phone { 72.0 } else { 0.0 }, h));
-                                    if ui.add_enabled(has_text && ready_conn, queue).clicked() {
-                                        do_queue = true;
-                                    }
-                                    let steer = egui::Button::new(
-                                        RichText::new("Steer").size(14.0).color(fg),
-                                    )
-                                    .fill(if wide { D_CARD } else { BUBBLE })
-                                    .corner_radius(16)
-                                    .min_size(egui::vec2(if phone { 68.0 } else { 0.0 }, h));
-                                    if ui.add_enabled(has_text && ready_conn, steer).clicked() {
-                                        do_steer = true;
-                                    }
-                                } else {
-                                    let ready = ready_conn && has_text;
-                                    if send_btn(ui, ready, wide).clicked() && ready {
-                                        do_send = true;
-                                    }
-                                    if !phone && mic_btn(ui, sz).clicked() {
-                                        do_voice = true;
-                                    }
-                                }
-                            });
-                            let _ = sub;
-                        });
-                    });
-
-                if (enter_cmd || enter_send) && !suppress_send && ready_conn {
-                    if has_text && enter_cmd {
-                        enter_send = true;
-                    }
-                    if enter_send && has_text {
-                        if self.busy {
-                            // Desktop Enter while busy queues behind the live turn (same default as
-                            // the gateway's busy_input_mode="interrupt"? No: explicit queue is safe).
-                            do_queue = true;
-                        } else {
-                            do_send = true;
-                        }
-                    }
-                }
-                if slash_changed {
-                    ui.ctx().request_repaint();
-                }
-            });
-
-        // ── actions ────────────────────────────────────────────────────────────────────────
-        if let Some(c) = approval_choice {
-            self.answer_approval(&c);
-        }
-        if clarify_confirm {
-            submit_clarify(self, &mut st, false);
-        } else if clarify_skip {
-            submit_clarify(self, &mut st, true);
-        }
-        if model_confirm_no {
-            st.model_confirm = None;
-            st.pending_model = None;
-        }
-        if model_confirm_yes {
-            if let Some(p) = st.pending_model.clone() {
-                set_model(self, &mut st, p.model, p.provider, true);
-            }
-        }
-        if let Some((m, p)) = model_pick {
-            st.models_open = false;
-            st.model_confirm = None;
-            set_model(self, &mut st, m, p, false);
-        }
-        if let Some(val) = reasoning_pick {
-            st.reasoning_open = false;
-            set_reasoning(self, &mut st, val);
-        }
-        if attach_phone {
-            st.attach_open = false;
-            if let Some((name, bytes)) = android::pick_file() {
-                attach_bytes(self, &mut st, name, bytes)
-            }
-        }
-        if attach_desktop {
-            st.attach_open = false;
-            if let Some(path) = pick_desktop_file() {
-                attach_path(self, &mut st, path);
-            }
-        }
-        if attach_path_submit {
-            let p = st.path_input.trim().to_string();
-            st.path_input.clear();
-            st.path_open = false;
-            if !p.is_empty() {
-                attach_path(self, &mut st, p);
-            }
-        }
-        if let Some(i) = detach_idx {
-            detach_chip(self, &mut st, i);
-        }
-        if do_voice {
-            self.voice_toggle();
-        }
-        if do_stop {
-            stop_turn(self, &mut st);
-        } else if do_steer {
-            steer_prompt(self, &mut st);
-        } else if do_queue {
-            queue_prompt(self, &mut st);
-        } else if do_send {
-            let had_chips = !st.chips.is_empty();
-            self.send();
-            if had_chips && !self.busy && self.input.is_empty() && self.status.is_empty() {
-                // self.send() clears the input and flips busy on success; chips are consumed by
-                // the gateway on prompt.submit, so drop the local chips to match.
-            }
-            if self.busy {
-                st.chips.clear();
-            }
-        }
-        if let Some(text) = want_slash {
-            if let Some(c) = self.client.as_ref() {
-                let mut params = json!({"text": text});
-                if let Some(sid) = self.sid.clone() {
-                    params["session_id"] = json!(sid);
-                }
-                st.slash_for = text;
-                st.slash_rx = Some(c.call("complete.slash", params));
-            }
-        }
-    }
+#[derive(Default)]
+struct State {
+    sid: Option<String>,
+    atts: Vec<Att>,
+    pick_rx: Option<Receiver<Picked>>,
+    menu: bool,
+    path_open: bool,
+    path: String,
+    models: Option<Models>,
+    models_rx: Option<Answer>,
+    model_open: bool,
+    model_q: String,
+    set_rx: Option<Answer>,
+    /// A model pick waiting for the user to confirm an expensive switch: (value, message).
+    confirm: Option<(String, String)>,
+    reason_open: bool,
+    reason: String,
+    reason_rx: Option<Answer>,
+    slash: Vec<Sl>,
+    slash_for: String,
+    slash_rx: Option<Answer>,
+    slash_sel: usize,
+    slash_dismissed: String,
+    /// Prompts queued while busy; shown above the box and moved into the transcript when the turn ends.
+    queued: Vec<String>,
+    was_busy: bool,
+    ops: Vec<(&'static str, Answer)>,
+    clarify: Option<Clarify>,
 }
 
-// ── state helpers ────────────────────────────────────────────────────────────────────────────
-
-fn sync_session(app: &HermesApp, st: &mut Comp) {
-    if st.sid_seen == app.sid {
-        return;
-    }
-    st.sid_seen = app.sid.clone();
-    st.chips.clear();
-    st.attach_rx = None;
-    st.attach_open = false;
-    st.path_open = false;
-    st.models = None;
-    st.models_tried = false;
-    st.models_rx = None;
-    st.models_open = false;
-    st.model_confirm = None;
-    st.pending_model = None;
-    st.reasoning = "medium".into();
-    st.reasoning_display.clear();
-    st.reasoning_loaded = false;
-    st.reasoning_get_rx = None;
-    st.reasoning_set_rx = None;
-    st.reasoning_open = false;
-    st.slash.clear();
-    st.slash_rx = None;
-    st.slash_for.clear();
-    st.clarify = None;
-    st.clarify_done = None;
-    st.clarify_answers.clear();
-    st.clarify_multi.clear();
-    st.clarify_poll_rx = None;
-    st.clarify_poll_at = None;
-    st.clarify_locks.clear();
-    st.queue_rx = None;
-    st.pending_queue_text = None;
-    st.steer_rx = None;
-    st.pending_steer_text = None;
-    st.interrupt_rx = None;
+fn state() -> MutexGuard<'static, State> {
+    static ST: OnceLock<Mutex<State>> = OnceLock::new();
+    ST.get_or_init(|| Mutex::new(State::default()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
-fn poll_composer(app: &mut HermesApp, st: &mut Comp) {
-    // start loading models / reasoning for the open chat
-    if app.conn == Conn::On && app.sid.is_some() {
-        if st.models.is_none() && !st.models_tried && st.models_rx.is_none() {
-            if let Some(c) = app.client.as_ref() {
-                let mut params = json!({});
-                if let Some(sid) = app.sid.clone() {
-                    params["session_id"] = json!(sid);
-                }
-                st.models_tried = true;
-                st.models_rx = Some(c.call("model.options", params));
-            }
-        }
-        if !st.reasoning_loaded && st.reasoning_get_rx.is_none() {
-            if let Some(c) = app.client.as_ref() {
-                let mut params = json!({"key": "reasoning"});
-                if let Some(sid) = app.sid.clone() {
-                    params["session_id"] = json!(sid);
-                }
-                st.reasoning_get_rx = Some(c.call("config.get", params));
-            }
-        }
-    }
+// ── pure helpers (unit-tested) ───────────────────────────────────────────────────────────────
 
-    if let Some(rx) = &st.attach_rx {
-        if let Ok(r) = rx.try_recv() {
-            st.attach_rx = None;
-            match r {
-                Ok(v) => {
-                    if v["attached"].as_bool() == Some(false) {
-                        let why = {
-                            let m = text_of(&v["message"]);
-                            if m.is_empty() {
-                                "gateway refused the attachment".into()
-                            } else {
-                                m
-                            }
-                        };
-                        app.status = format!("Failed: attach: {why}");
-                    } else {
-                        let token = {
-                            let a = text_of(&v["ref_text"]);
-                            if a.is_empty() {
-                                text_of(&v["text"])
-                            } else {
-                                a
-                            }
-                        };
-                        let path = text_of(&v["path"]);
-                        let label = {
-                            let n = text_of(&v["name"]);
-                            if !n.is_empty() {
-                                n
-                            } else {
-                                let p = text_of(&v["path"]);
-                                if !p.is_empty() {
-                                    basename(&p)
-                                } else if !st.attach_label.is_empty() {
-                                    st.attach_label.clone()
-                                } else {
-                                    "attachment".into()
-                                }
-                            }
-                        };
-                        if !token.is_empty() {
-                            append_token(&mut app.input, &token);
-                        }
-                        st.chips.push(Chip {
-                            label: label.clone(),
-                            path,
-                            queued: st.attach_queued,
-                            token,
-                        });
-                        app.status = format!("Attached {label}.");
-                    }
-                }
-                Err(e) => app.status = format!("Failed: attach: {e}"),
-            }
-        }
-    }
-    if let Some(rx) = &st.detach_rx {
-        if let Ok(r) = rx.try_recv() {
-            st.detach_rx = None;
-            if let Err(e) = r {
-                app.status = format!("Failed: detach: {e}");
-            }
-        }
-    }
-    if let Some(rx) = &st.models_rx {
-        if let Ok(r) = rx.try_recv() {
-            st.models_rx = None;
-            match r {
-                Ok(v) => {
-                    let m = parse_models(&v);
-                    if !m.model.is_empty() {
-                        app.model_line = if m.provider.is_empty() {
-                            m.model.clone()
-                        } else {
-                            format!("{} via {}", m.model, m.provider)
-                        };
-                    }
-                    st.models = Some(m);
-                }
-                Err(e) => {
-                    app.status = format!("Failed: model list: {e}");
-                    st.models_tried = true;
-                }
-            }
-        }
-    }
-    if let Some(rx) = &st.set_model_rx {
-        if let Ok(r) = rx.try_recv() {
-            st.set_model_rx = None;
-            match r {
-                Ok(v) => {
-                    let confirm_required = v["confirm_required"].as_bool() == Some(true);
-                    let already_confirmed = st.pending_model.as_ref().is_some_and(|p| p.confirmed);
-                    if confirm_required && !already_confirmed {
-                        let msg = {
-                            let a = text_of(&v["confirm_message"]);
-                            if a.is_empty() {
-                                text_of(&v["warning"])
-                            } else {
-                                a
-                            }
-                        };
-                        st.model_confirm = Some(if msg.is_empty() {
-                            "Confirm this model switch?".into()
-                        } else {
-                            msg
-                        });
-                        app.status.clear();
-                    } else {
-                        let deferred = v["deferred"].as_bool() == Some(true)
-                            || v["status"].as_str() == Some("deferred");
-                        if let Some(p) = st.pending_model.take() {
-                            app.model_line = if p.provider.is_empty() {
-                                p.model.clone()
-                            } else {
-                                format!("{} via {}", p.model, p.provider)
-                            };
-                            let warning = text_of(&v["warning"]);
-                            app.status = if deferred {
-                                format!("Model {} applies next turn.", p.model)
-                            } else if !warning.is_empty() && warning != "Failed" {
-                                warning
-                            } else {
-                                format!("Model: {}", p.model)
-                            };
-                        }
-                        st.model_confirm = None;
-                        st.models = None;
-                        st.models_tried = false;
-                    }
-                }
-                Err(e) => {
-                    app.status = format!("Failed: model switch: {e}");
-                    st.pending_model = None;
-                    st.model_confirm = None;
-                }
-            }
-        }
-    }
-    if let Some(rx) = &st.reasoning_get_rx {
-        if let Ok(r) = rx.try_recv() {
-            st.reasoning_get_rx = None;
-            st.reasoning_loaded = true;
-            if let Ok(v) = r {
-                let val = text_of(&v["value"]);
-                if !val.is_empty() {
-                    st.reasoning = val;
-                }
-                st.reasoning_display = text_of(&v["display"]);
-            }
-        }
-    }
-    if let Some(rx) = &st.reasoning_set_rx {
-        if let Ok(r) = rx.try_recv() {
-            st.reasoning_set_rx = None;
-            match r {
-                Ok(v) => {
-                    let val = {
-                        let x = text_of(&v["value"]);
-                        if x.is_empty() {
-                            text_of(&v["display"])
-                        } else {
-                            x
-                        }
-                    };
-                    if is_display_word(&val) {
-                        st.reasoning_display = val;
-                        app.status = format!(
-                            "Thinking: {}.",
-                            if st.reasoning_display == "hide" {
-                                "hidden"
-                            } else {
-                                "shown"
-                            }
-                        );
-                    } else if !val.is_empty() {
-                        st.reasoning = val.clone();
-                        app.status = format!("Reasoning: {}", reasoning_label(&val));
-                    }
-                    st.reasoning_loaded = true;
-                }
-                Err(e) => app.status = format!("Failed: reasoning: {e}"),
-            }
-        }
-    }
-    if let Some(rx) = &st.slash_rx {
-        if let Ok(r) = rx.try_recv() {
-            st.slash_rx = None;
-            if let Ok(v) = r {
-                st.slash = parse_slash(&v);
-                st.slash_replace_from = v["replace_from"].as_u64().map(|n| n as usize);
-                st.slash_sel = 0;
-            }
-        }
-    }
-
-    // clarify discovery: the gateway sends clarify as a server->client request; the open
-    // request is readable through session.events.since (last_seen past the ring = no replay).
-    poll_clarify(app, st);
-    if let Some(rx) = &st.clarify_poll_rx {
-        if let Ok(r) = rx.try_recv() {
-            st.clarify_poll_rx = None;
-            if let Ok(v) = r {
-                let found = v["open_requests"]
-                    .as_array()
-                    .and_then(|arr| arr.iter().find(|q| q["method"].as_str() == Some("clarify")))
-                    .and_then(parse_clarify);
-                match found {
-                    Some(cl) => {
-                        if st.clarify_done.as_deref() == Some(cl.id.as_str()) {
-                            // still listed for a beat after our locks; never re-open the card
-                        } else {
-                            let same = st.clarify.as_ref().is_some_and(|old| old.id == cl.id);
-                            if !same {
-                                let n = cl.questions.len();
-                                st.clarify = Some(cl);
-                                st.clarify_answers = vec![String::new(); n];
-                                st.clarify_multi = vec![Vec::new(); n];
-                            }
-                            if app.status.contains("cannot answer yet: clarify") {
-                                app.status.clear();
-                            }
-                        }
-                    }
-                    None => {
-                        st.clarify_done = None;
-                        // request settled/timed out without us
-                        if st.clarify.as_ref().is_some_and(|cl| !cl.id.is_empty()) {
-                            st.clarify = None;
-                            st.clarify_answers.clear();
-                            st.clarify_multi.clear();
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if !st.clarify_locks.is_empty() {
-        let mut keep = Vec::new();
-        for rx in st.clarify_locks.drain(..) {
-            match rx.try_recv() {
-                Ok(Ok(v)) => {
-                    if text_of(&v["status"]) == "expired" {
-                        app.status.clear();
-                    }
-                }
-                Ok(Err(e)) => app.status = format!("Failed: clarify: {e}"),
-                Err(std::sync::mpsc::TryRecvError::Empty) => keep.push(rx),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
-            }
-        }
-        st.clarify_locks = keep;
-    }
-    if let Some(rx) = &st.interrupt_rx {
-        if let Ok(r) = rx.try_recv() {
-            st.interrupt_rx = None;
-            match r {
-                Ok(v) => {
-                    app.busy = false;
-                    app.status = match v["status"].as_str() {
-                        Some("not_interrupted") => "The turn already ended.".into(),
-                        _ => "Stopped.".into(),
-                    };
-                }
-                Err(e) => app.status = format!("Failed: stop: {e}"),
-            }
-        }
-    }
-    if let Some(rx) = &st.queue_rx {
-        if let Ok(r) = rx.try_recv() {
-            st.queue_rx = None;
-            let text = st.pending_queue_text.take().unwrap_or_default();
-            match r {
-                Ok(v) => {
-                    app.status = if v["status"].as_str() == Some("streaming") {
-                        app.busy = true;
-                        "Hermes is working…".into()
-                    } else {
-                        "Queued for after this turn.".into()
-                    };
-                }
-                Err(e) => {
-                    if app.input.trim().is_empty() && !text.is_empty() {
-                        app.input = text.clone();
-                    }
-                    if app
-                        .messages
-                        .last()
-                        .is_some_and(|m| m.role == "user" && m.content == text)
-                    {
-                        app.messages.pop();
-                    }
-                    app.status = format!("Failed: queue: {e}");
-                }
-            }
-        }
-    }
-    if let Some(rx) = &st.steer_rx {
-        if let Ok(r) = rx.try_recv() {
-            st.steer_rx = None;
-            let text = st.pending_steer_text.take().unwrap_or_default();
-            match r {
-                Ok(v) => {
-                    if v["status"].as_str() == Some("rejected") {
-                        // Agent went idle: the correction becomes a normal next turn.
-                        send_from_text(app, st, text, false);
-                    } else if v["voice_stopped"].as_bool() == Some(true) {
-                        app.status.clear();
-                    } else {
-                        if !text.is_empty() {
-                            app.messages.push(Msg {
-                                role: "user".into(),
-                                content: text,
-                            });
-                        }
-                        app.status = "Steered into the running turn.".into();
-                    }
-                }
-                Err(e) => {
-                    if app.input.trim().is_empty() && !text.is_empty() {
-                        app.input = text;
-                    }
-                    app.status = format!("Failed: steer: {e}");
-                }
-            }
-        }
-    }
-}
-
-fn poll_clarify(app: &mut HermesApp, st: &mut Comp) {
-    if !app.busy || st.clarify_poll_rx.is_some() {
-        return;
-    }
-    let (Some(_), Some(sid)) = (app.client.as_ref(), app.sid.clone()) else {
-        return;
-    };
-    let now = std::time::Instant::now();
-    if let Some(t) = st.clarify_poll_at {
-        if now.duration_since(t).as_secs_f64() < 1.5 {
-            return;
-        }
-    }
-    st.clarify_poll_at = Some(now);
-    if let Some(c) = app.client.as_ref() {
-        st.clarify_poll_rx = Some(c.call(
-            "session.events.since",
-            json!({"session_id": sid, "last_seen": 9007199254740991i64}),
-        ));
-    }
-}
-
-// ── actions ──────────────────────────────────────────────────────────────────────────────────
-
-fn set_model(app: &mut HermesApp, st: &mut Comp, model: String, provider: String, confirm: bool) {
-    let (Some(c), Some(sid)) = (app.client.as_ref(), app.sid.clone()) else {
-        app.status = "Failed: open a chat before switching models.".into();
-        return;
-    };
-    let value = if provider.is_empty() {
-        model.clone()
-    } else {
-        format!("{model} --provider {provider}")
-    };
-    let mut params = json!({"session_id": sid, "key": "model", "value": value});
-    if confirm {
-        params["confirm_expensive_model"] = json!(true);
-    }
-    st.pending_model = Some(PendingModel {
-        model,
-        provider,
-        confirmed: confirm,
-    });
-    st.set_model_rx = Some(c.call("config.set", params));
-    app.status = "Switching model…".into();
-}
-
-fn set_reasoning(app: &mut HermesApp, st: &mut Comp, value: String) {
-    let Some(c) = app.client.as_ref() else {
-        app.status = "Failed: not connected.".into();
-        return;
-    };
-    let mut params = json!({"key": "reasoning", "value": value});
-    if let Some(sid) = app.sid.clone() {
-        params["session_id"] = json!(sid);
-    }
-    st.reasoning_set_rx = Some(c.call("config.set", params));
-    app.status = "Setting reasoning…".into();
-}
-
-fn attach_bytes(app: &mut HermesApp, st: &mut Comp, name: String, bytes: Vec<u8>) {
-    let (Some(c), Some(sid)) = (app.client.as_ref(), app.sid.clone()) else {
-        app.status = "Failed: open a chat before attaching files.".into();
-        return;
-    };
-    if bytes.is_empty() {
-        app.status = "Failed: attach: the file is empty.".into();
-        return;
-    }
-    let b64 = b64_encode(&bytes);
-    let ext = ext_of(&name);
-    let params = match attach_kind(&name) {
-        AKind::Image => {
-            json!({"session_id": sid, "content_base64": b64, "filename": name, "ext": ext})
-        }
-        AKind::Media => {
-            json!({"session_id": sid, "content_base64": b64, "filename": name, "ext": ext})
-        }
-        AKind::Pdf => json!({"session_id": sid, "content_base64": b64, "filename": name}),
-        AKind::File => {
-            json!({"session_id": sid, "data_url": format!("data:application/octet-stream;base64,{b64}"), "name": name})
-        }
-    };
-    let method = attach_method_for(&name);
-    st.attach_queued = method != "file.attach";
-    st.attach_label = name;
-    st.attach_rx = Some(c.call(method, params));
-}
-
-fn attach_path(app: &mut HermesApp, st: &mut Comp, path: String) {
-    let (Some(c), Some(sid)) = (app.client.as_ref(), app.sid.clone()) else {
-        app.status = "Failed: open a chat before attaching files.".into();
-        return;
-    };
-    let name = basename(&path);
-    let params = match attach_kind(&path) {
-        AKind::Image => json!({"session_id": sid, "path": path}),
-        AKind::Media => json!({"session_id": sid, "path": path}),
-        AKind::Pdf => json!({"session_id": sid, "path": path}),
-        AKind::File => json!({"session_id": sid, "path": path, "name": name}),
-    };
-    let method = attach_method_for_path(&path);
-    st.attach_queued = method != "file.attach";
-    st.attach_label = name;
-    st.attach_rx = Some(c.call(method, params));
-}
-
-fn detach_chip(app: &mut HermesApp, st: &mut Comp, idx: usize) {
-    if idx >= st.chips.len() {
-        return;
-    }
-    let chip = st.chips.remove(idx);
-    if !chip.token.is_empty() {
-        app.input = app.input.replace(&chip.token, "");
-        app.input = app.input.trim().to_string();
-    }
-    if chip.queued && !chip.path.is_empty() {
-        if let (Some(c), Some(sid)) = (app.client.as_ref(), app.sid.clone()) {
-            st.detach_rx = Some(c.call(
-                "image.detach",
-                json!({"session_id": sid, "path": chip.path}),
-            ));
-        }
-    }
-}
-
-fn stop_turn(app: &mut HermesApp, st: &mut Comp) {
-    if let (Some(c), Some(sid)) = (app.client.as_ref(), app.sid.clone()) {
-        st.interrupt_rx = Some(c.call("session.interrupt", json!({"session_id": sid})));
-        app.status = "Stopping…".into();
-    }
-}
-
-fn queue_prompt(app: &mut HermesApp, st: &mut Comp) {
-    let text = app.input.trim().to_string();
-    if text.is_empty() {
-        return;
-    }
-    let (Some(c), Some(sid)) = (app.client.as_ref(), app.sid.clone()) else {
-        app.status = "Failed: not connected.".into();
-        return;
-    };
-    app.input.clear();
-    app.messages.push(Msg {
-        role: "user".into(),
-        content: text.clone(),
-    });
-    st.pending_queue_text = Some(text.clone());
-    let params = json!({"session_id": sid, "text": text, "submission_id": format!("composer-{}", nanos()), "queued": true});
-    st.queue_rx = Some(c.call("prompt.submit", params));
-    st.chips.clear();
-    app.status = "Queuing…".into();
-}
-
-/// Normal next turn for a text that is already out of `input` (a rejected steer).
-fn send_from_text(app: &mut HermesApp, st: &mut Comp, text: String, queued: bool) {
-    let text = text.trim().to_string();
-    if text.is_empty() {
-        return;
-    }
-    let (Some(c), Some(sid)) = (app.client.as_ref(), app.sid.clone()) else {
-        app.status = "Failed: not connected.".into();
-        return;
-    };
-    app.messages.push(Msg {
-        role: "user".into(),
-        content: text.clone(),
-    });
-    let _ = queued; // queued=true on an idle session still starts the turn; the gateway ignores it there
-    st.pending_queue_text = Some(text.clone());
-    let params = json!({"session_id": sid, "text": text, "submission_id": format!("composer-{}", nanos()), "queued": true});
-    st.queue_rx = Some(c.call("prompt.submit", params));
-    app.status = "Hermes is working…".into();
-}
-
-fn steer_prompt(app: &mut HermesApp, st: &mut Comp) {
-    let text = app.input.trim().to_string();
-    if text.is_empty() {
-        return;
-    }
-    let (Some(c), Some(sid)) = (app.client.as_ref(), app.sid.clone()) else {
-        app.status = "Failed: not connected.".into();
-        return;
-    };
-    app.input.clear();
-    st.pending_steer_text = Some(text.clone());
-    st.steer_rx = Some(c.call("session.steer", json!({"session_id": sid, "text": text})));
-    app.status = "Steering…".into();
-}
-
-fn submit_clarify(app: &mut HermesApp, st: &mut Comp, skip: bool) {
-    let Some(cl) = st.clarify.take() else { return };
-    st.clarify_done = Some(cl.id.clone());
-    let Some(c) = app.client.as_ref() else {
-        st.clarify = Some(cl);
-        app.status = "Failed: not connected.".into();
-        return;
-    };
-    let mut calls = Vec::new();
-    for (i, q) in cl.questions.iter().enumerate() {
-        let answer = if skip {
-            Value::Null
-        } else if q.multi {
-            let sel = st.clarify_multi.get(i).cloned().unwrap_or_default();
-            if sel.is_empty() {
-                Value::Null
-            } else {
-                Value::String(serde_json::to_string(&sel).unwrap_or_default())
-            }
+/// Standard base64 (no crate: the gateway wants `content_base64` / a data URL).
+fn b64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
         } else {
-            let t = st.clarify_answers.get(i).cloned().unwrap_or_default();
-            if t.trim().is_empty() {
-                Value::Null
-            } else {
-                Value::String(t.trim().to_string())
-            }
-        };
-        calls.push(c.call(
-            "clarify.lock",
-            json!({"request_id": cl.id, "question_id": q.qid, "answer": answer}),
-        ));
+            '='
+        });
+        out.push(if c.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
-    st.clarify_locks = calls;
-    st.clarify_answers.clear();
-    st.clarify_multi.clear();
-    app.status = if skip {
-        "Skipped the question.".into()
-    } else {
-        "Answer sent.".into()
-    };
+    out
 }
 
-// ── parsing (pure, unit-tested) ──────────────────────────────────────────────────────────────
+/// Which gateway attach method a file needs, by extension (lists copied from the gateway:
+/// `cli._IMAGE_EXTENSIONS`, `agent/media_input.py`).
+fn kind_of(name: &str) -> Kind {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" => Kind::Image,
+        "pdf" => Kind::Pdf,
+        "wav" | "mp3" | "m4a" | "aac" | "ogg" | "oga" | "opus" | "flac" | "weba" | "aiff"
+        | "aif" | "amr" | "mp4" | "mov" | "m4v" | "mkv" | "avi" | "mpeg" | "mpg" | "3gp"
+        | "wmv" | "flv" | "webm" => Kind::Media,
+        _ => Kind::File,
+    }
+}
+
+/// Gateway limits are 25 MB images, 50 MB pdf, 64 MB media; one JSON frame over the socket this big is
+/// already heavy, so the app stops at 20 MB and says so.
+const MAX_BYTES: usize = 20 * 1024 * 1024;
+
+/// `(method, body)` for an attach upload; the caller adds `session_id`.
+fn attach_request(name: &str, kind: Kind, bytes: &[u8]) -> Result<(&'static str, Value), String> {
+    if bytes.is_empty() {
+        return Err(format!("{name} is empty"));
+    }
+    if bytes.len() > MAX_BYTES {
+        return Err(format!(
+            "{name} is {} MB; the app sends up to {} MB",
+            bytes.len() / 1_048_576,
+            MAX_BYTES / 1_048_576
+        ));
+    }
+    let data = b64(bytes);
+    Ok(match kind {
+        Kind::Image => (
+            "image.attach_bytes",
+            json!({"filename": name, "content_base64": data}),
+        ),
+        Kind::Pdf => (
+            "pdf.attach",
+            json!({"filename": name, "content_base64": data}),
+        ),
+        Kind::Media => (
+            "media.attach_bytes",
+            json!({"filename": name, "content_base64": data}),
+        ),
+        Kind::File => (
+            "file.attach",
+            json!({"name": name, "data_url": format!("data:application/octet-stream;base64,{data}")}),
+        ),
+    })
+}
+
+fn method_of(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Image => "image.attach_bytes",
+        Kind::Pdf => "pdf.attach",
+        Kind::Media => "media.attach_bytes",
+        Kind::File => "file.attach",
+    }
+}
+
+/// Reads an attach reply: gateway paths (for detach) and the `@file:` ref.
+fn parse_attach(kind: Kind, v: &Value) -> (Vec<String>, String) {
+    let mut paths = vec![];
+    if kind == Kind::Pdf {
+        for p in v["pages"].as_array().into_iter().flatten() {
+            if let Some(s) = p["path"].as_str() {
+                paths.push(s.to_string());
+            }
+        }
+    } else if let Some(s) = v["path"].as_str() {
+        paths.push(s.to_string());
+    }
+    (paths, v["ref_text"].as_str().unwrap_or("").to_string())
+}
+
+/// Replaces the last whitespace-separated token with a completion item (commands keep their `/`).
+fn apply_slash(input: &str, item: &str) -> String {
+    let (head, tok) = match input.rfind(char::is_whitespace) {
+        Some(i) => (&input[..=i], &input[i + 1..]),
+        None => ("", input),
+    };
+    let new = if tok.starts_with('/') {
+        format!("/{}", item.trim_start_matches('/'))
+    } else {
+        item.to_string()
+    };
+    format!("{head}{new} ")
+}
+
+fn parse_slash(v: &Value) -> Vec<Sl> {
+    v["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| {
+            let text = i["text"].as_str()?.to_string();
+            Some(Sl {
+                display: i["display"].as_str().unwrap_or(&text).to_string(),
+                meta: i["meta"].as_str().unwrap_or("").to_string(),
+                text,
+            })
+        })
+        .take(30)
+        .collect()
+}
 
 fn parse_models(v: &Value) -> Models {
-    let mut providers = Vec::new();
-    for p in v["providers"].as_array().into_iter().flatten() {
-        let slug = text_of(&p["slug"]);
-        let name = {
-            let n = text_of(&p["name"]);
-            if n.is_empty() {
-                slug.clone()
-            } else {
-                n
-            }
-        };
-        let mut models: Vec<String> = Vec::new();
-        for m in p["models"].as_array().into_iter().flatten() {
-            if let Some(s) = m.as_str() {
-                if !s.is_empty() && !models.iter().any(|x| x == s) {
-                    models.push(s.to_string());
-                }
-            }
-        }
-        if models.is_empty() {
-            continue;
-        }
-        providers.push(ProviderRow { slug, name, models });
-    }
+    let provs = v["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| Prov {
+            slug: text_of(&p["slug"]),
+            name: p["name"].as_str().unwrap_or("").to_string(),
+            authed: p["authenticated"].as_bool().unwrap_or(true),
+            models: p["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|m| m.as_str().map(str::to_string))
+                .collect(),
+            caps: p["capabilities"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(k, c)| {
+                    (
+                        k.clone(),
+                        (
+                            c["reasoning"].as_bool().unwrap_or(true),
+                            c["can_disable_reasoning"].as_bool().unwrap_or(false),
+                        ),
+                    )
+                })
+                .collect(),
+        })
+        .collect();
     Models {
         model: text_of(&v["model"]),
         provider: text_of(&v["provider"]),
-        providers,
+        provs,
     }
 }
 
-fn parse_slash(v: &Value) -> Vec<SlashItem> {
-    let mut out = Vec::new();
-    for it in v["items"].as_array().into_iter().flatten() {
-        let display = {
-            let d = text_of(&it["display"]);
-            let t = text_of(&it["text"]);
-            if !d.is_empty() {
-                d
-            } else if !t.is_empty() {
-                format!("/{t}")
-            } else {
-                continue;
-            }
-        };
-        out.push(SlashItem {
-            display,
-            meta: text_of(&it["meta"]),
-            text: text_of(&it["text"]),
-            kind: text_of(&it["kind"]),
-        });
-        if out.len() >= 12 {
-            break;
-        }
-    }
-    out
-}
-
-fn parse_clarify(v: &Value) -> Option<Clarify> {
-    let id = text_of(&v["id"]);
-    if id.is_empty() {
-        return None;
-    }
-    let p = &v["params"];
-    let mut questions = Vec::new();
-    for q in p["questions"].as_array()? {
-        let qid = text_of(&q["qid"]);
-        let question = text_of(&q["question"]);
-        if qid.is_empty() || question.is_empty() {
-            continue;
-        }
-        let choices: Vec<String> = q["choices"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|c| c.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect();
-        let multi = q["multi_select"].as_bool() == Some(true) && !choices.is_empty();
-        questions.push(CQ {
-            qid,
-            question,
-            choices,
-            multi,
-        });
-    }
-    if questions.is_empty() {
-        return None;
-    }
-    Some(Clarify { id, questions })
-}
-
-fn slash_typing(input: &str) -> bool {
-    input.starts_with('/') && !input.contains('\n')
-}
-
-fn local_slash(cmds: &[commands::Cmd], input: &str) -> Vec<SlashItem> {
-    if !slash_typing(input) || input.contains(' ') {
-        return Vec::new();
-    }
-    let q = input.to_lowercase();
-    let mut out = Vec::new();
-    for c in cmds {
-        if !c.name.starts_with('/') {
-            continue;
-        }
-        if c.name.to_lowercase().starts_with(&q) {
-            out.push(SlashItem {
-                display: c.name.clone(),
-                meta: c.desc.clone(),
-                text: c.name.trim_start_matches('/').to_string(),
-                kind: c.kind.tag().to_string(),
-            });
-            if out.len() >= 12 {
-                break;
-            }
-        }
-    }
-    out
-}
-
-fn apply_slash_item(input: &mut String, item: &SlashItem, replace_from: Option<usize>) {
-    let display = if item.display.starts_with('/') {
-        item.display.clone()
-    } else if !item.display.is_empty() {
-        format!("/{}", item.display)
-    } else {
-        format!("/{}", item.text)
-    };
-    let cut = replace_from.unwrap_or(0).min(input.len());
-    if replace_from.is_some() {
-        input.truncate(cut);
-        input.push_str(&display);
-        input.push(' ');
-        return;
-    }
-    if let Some(sp) = input.rfind(' ') {
-        input.truncate(sp + 1);
-        input.push_str(&display);
-        input.push(' ');
-    } else {
-        *input = format!("{display} ");
+impl Models {
+    fn caps(&self) -> Option<(bool, bool)> {
+        self.provs
+            .iter()
+            .find(|p| p.slug == self.provider)
+            .and_then(|p| p.caps.get(&self.model))
+            .copied()
     }
 }
 
-fn model_chip_label(app: &HermesApp, st: &Comp, phone: bool) -> String {
-    let raw = if let Some(m) = st.models.as_ref() {
-        if m.model.is_empty() {
-            String::new()
-        } else {
-            m.model.clone()
-        }
-    } else {
-        app.model_line
-            .split(" via ")
-            .next()
-            .unwrap_or("")
-            .to_string()
-    };
-    if raw.is_empty() {
-        return "Model".into();
-    }
-    short_model_n(&raw, if phone { 14 } else { 22 })
+/// `config.set` value for a model pick (same string the official app sends: "<model> --provider <slug>").
+fn model_value(model: &str, provider: &str) -> String {
+    format!("{model} --provider {provider}")
 }
 
-fn short_model_n(model: &str, max: usize) -> String {
-    let name = model.rsplit('/').next().unwrap_or(model).trim();
-    let mut out: String = name.chars().take(max).collect();
-    if name.chars().count() > max {
-        out.push('…');
+fn reasoning_levels(can_disable: bool) -> Vec<&'static str> {
+    let mut v = vec!["minimal", "low", "medium", "high", "xhigh"];
+    if can_disable {
+        v.insert(0, "none");
     }
-    out
+    v
 }
 
-const REASONING_LEVELS: &[&str] = &[
-    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
-];
-
-fn reasoning_label(v: &str) -> String {
-    match v.trim().to_lowercase().as_str() {
-        "none" | "off" | "disabled" => "Off".into(),
-        "minimal" => "Min".into(),
-        "low" => "Low".into(),
-        "medium" | "med" => "Med".into(),
-        "high" => "High".into(),
-        "xhigh" => "XHigh".into(),
-        "max" => "Max".into(),
-        "ultra" => "Ultra".into(),
-        "persistent" => "Persistent".into(),
-        "" => "Med".into(),
-        other => {
-            let mut c = other.chars();
-            match c.next() {
-                Some(f) => format!("{}{}", f.to_uppercase(), c.as_str()),
-                None => String::new(),
-            }
-        }
+fn level_label(l: &str) -> &'static str {
+    match l {
+        "none" => "Off",
+        "minimal" => "Minimal",
+        "low" => "Low",
+        "medium" => "Medium",
+        "high" => "High",
+        "xhigh" => "Extra high",
+        _ => "Reasoning",
     }
 }
 
-fn is_display_word(v: &str) -> bool {
-    matches!(
-        v.to_ascii_lowercase().as_str(),
-        "show" | "hide" | "full" | "clamp" | "on" | "off" | "all" | "short" | "collapse"
-    )
-}
-
-fn choice_label(c: &str) -> String {
-    match c.trim().to_lowercase().as_str() {
+fn approval_label(c: &str) -> String {
+    match c {
         "once" => "Allow once".into(),
         "session" => "Allow for session".into(),
         "always" => "Always allow".into(),
         "deny" => "Deny".into(),
-        _ => c.to_string(),
+        o => o.to_string(),
     }
 }
 
-fn choice_is_deny(c: &str) -> bool {
-    matches!(c.trim().to_lowercase().as_str(), "deny" | "reject" | "no")
-}
-
-fn attach_kind(name: &str) -> AKind {
-    match ext_of(name)
-        .trim_start_matches('.')
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "heic" | "heif"
-        | "ico" | "avif" => AKind::Image,
-        "mp3" | "wav" | "ogg" | "m4a" | "flac" | "aac" | "opus" | "wma" | "mp4" | "webm"
-        | "mov" | "mkv" | "avi" | "m4v" | "3gp" => AKind::Media,
-        "pdf" => AKind::Pdf,
-        _ => AKind::File,
+fn parse_clarify(id: &Value, params: &Value) -> Option<Clarify> {
+    let qs: Vec<Question> = params["questions"]
+        .as_array()?
+        .iter()
+        .filter_map(|q| {
+            let choices: Vec<String> = q["choices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|c| c.as_str().map(str::to_string))
+                .filter(|c| !c.trim().is_empty())
+                .collect();
+            Some(Question {
+                qid: q["qid"].as_str()?.to_string(),
+                text: q["question"].as_str()?.to_string(),
+                multi: q["multi_select"].as_bool() == Some(true) && !choices.is_empty(),
+                choices,
+            })
+        })
+        .collect();
+    if qs.is_empty() {
+        return None;
     }
-}
-
-fn attach_method_for(name: &str) -> &'static str {
-    match attach_kind(name) {
-        AKind::Image => "image.attach_bytes",
-        AKind::Media => "media.attach_bytes",
-        AKind::Pdf => "pdf.attach",
-        AKind::File => "file.attach",
-    }
-}
-
-fn attach_method_for_path(path: &str) -> &'static str {
-    match attach_kind(path) {
-        AKind::Image => "image.attach",
-        AKind::Media => "media.attach",
-        AKind::Pdf => "pdf.attach",
-        AKind::File => "file.attach",
-    }
-}
-
-fn ext_of(name: &str) -> String {
-    let base = basename(name).to_ascii_lowercase();
-    match base.rsplit_once('.') {
-        Some((_, e)) if !e.is_empty() && e.len() <= 8 => format!(".{e}"),
-        _ => String::new(),
-    }
-}
-
-fn basename(path: &str) -> String {
-    path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
-}
-
-fn append_token(input: &mut String, token: &str) {
-    if input.trim().is_empty() {
-        *input = token.to_string();
-    } else if input.ends_with(' ') || input.ends_with('\n') {
-        input.push_str(token);
-    } else {
-        input.push(' ');
-        input.push_str(token);
-    }
-}
-
-fn b64_encode(data: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(T[((n >> 18) & 63) as usize] as char);
-        out.push(T[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            T[((n >> 6) & 63) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            T[(n & 63) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
-
-// ── widgets ──────────────────────────────────────────────────────────────────────────────────
-
-fn pick_row(ui: &mut egui::Ui, label: &str, selected: bool, phone: bool) -> egui::Response {
-    let h = if phone { 44.0 } else { 32.0 };
-    let (r, p) = ui.allocate_painter(egui::vec2(ui.available_width(), h), Sense::click());
-    let fill = if selected {
-        if phone {
-            BUBBLE
-        } else {
-            D_ACTIVE
-        }
-    } else if r.hovered() {
-        if phone {
-            Color32::from_gray(24)
-        } else {
-            D_CARD
-        }
-    } else {
-        Color32::TRANSPARENT
+    let request_id = match id {
+        Value::String(s) => s.clone(),
+        v => v.to_string(),
     };
-    if fill != Color32::TRANSPARENT {
-        p.rect_filled(r.rect, 8.0, fill);
+    Some(Clarify {
+        request_id,
+        qs,
+        cur: 0,
+        typed: String::new(),
+        picked: vec![],
+    })
+}
+
+fn short_model(m: &str) -> &str {
+    m.rsplit('/').next().unwrap_or(m)
+}
+
+// ── drawing ──────────────────────────────────────────────────────────────────────────────────
+
+#[derive(Clone, Copy)]
+enum G {
+    Plus,
+    Mic,
+    Send,
+    Stop,
+    Model,
+}
+
+const NAVY: Color32 = Color32::from_rgb(27, 32, 64);
+const NAVY_EDGE: Color32 = Color32::from_rgb(52, 60, 112);
+
+fn glyph(p: &egui::Painter, c: egui::Pos2, g: G, col: Color32) {
+    let st = Stroke::new(2.2, col);
+    let pt = |dx: f32, dy: f32| egui::pos2(c.x + dx, c.y + dy);
+    match g {
+        G::Plus => {
+            p.line_segment([pt(-9.0, 0.0), pt(9.0, 0.0)], st);
+            p.line_segment([pt(0.0, -9.0), pt(0.0, 9.0)], st);
+        }
+        G::Mic => {
+            p.rect_filled(
+                egui::Rect::from_center_size(pt(0.0, -3.0), egui::vec2(9.0, 15.0)),
+                4.5,
+                col,
+            );
+            let arc: Vec<egui::Pos2> = (0..=12)
+                .map(|i| {
+                    let a = std::f32::consts::PI * i as f32 / 12.0;
+                    pt(-8.0 * a.cos(), 1.0 + 8.0 * a.sin())
+                })
+                .collect();
+            p.add(egui::Shape::line(arc, st));
+            p.line_segment([pt(0.0, 9.0), pt(0.0, 13.0)], st);
+        }
+        G::Send => {
+            p.line_segment([pt(0.0, 9.0), pt(0.0, -9.0)], st);
+            p.add(egui::Shape::line(
+                vec![pt(-7.0, -2.0), pt(0.0, -9.0), pt(7.0, -2.0)],
+                st,
+            ));
+        }
+        G::Stop => {
+            p.rect_filled(
+                egui::Rect::from_center_size(c, egui::vec2(13.0, 13.0)),
+                3.0,
+                col,
+            );
+        }
+        G::Model => {
+            // small spark: a ring with a dot, stands in for the provider logo the official app shows
+            p.circle_stroke(c, 8.0, st);
+            p.circle_filled(c, 3.0, col);
+        }
     }
-    let color = if phone { Color32::WHITE } else { D_FG };
-    let w = (r.rect.width() - 34.0).max(20.0);
-    let mut job = egui::text::LayoutJob::simple(
-        label.to_string(),
-        FontId::new(if phone { 16.0 } else { 14.0 }, FontFamily::Proportional),
-        color,
-        w,
-    );
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    let g = p.layout_job(job);
-    p.galley(
-        egui::pos2(r.rect.left() + 10.0, r.rect.center().y - g.size().y / 2.0),
+}
+
+fn icon_btn(
+    ui: &mut egui::Ui,
+    g: G,
+    fill: Option<(Color32, Color32)>,
+    col: Color32,
+    tip: &str,
+) -> egui::Response {
+    let (r, p) = ui.allocate_painter(egui::vec2(44.0, 44.0), Sense::click());
+    if let Some((f, e)) = fill {
+        p.circle(r.rect.center(), 21.0, f, Stroke::new(1.0, e));
+    } else if r.hovered() || r.is_pointer_button_down_on() {
+        p.circle_filled(r.rect.center(), 21.0, Color32::from_white_alpha(14));
+    }
+    glyph(
+        &p,
+        r.rect.center(),
         g,
-        color,
+        if ui.is_enabled() {
+            col
+        } else {
+            Color32::from_gray(90)
+        },
     );
-    if selected {
-        let accent = if phone { ACCENT } else { D_PRIMARY };
-        p.text(
-            egui::pos2(r.rect.right() - 12.0, r.rect.center().y),
-            Align2::RIGHT_CENTER,
-            "✓",
-            FontId::new(16.0, FontFamily::Proportional),
-            accent,
-        );
-    }
-    r
+    r.on_hover_text(tip)
 }
 
-fn chip_btn(ui: &mut egui::Ui, label: &str, wide: bool, active: bool) -> egui::Response {
-    let (fill, text, stroke) = if wide {
-        (
-            if active { D_ACTIVE } else { D_CARD },
-            if active { D_HEAD } else { D_SUB },
-            if active { D_PRIMARY } else { D_BORDER },
-        )
+fn chip(ui: &mut egui::Ui, text: &str, on: bool, wide: bool) -> egui::Response {
+    let fill = if on {
+        if wide {
+            D_BADGE
+        } else {
+            NAVY
+        }
     } else {
-        (
-            if active { BUBBLE } else { CARD },
-            if active {
-                Color32::WHITE
-            } else {
-                Color32::from_rgb(210, 210, 214)
-            },
-            if active {
-                ACCENT
-            } else {
-                Color32::from_gray(52)
-            },
-        )
+        Color32::from_white_alpha(10)
     };
-    let h = if wide { 34.0 } else { 44.0 };
+    let h = if wide { 30.0 } else { 44.0 };
     ui.add(
         egui::Button::new(
-            RichText::new(label)
-                .size(if wide { 14.0 } else { 15.0 })
-                .color(text),
+            RichText::new(text)
+                .size(if wide { 13.0 } else { 15.0 })
+                .color(if wide { D_FG } else { Color32::WHITE }),
         )
         .fill(fill)
-        .stroke(Stroke::new(1.0, stroke))
-        .corner_radius(17)
+        .corner_radius(h / 2.0)
         .min_size(egui::vec2(0.0, h)),
     )
 }
 
-fn plus_btn(ui: &mut egui::Ui, size: f32) -> egui::Response {
-    let (r, p) = ui.allocate_painter(egui::vec2(size, size), Sense::click());
-    let center = r.rect.center();
-    let rad = size / 2.0 - 2.0;
-    let (fill, stroke, color) = if r.is_pointer_button_down_on() {
-        (
-            Color32::from_gray(44),
-            Color32::from_gray(60),
-            Color32::WHITE,
-        )
-    } else if ui.is_enabled() {
-        (
-            Color32::from_gray(20),
-            Color32::from_gray(58),
-            Color32::WHITE,
-        )
-    } else {
-        (
-            Color32::from_gray(14),
-            Color32::from_gray(44),
-            Color32::from_gray(90),
-        )
-    };
-    p.circle(center, rad, fill, Stroke::new(1.0, stroke));
-    let l = rad * 0.42;
-    let st = Stroke::new(2.0, color);
-    p.line_segment(
-        [
-            egui::pos2(center.x - l, center.y),
-            egui::pos2(center.x + l, center.y),
-        ],
-        st,
-    );
-    p.line_segment(
-        [
-            egui::pos2(center.x, center.y - l),
-            egui::pos2(center.x, center.y + l),
-        ],
-        st,
-    );
-    r
-}
+// ── the app side ─────────────────────────────────────────────────────────────────────────────
 
-fn mic_btn(ui: &mut egui::Ui, size: f32) -> egui::Response {
-    let (r, p) = ui.allocate_painter(egui::vec2(size, size), Sense::click());
-    let center = r.rect.center();
-    let rad = size / 2.0 - 2.0;
-    let (fill, stroke, color) = if r.is_pointer_button_down_on() {
-        (
-            Color32::from_gray(44),
-            Color32::from_gray(60),
-            Color32::WHITE,
-        )
-    } else if ui.is_enabled() {
-        (
-            Color32::from_gray(20),
-            Color32::from_gray(58),
-            Color32::WHITE,
-        )
-    } else {
-        (
-            Color32::from_gray(14),
-            Color32::from_gray(44),
-            Color32::from_gray(90),
-        )
-    };
-    p.circle(center, rad, fill, Stroke::new(1.0, stroke));
-    let s = rad / 22.0;
-    let pt = |dx: f32, dy: f32| egui::pos2(center.x + dx * s, center.y + dy * s);
-    let st = Stroke::new(2.0, color);
-    p.line_segment([pt(-4.0, -6.0), pt(-4.0, 2.0)], st);
-    p.line_segment([pt(4.0, -6.0), pt(4.0, 2.0)], st);
-    p.add(egui::Shape::line(
-        vec![pt(-4.0, -6.0), pt(0.0, -10.0), pt(4.0, -6.0)],
-        st,
-    ));
-    p.add(egui::Shape::line(
-        vec![pt(-4.0, 2.0), pt(0.0, 6.0), pt(4.0, 2.0)],
-        st,
-    ));
-    p.add(egui::Shape::line(
-        vec![
-            pt(-7.0, -2.0),
-            pt(-7.0, 4.0),
-            pt(-4.0, 8.0),
-            pt(0.0, 9.0),
-            pt(4.0, 8.0),
-            pt(7.0, 4.0),
-            pt(7.0, -2.0),
-        ],
-        st,
-    ));
-    p.line_segment([pt(0.0, 9.0), pt(0.0, 12.0)], st);
-    p.line_segment([pt(-5.0, 12.0), pt(5.0, 12.0)], st);
-    r
-}
-
-fn send_btn(ui: &mut egui::Ui, enabled: bool, wide: bool) -> egui::Response {
-    let size = if wide { 36.0 } else { 44.0 };
-    let (r, p) = ui.allocate_painter(egui::vec2(size, size), Sense::click());
-    let center = r.rect.center();
-    let rad = size / 2.0 - 1.0;
-    let (fill, color) = if !enabled {
-        (
-            if wide { D_CARD } else { Color32::from_gray(24) },
-            if wide { D_SUB } else { Color32::from_gray(90) },
-        )
-    } else if r.is_pointer_button_down_on() {
-        (
-            if wide {
-                D_PRIMARY.gamma_multiply(0.8)
-            } else {
-                ACCENT.gamma_multiply(0.8)
-            },
-            Color32::WHITE,
-        )
-    } else {
-        (if wide { D_PRIMARY } else { ACCENT }, Color32::WHITE)
-    };
-    p.circle_filled(center, rad, fill);
-    if wide {
-        let st = Stroke::new(2.0, color);
-        let pt = |dx: f32, dy: f32| egui::pos2(center.x + dx, center.y + dy);
-        p.line_segment([pt(0.0, 8.0), pt(0.0, -8.0)], st);
-        p.add(egui::Shape::line(
-            vec![pt(-6.0, -2.0), pt(0.0, -8.0), pt(6.0, -2.0)],
-            st,
-        ));
-    } else {
-        paint_icon(&p, center, Icon::Send, color);
+impl HermesApp {
+    fn cx_call(&self, method: &str, params: Value) -> Option<Answer> {
+        self.client.as_ref().map(|c| c.call(method, params))
     }
-    r
+
+    /// Clarify requests arrive as server->client requests. The shell routes `Incoming::Request` here;
+    /// returns true when this composer took it (the shell must then NOT report it as unanswerable).
+    #[allow(dead_code)]
+    pub(crate) fn composer_request(&mut self, id: &Value, method: &str, params: &Value) -> bool {
+        if method != "clarify" {
+            return false;
+        }
+        match parse_clarify(id, params) {
+            Some(c) => {
+                state().clarify = Some(c);
+                self.ctx.request_repaint();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Tells the gateway this connection answers server requests (needed for clarify cards).
+    /// Call once after connect, and only if the shell answers every other server request too.
+    #[allow(dead_code)]
+    pub(crate) fn composer_advertise(&self) {
+        if let Some(c) = &self.client {
+            let _ = c.call("client.capabilities", json!({"server_requests": true}));
+        }
+    }
+
+    fn composer_poll(&mut self, s: &mut State) {
+        let sid = self.sid.clone();
+        if s.sid != sid {
+            // attachments and pending queue belong to one gateway session
+            s.sid = sid;
+            s.atts.clear();
+            s.queued.clear();
+            s.clarify = None;
+            s.menu = false;
+            s.reason.clear();
+        }
+        let mut fail: Option<String> = None;
+        if let Some(rx) = &s.models_rx {
+            if let Ok(r) = rx.try_recv() {
+                s.models_rx = None;
+                match r {
+                    Ok(v) => s.models = Some(parse_models(&v)),
+                    Err(e) => fail = Some(format!("Failed: models: {e}")),
+                }
+            }
+        }
+        if let Some(rx) = &s.set_rx {
+            if let Ok(r) = rx.try_recv() {
+                s.set_rx = None;
+                match r {
+                    Ok(v) if v["confirm_required"].as_bool() == Some(true) => {
+                        s.confirm = Some((text_of(&v["value"]), text_of(&v["confirm_message"])));
+                    }
+                    Ok(v) => {
+                        s.models_rx = self.cx_call("model.options", json!({}));
+                        self.status = match v["warning"].as_str() {
+                            Some(w) if !w.is_empty() => w.to_string(),
+                            _ => format!("Model: {}", text_of(&v["value"])),
+                        };
+                    }
+                    Err(e) => fail = Some(format!("Failed: model switch: {e}")),
+                }
+            }
+        }
+        if let Some(rx) = &s.reason_rx {
+            if let Ok(r) = rx.try_recv() {
+                s.reason_rx = None;
+                if let Err(e) = r {
+                    fail = Some(format!("Failed: reasoning: {e}"));
+                    s.reason.clear();
+                }
+            }
+        }
+        if let Some(rx) = &s.slash_rx {
+            if let Ok(r) = rx.try_recv() {
+                s.slash_rx = None;
+                if let Ok(v) = r {
+                    s.slash = parse_slash(&v);
+                    s.slash_sel = 0;
+                }
+            }
+        }
+        if let Some(rx) = &s.pick_rx {
+            if let Ok(r) = rx.try_recv() {
+                s.pick_rx = None;
+                match (r, s.sid.clone()) {
+                    (Ok((name, kind, body)), Some(sid)) => {
+                        let mut body = body;
+                        body["session_id"] = json!(sid);
+                        let rx = self.cx_call(method_of(kind), body);
+                        s.atts.push(Att {
+                            name,
+                            kind,
+                            state: AttState::Uploading,
+                            paths: vec![],
+                            ref_text: String::new(),
+                            rx,
+                        });
+                    }
+                    (Ok(_), None) => {
+                        fail = Some("Failed: open a chat before attaching a file.".into())
+                    }
+                    (Err(e), _) => fail = Some(format!("Failed: attach: {e}")),
+                }
+            }
+        }
+        for a in &mut s.atts {
+            if let Some(rx) = &a.rx {
+                if let Ok(r) = rx.try_recv() {
+                    a.rx = None;
+                    match r {
+                        Ok(v) => {
+                            (a.paths, a.ref_text) = parse_attach(a.kind, &v);
+                            a.state = AttState::Ready;
+                        }
+                        Err(e) => a.state = AttState::Failed(e),
+                    }
+                }
+            }
+        }
+        let mut i = 0;
+        while i < s.ops.len() {
+            if let Ok(r) = s.ops[i].1.try_recv() {
+                let (what, _) = s.ops.remove(i);
+                if let Err(e) = r {
+                    fail = Some(format!("Failed: {what}: {e}"));
+                }
+            } else {
+                i += 1;
+            }
+        }
+        // queued prompts run when the turn ends: show them in the transcript then
+        if s.was_busy && !self.busy {
+            for t in s.queued.drain(..) {
+                self.messages.push(Msg {
+                    role: "user".into(),
+                    content: t,
+                });
+            }
+        }
+        s.was_busy = self.busy;
+        if let Some(f) = fail {
+            self.status = f;
+        }
+        let pending = s.models_rx.is_some()
+            || s.set_rx.is_some()
+            || s.slash_rx.is_some()
+            || s.pick_rx.is_some()
+            || s.atts.iter().any(|a| a.rx.is_some())
+            || !s.ops.is_empty();
+        if pending {
+            self.ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    /// Starts the file picker off the UI thread (a native dialog or the Android picker blocks).
+    fn composer_pick(&self, s: &mut State) {
+        let (tx, rx): (Sender<Picked>, _) = channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            #[cfg(target_os = "android")]
+            let got = android::pick_file()
+                .ok_or_else(|| "no file chosen".to_string())
+                .and_then(|(n, b)| build(n, &b));
+            // rfd has no iOS backend yet; the picker stays unavailable there.
+            #[cfg(target_os = "ios")]
+            let got: Picked = Err("file picker not available on iOS".into());
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            let got = match rfd::FileDialog::new().pick_file() {
+                Some(p) => read_path(&p),
+                None => Err("no file chosen".into()),
+            };
+            let _ = tx.send(got);
+            ctx.request_repaint();
+        });
+        s.pick_rx = Some(rx);
+        s.menu = false;
+    }
+
+    fn composer_pick_path(&self, s: &mut State) {
+        let path = std::path::PathBuf::from(s.path.trim().trim_matches('"'));
+        let (tx, rx): (Sender<Picked>, _) = channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(read_path(&path));
+            ctx.request_repaint();
+        });
+        s.pick_rx = Some(rx);
+        s.menu = false;
+        s.path_open = false;
+        s.path.clear();
+    }
+
+    fn composer_send(&mut self, s: &mut State) {
+        let text = self.input.trim().to_string();
+        let refs: Vec<String> = s
+            .atts
+            .iter()
+            .filter(|a| matches!(a.state, AttState::Ready) && !a.ref_text.is_empty())
+            .map(|a| a.ref_text.clone())
+            .collect();
+        let has_media = s.atts.iter().any(|a| matches!(a.state, AttState::Ready));
+        if text.is_empty() && !has_media {
+            return;
+        }
+        if s.atts
+            .iter()
+            .any(|a| matches!(a.state, AttState::Uploading))
+        {
+            self.status = "Wait for the attachment to finish uploading.".into();
+            return;
+        }
+        let body = if refs.is_empty() {
+            text.clone()
+        } else {
+            format!("{}\n{}", refs.join("\n"), text).trim().to_string()
+        };
+        let body = if body.is_empty() {
+            "See attached.".to_string()
+        } else {
+            body
+        };
+        if self.busy {
+            // mid-turn: queue it (gateway `queued: true` forces queue mode; it never becomes a live correction)
+            let Some(sid) = self.sid.clone() else { return };
+            if let Some(rx) = self.cx_call("prompt.submit", json!({"session_id": sid, "text": body, "queued": true, "submission_id": format!("phone-{}", nanos())})) {
+                s.ops.push(("queue", rx));
+                s.queued.push(body);
+                self.input.clear();
+                s.atts.retain(|a| !matches!(a.state, AttState::Ready));
+            }
+            return;
+        }
+        self.input = body;
+        self.send();
+        s.atts.retain(|a| !matches!(a.state, AttState::Ready));
+    }
+
+    fn composer_steer(&mut self, s: &mut State) {
+        let text = self.input.trim().to_string();
+        let Some(sid) = self.sid.clone() else { return };
+        if text.is_empty() {
+            return;
+        }
+        if let Some(rx) = self.cx_call("session.steer", json!({"session_id": sid, "text": text})) {
+            // 'queued' = injected after the current tool call; 'rejected' = turn already over, send normally.
+            s.ops.push(("steer", rx));
+            self.input.clear();
+            self.status = "Steering Hermes…".into();
+        }
+    }
+
+    fn composer_stop(&mut self, s: &mut State) {
+        if let (Some(sid), true) = (self.sid.clone(), self.busy) {
+            if let Some(rx) = self.cx_call("session.interrupt", json!({"session_id": sid})) {
+                s.ops.push(("stop", rx));
+                self.status = "Stopping…".into();
+            }
+        }
+    }
+
+    fn composer_slash_refresh(&mut self, s: &mut State) {
+        let t = self.input.clone();
+        if !t.starts_with('/') || t.contains('\n') {
+            s.slash.clear();
+            s.slash_for.clear();
+            return;
+        }
+        if s.slash_for == t {
+            return;
+        }
+        s.slash_for = t.clone();
+        // instant local answer from the cached catalog while the gateway's richer list loads
+        if !t.contains(' ') {
+            let q = t.to_lowercase();
+            s.slash = self
+                .cmds
+                .iter()
+                .filter(|c| {
+                    matches!(c.kind, commands::Kind::Slash | commands::Kind::Skill)
+                        && c.name.to_lowercase().starts_with(&q)
+                })
+                .take(30)
+                .map(|c| Sl {
+                    text: c.name.clone(),
+                    display: c.name.clone(),
+                    meta: c.desc.clone(),
+                })
+                .collect();
+            s.slash_sel = 0;
+        }
+        s.slash_rx = self.cx_call("complete.slash", json!({"text": t, "session_id": self.sid}));
+    }
+
+    /// Bottom panel of the chat screen. Must be called BEFORE `transcript_ui` so the transcript takes the remaining height.
+    pub(crate) fn composer_ui(&mut self, ui: &mut egui::Ui) {
+        let mut guard = state();
+        let s: &mut State = &mut guard;
+        self.composer_poll(s);
+        let wide = self.wide;
+        let ready = self.conn == Conn::On && self.sid.is_some();
+        if ready && s.models.is_none() && s.models_rx.is_none() {
+            s.models_rx = self.cx_call("model.options", json!({}));
+        }
+        let mut choice = None;
+        let (pill_fill, pill_edge, fg, sub) = if wide {
+            (D_COMPOSER, D_BORDER, D_FG, D_SUB)
+        } else {
+            (
+                Color32::from_rgb(10, 10, 12),
+                Color32::from_gray(52),
+                Color32::WHITE,
+                MUTED,
+            )
+        };
+
+        egui::Panel::bottom("composer").show_separator_line(false).show(ui, |ui| {
+            // ── approval card ──
+            if let Some(a) = &self.approval {
+                egui::Frame::new().fill(if wide { D_CARD } else { CARD }).stroke(Stroke::new(1.0, Color32::from_rgb(120, 100, 30))).corner_radius(18).inner_margin(14).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("Hermes asks permission").strong().color(Color32::YELLOW));
+                    egui::Frame::new().fill(Color32::from_black_alpha(90)).corner_radius(10).inner_margin(8).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(egui::Label::new(RichText::new(&a.text).monospace().size(13.5).color(fg)).wrap());
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        for c in &a.choices {
+                            let deny = c == "deny";
+                            let fill = if deny { Color32::from_rgb(70, 30, 34) } else if wide { D_PRIMARY } else { NAVY };
+                            let b = egui::Button::new(RichText::new(approval_label(c)).color(Color32::WHITE)).fill(fill).corner_radius(18).min_size(egui::vec2(0.0, if wide { 32.0 } else { 44.0 }));
+                            if ui.add(b).clicked() {
+                                choice = Some(c.clone());
+                            }
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+            }
+
+            // ── clarify card ──
+            let mut lock: Option<(String, String, Option<String>)> = None; // (request, qid, answer)
+            let mut finished = false;
+            if let Some(cl) = &mut s.clarify {
+                if cl.picked.is_empty() {
+                    cl.picked = vec![false; cl.qs[cl.cur].choices.len()];
+                }
+                let q = &cl.qs[cl.cur];
+                let mut answer: Option<Option<String>> = None;
+                egui::Frame::new().fill(if wide { D_CARD } else { CARD }).stroke(Stroke::new(1.0, if wide { D_PRIMARY } else { ACCENT })).corner_radius(18).inner_margin(14).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(format!("Hermes asks ({}/{})", cl.cur + 1, cl.qs.len())).small().color(sub));
+                    ui.add(egui::Label::new(RichText::new(&q.text).size(16.0).color(fg)).wrap());
+                    ui.add_space(4.0);
+                    if q.multi {
+                        for (i, c) in q.choices.iter().enumerate() {
+                            ui.checkbox(&mut cl.picked[i], c.as_str());
+                        }
+                        if ui.add(egui::Button::new("Confirm").min_size(egui::vec2(0.0, 40.0))).clicked() {
+                            let sel: Vec<&str> = q.choices.iter().zip(&cl.picked).filter(|(_, p)| **p).map(|(c, _)| c.as_str()).collect();
+                            answer = Some(Some(json!(sel).to_string()));
+                        }
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            for c in &q.choices {
+                                if chip(ui, c, false, wide).clicked() {
+                                    answer = Some(Some(c.clone()));
+                                }
+                            }
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        let w = ui.available_width() - 150.0;
+                        let r = ui.add(egui::TextEdit::singleline(&mut cl.typed).desired_width(w).hint_text("Type an answer"));
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if (ui.add(egui::Button::new("Answer").min_size(egui::vec2(0.0, 40.0))).clicked() || enter) && !cl.typed.trim().is_empty() {
+                            let t = cl.typed.trim().to_string();
+                            answer = Some(Some(if q.multi { json!([t]).to_string() } else { t }));
+                        }
+                        if ui.add(egui::Button::new("Skip").min_size(egui::vec2(0.0, 40.0))).clicked() {
+                            answer = Some(None);
+                        }
+                    });
+                });
+                if let Some(a) = answer {
+                    lock = Some((cl.request_id.clone(), q.qid.clone(), a));
+                    cl.typed.clear();
+                    cl.picked.clear();
+                    cl.cur += 1;
+                    finished = cl.cur >= cl.qs.len();
+                }
+                ui.add_space(6.0);
+            }
+            if let Some((rid, qid, ans)) = lock {
+                // locks go out in order on one socket; the last one releases the agent
+                if let Some(rx) = self.cx_call("clarify.lock", json!({"request_id": rid, "question_id": qid, "answer": ans})) {
+                    s.ops.push(("clarify", rx));
+                }
+                if finished {
+                    s.clarify = None;
+                }
+            }
+
+            // ── queued prompts ──
+            for q in &s.queued {
+                let mut t = q.replace('\n', " ");
+                if t.chars().count() > 80 {
+                    t = t.chars().take(80).collect::<String>() + "…";
+                }
+                ui.label(RichText::new(format!("Queued: {t}")).small().color(sub));
+            }
+
+            // ── slash popup ──
+            let mut accept: Option<usize> = None;
+            let show_slash = self.input.starts_with('/') && !s.slash.is_empty() && s.slash_dismissed != self.input;
+            if show_slash {
+                let (up, down, tab, enter, esc) = ui.input_mut(|i| {
+                    (i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp), i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown), i.consume_key(egui::Modifiers::NONE, egui::Key::Tab), wide && !i.modifiers.shift && i.consume_key(egui::Modifiers::NONE, egui::Key::Enter), i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                });
+                let n = s.slash.len();
+                if up {
+                    s.slash_sel = (s.slash_sel + n - 1) % n;
+                }
+                if down {
+                    s.slash_sel = (s.slash_sel + 1) % n;
+                }
+                if tab || enter {
+                    accept = Some(s.slash_sel.min(n - 1));
+                }
+                if esc {
+                    s.slash_dismissed = self.input.clone();
+                }
+                egui::Frame::new().fill(if wide { D_PANEL } else { CARD }).stroke(Stroke::new(1.0, pill_edge)).corner_radius(16).inner_margin(6).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical().max_height(if wide { 220.0 } else { 260.0 }).show(ui, |ui| {
+                        for (i, it) in s.slash.iter().enumerate() {
+                            let sel = i == s.slash_sel;
+                            let (r, p) = ui.allocate_painter(egui::vec2(ui.available_width(), if wide { 40.0 } else { 52.0 }), Sense::click());
+                            if sel || r.hovered() {
+                                p.rect_filled(r.rect, 10.0, if wide { D_ACTIVE } else { Color32::from_gray(40) });
+                            }
+                            p.text(r.rect.left_top() + egui::vec2(10.0, 4.0), Align2::LEFT_TOP, &it.display, FontId::new(15.0, FontFamily::Monospace), fg);
+                            let mut meta = it.meta.clone();
+                            if meta.chars().count() > 70 {
+                                meta = meta.chars().take(70).collect::<String>() + "…";
+                            }
+                            p.text(r.rect.left_bottom() + egui::vec2(10.0, -4.0), Align2::LEFT_BOTTOM, meta, FontId::new(12.0, FontFamily::Proportional), sub);
+                            if r.clicked() {
+                                accept = Some(i);
+                            }
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+            }
+            if let Some(i) = accept {
+                if let Some(it) = s.slash.get(i) {
+                    self.input = apply_slash(&self.input, &it.text);
+                    s.slash_for.clear();
+                    s.slash.clear();
+                }
+            }
+
+            // ── attach menu ──
+            if s.menu {
+                egui::Frame::new().fill(if wide { D_PANEL } else { CARD }).stroke(Stroke::new(1.0, pill_edge)).corner_radius(16).inner_margin(8).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let h = if wide { 34.0 } else { 46.0 };
+                    if ui.add(egui::Button::new("Attach a file or image…").min_size(egui::vec2(ui.available_width(), h))).clicked() {
+                        self.composer_pick(s);
+                    }
+                    if !cfg!(target_os = "android") && ui.add(egui::Button::new("Attach by file path…").min_size(egui::vec2(ui.available_width(), h))).clicked() {
+                        s.path_open = !s.path_open;
+                    }
+                    if s.path_open {
+                        ui.horizontal(|ui| {
+                            let w = ui.available_width() - 90.0;
+                            ui.add(egui::TextEdit::singleline(&mut s.path).desired_width(w).hint_text("/path/to/file"));
+                            if ui.add_enabled(!s.path.trim().is_empty(), egui::Button::new("Attach").min_size(egui::vec2(0.0, 34.0))).clicked() {
+                                self.composer_pick_path(s);
+                            }
+                        });
+                    }
+                    ui.label(RichText::new("Images, PDFs, audio and video go to the agent as media; other files become @file: references. Up to 20 MB.").small().color(sub));
+                });
+                ui.add_space(4.0);
+            }
+
+            // ── model picker ──
+            let mut picked_model: Option<String> = None;
+            if s.model_open {
+                egui::Frame::new().fill(if wide { D_PANEL } else { CARD }).stroke(Stroke::new(1.0, pill_edge)).corner_radius(16).inner_margin(8).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    if let Some((v, msg)) = s.confirm.clone() {
+                        ui.add(egui::Label::new(RichText::new(if msg.is_empty() { "This model is expensive. Switch anyway?".into() } else { msg }).color(Color32::YELLOW)).wrap());
+                        ui.horizontal(|ui| {
+                            if ui.button("Switch anyway").clicked() {
+                                if let Some(sid) = self.sid.clone() {
+                                    s.set_rx = self.cx_call("config.set", json!({"key": "model", "session_id": sid, "value": v, "confirm_expensive_model": true}));
+                                }
+                                s.confirm = None;
+                                s.model_open = false;
+                            }
+                            if ui.button("Cancel").clicked() {
+                                s.confirm = None;
+                            }
+                        });
+                        return;
+                    }
+                    ui.add(egui::TextEdit::singleline(&mut s.model_q).hint_text("Search models").desired_width(ui.available_width()));
+                    let q = s.model_q.to_lowercase();
+                    match &s.models {
+                        None => {
+                            ui.label(RichText::new(if s.models_rx.is_some() { "Loading models…" } else { "Models unavailable. Connect first." }).color(sub));
+                        }
+                        Some(m) => {
+                            egui::ScrollArea::vertical().max_height(if wide { 300.0 } else { 340.0 }).show(ui, |ui| {
+                            for p in &m.provs {
+                                let list: Vec<&String> = p.models.iter().filter(|x| q.is_empty() || x.to_lowercase().contains(&q)).collect();
+                                if list.is_empty() {
+                                    continue;
+                                }
+                                ui.label(RichText::new(format!("{}{}", p.name, if p.authed { "" } else { "  (no key)" })).small().color(sub));
+                                for name in list {
+                                    let cur = *name == m.model && p.slug == m.provider;
+                                    let (r, pt) = ui.allocate_painter(egui::vec2(ui.available_width(), if wide { 32.0 } else { 44.0 }), Sense::click());
+                                    if cur || r.hovered() {
+                                        pt.rect_filled(r.rect, 10.0, if wide { D_ACTIVE } else { Color32::from_gray(40) });
+                                    }
+                                    pt.text(r.rect.left_center() + egui::vec2(10.0, 0.0), Align2::LEFT_CENTER, if cur { format!("✓ {name}") } else { name.clone() }, FontId::new(14.5, FontFamily::Proportional), if p.authed { fg } else { sub });
+                                    if r.clicked() && p.authed {
+                                        picked_model = Some(model_value(name, &p.slug));
+                                    }
+                                }
+                            }
+                            });
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+            }
+            if let Some(v) = picked_model {
+                match self.sid.clone() {
+                    Some(sid) => {
+                        s.set_rx = self.cx_call("config.set", json!({"key": "model", "session_id": sid, "value": v}));
+                        s.model_open = false;
+                    }
+                    None => self.status = "Open a chat first; the model is set per chat.".into(),
+                }
+            }
+
+            // ── reasoning picker ──
+            let caps = s.models.as_ref().and_then(Models::caps);
+            let mut picked_level: Option<&'static str> = None;
+            if s.reason_open {
+                ui.horizontal_wrapped(|ui| {
+                    for l in reasoning_levels(caps.map(|c| c.1).unwrap_or(false)) {
+                        if chip(ui, level_label(l), s.reason == l, wide).clicked() {
+                            picked_level = Some(l);
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+            }
+            if let Some(l) = picked_level {
+                if let Some(sid) = self.sid.clone() {
+                    s.reason_rx = self.cx_call("config.set", json!({"key": "reasoning", "session_id": sid, "value": l, "scope": "session"}));
+                    s.reason = l.to_string();
+                    s.reason_open = false;
+                } else {
+                    self.status = "Open a chat first; reasoning is set per chat.".into();
+                }
+            }
+
+            // ── attachment chips + control chips ──
+            let mut remove: Option<usize> = None;
+            if !s.atts.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    for (i, a) in s.atts.iter().enumerate() {
+                        let tag = match &a.state {
+                            AttState::Uploading => "uploading…".to_string(),
+                            AttState::Ready => String::new(),
+                            AttState::Failed(e) => format!("failed: {e}"),
+                        };
+                        let mut name = a.name.clone();
+                        if name.chars().count() > 22 {
+                            name = name.chars().take(21).collect::<String>() + "…";
+                        }
+                        let label = format!("{} {name} {tag}  ✕", match a.kind { Kind::Image => "🖼", Kind::Pdf => "📄", Kind::Media => "🎞", Kind::File => "📎" });
+                        if chip(ui, label.trim_end(), matches!(a.state, AttState::Ready), wide).clicked() {
+                            remove = Some(i);
+                        }
+                    }
+                });
+            }
+            if let Some(i) = remove {
+                let a = s.atts.remove(i);
+                if a.kind != Kind::File {
+                    for p in a.paths {
+                        if let Some(sid) = self.sid.clone() {
+                            if let Some(rx) = self.cx_call("image.detach", json!({"session_id": sid, "path": p})) {
+                                s.ops.push(("detach", rx));
+                            }
+                        }
+                    }
+                }
+            }
+            let has_text = !self.input.trim().is_empty();
+            ui.horizontal_wrapped(|ui| {
+                let mlabel = s.models.as_ref().filter(|m| !m.model.is_empty()).map(|m| short_model(&m.model).to_string()).unwrap_or_else(|| if self.model_line.is_empty() { "Model".into() } else { self.model_line.clone() });
+                if chip(ui, &format!("{mlabel} ▾"), s.model_open, wide).clicked() {
+                    s.model_open = !s.model_open;
+                    s.reason_open = false;
+                    s.menu = false;
+                    if s.model_open && s.models_rx.is_none() && s.models.is_none() {
+                        s.models_rx = self.cx_call("model.options", json!({}));
+                    }
+                }
+                if caps.map(|c| c.0).unwrap_or(true) {
+                    let rl = if s.reason.is_empty() { "Reasoning".to_string() } else { level_label(&s.reason).to_string() };
+                    if chip(ui, &format!("{rl} ▾"), s.reason_open, wide).clicked() {
+                        s.reason_open = !s.reason_open;
+                        s.model_open = false;
+                        s.menu = false;
+                    }
+                }
+                if self.busy {
+                    if chip(ui, "■ Stop", true, wide).clicked() {
+                        self.composer_stop(s);
+                    }
+                    ui.add_enabled_ui(has_text, |ui| {
+                        if chip(ui, "Steer", false, wide).on_hover_text("Inject this into the running turn after its current step").clicked() {
+                            self.composer_steer(s);
+                        }
+                        if chip(ui, "Queue", false, wide).on_hover_text("Run this after the current turn").clicked() {
+                            self.composer_send(s);
+                        }
+                    });
+                }
+            });
+            ui.add_space(4.0);
+
+            // ── the pill ──
+            let mut do_send = false;
+            let mut do_mic = false;
+            let mut do_stop = false;
+            egui::Frame::new().fill(pill_fill).stroke(Stroke::new(1.0, pill_edge)).corner_radius(if wide { 22 } else { 32 }).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    if icon_btn(ui, G::Plus, None, fg, "Attach").clicked() {
+                        s.menu = !s.menu;
+                        s.model_open = false;
+                        s.reason_open = false;
+                    }
+                    let w = (ui.available_width() - 44.0 - 52.0 - 16.0).max(60.0);
+                    let hint = format!("Message {}…", self.profile.as_deref().unwrap_or("Hermes"));
+                    // Desktop: Enter sends, Shift+Enter is a newline. Phone: Enter is a newline, the button sends.
+                    // Ctrl/Cmd+Enter sends on both. Consumed before the field turns them into text.
+                    let (enter, cmd_enter) = ui.input_mut(|i| {
+                        let cmd = i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter);
+                        let plain = wide && !i.modifiers.shift && i.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
+                        (plain, cmd)
+                    });
+                    egui::ScrollArea::vertical().max_height(140.0).id_salt("composer-scroll").show(ui, |ui| {
+                        ui.add(egui::TextEdit::multiline(&mut self.input).desired_rows(1).desired_width(w).frame(egui::Frame::NONE).hint_text(RichText::new(hint).color(sub)).text_color(fg));
+                    });
+                    if (enter || cmd_enter) && ready {
+                        do_send = true;
+                    }
+                    if icon_btn(ui, G::Model, None, if wide { D_PRIMARY } else { ACCENT }, "Model").clicked() {
+                        s.model_open = !s.model_open;
+                        s.reason_open = false;
+                        s.menu = false;
+                    }
+                    let attach_ready = !s.atts.is_empty();
+                    let (g, tip) = if has_text || attach_ready {
+                        (G::Send, if self.busy { "Queue" } else { "Send" })
+                    } else if self.busy {
+                        (G::Stop, "Stop")
+                    } else {
+                        (G::Mic, if self.voice.listening { "Stop dictation" } else { "Dictate" })
+                    };
+                    let listening = self.voice.listening && g as u8 == G::Mic as u8;
+                    let fill = if listening { (Color32::from_rgb(120, 30, 40), Color32::from_rgb(200, 70, 80)) } else { (NAVY, NAVY_EDGE) };
+                    let r = ui.add_enabled_ui(ready || matches!(g, G::Mic), |ui| icon_btn(ui, g, Some(fill), Color32::WHITE, tip)).inner;
+                    if r.clicked() {
+                        match g {
+                            G::Send => do_send = true,
+                            G::Stop => do_stop = true,
+                            _ => do_mic = true,
+                        }
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            if do_send && ready {
+                self.composer_send(s);
+            }
+            if do_stop {
+                self.composer_stop(s);
+            }
+            if do_mic {
+                self.voice_toggle();
+            }
+        });
+
+        // typing a "/" opens the popup; refresh after the field handled this frame's keys
+        self.composer_slash_refresh(s);
+        drop(guard);
+        if let Some(c) = choice {
+            self.answer_approval(&c);
+        }
+    }
 }
 
-// rfd has no iOS backend, so the picker is desktop-only.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn pick_desktop_file() -> Option<String> {
-    rfd::FileDialog::new()
-        .pick_file()
-        .map(|p| p.to_string_lossy().to_string())
+// ── file reading (worker thread) ─────────────────────────────────────────────────────────────
+
+fn build(name: String, bytes: &[u8]) -> Picked {
+    let kind = kind_of(&name);
+    let (_, body) = attach_request(&name, kind, bytes)?;
+    Ok((name, kind, body))
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
-fn pick_desktop_file() -> Option<String> {
-    None
+#[cfg(not(target_os = "android"))]
+fn read_path(p: &std::path::Path) -> Picked {
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| format!("not a file: {}", p.display()))?;
+    let len = std::fs::metadata(p)
+        .map_err(|e| format!("{}: {e}", p.display()))?
+        .len() as usize;
+    if len > MAX_BYTES {
+        return Err(format!(
+            "{name} is {} MB; the app sends up to {} MB",
+            len / 1_048_576,
+            MAX_BYTES / 1_048_576
+        ));
+    }
+    let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    build(name, &bytes)
+}
+
+#[cfg(target_os = "android")]
+fn read_path(_p: &std::path::Path) -> Picked {
+    Err("path attach is desktop only".into())
 }
 
 #[cfg(test)]
@@ -2220,175 +1241,90 @@ mod tests {
 
     #[test]
     fn base64_matches_rfc4648() {
-        assert_eq!(b64_encode(b""), "");
-        assert_eq!(b64_encode(b"f"), "Zg==");
-        assert_eq!(b64_encode(b"fo"), "Zm8=");
-        assert_eq!(b64_encode(b"foo"), "Zm9v");
-        assert_eq!(b64_encode(b"foobar"), "Zm9vYmFy");
-        assert_eq!(b64_encode(&[0xff, 0x00, 0x10]), "/wAQ");
+        assert_eq!(b64(b""), "");
+        assert_eq!(b64(b"f"), "Zg==");
+        assert_eq!(b64(b"fo"), "Zm8=");
+        assert_eq!(b64(b"foo"), "Zm9v");
+        assert_eq!(b64(b"foobar"), "Zm9vYmFy");
     }
 
     #[test]
-    fn attachment_kinds_and_methods() {
-        assert!(matches!(attach_kind("photo.PNG"), AKind::Image));
-        assert!(matches!(attach_kind("/tmp/clip.webp"), AKind::Image));
-        assert!(matches!(attach_kind("voice.mp3"), AKind::Media));
-        assert!(matches!(attach_kind("demo.mp4"), AKind::Media));
-        assert!(matches!(attach_kind("doc.pdf"), AKind::Pdf));
-        assert!(matches!(attach_kind("notes.md"), AKind::File));
-        assert_eq!(attach_method_for("a.png"), "image.attach_bytes");
-        assert_eq!(attach_method_for("a.ogg"), "media.attach_bytes");
-        assert_eq!(attach_method_for("a.pdf"), "pdf.attach");
-        assert_eq!(attach_method_for("a.txt"), "file.attach");
-        assert_eq!(attach_method_for_path("/x/a.jpg"), "image.attach");
-        assert_eq!(attach_method_for_path("/x/a.bin"), "file.attach");
-        assert_eq!(ext_of("/x/Photo.JPEG"), ".jpeg");
-        assert_eq!(basename("/a/b/c.txt"), "c.txt");
+    fn kinds_by_extension() {
+        assert_eq!(kind_of("a.PNG"), Kind::Image);
+        assert_eq!(kind_of("x.pdf"), Kind::Pdf);
+        assert_eq!(kind_of("clip.mp4"), Kind::Media);
+        assert_eq!(kind_of("note.txt"), Kind::File);
+        assert_eq!(kind_of("noext"), Kind::File);
     }
 
     #[test]
-    fn model_options_shape_parses_and_dedupes() {
-        let v = json!({
-            "model": "deepseek/deepseek-v4.1-flash-1214",
-            "provider": "openrouter",
-            "providers": [
-                {"slug": "nous", "name": "Nous Portal", "models": ["a/one", "a/two", "a/one"]},
-                {"slug": "openrouter", "name": "OpenRouter", "models": ["b/three"], "is_current": true},
-                {"slug": "empty", "name": "Empty", "models": []}
-            ]
-        });
+    fn attach_request_shapes() {
+        let (m, b) = attach_request("a.png", Kind::Image, b"abc").unwrap();
+        assert_eq!(m, "image.attach_bytes");
+        assert_eq!(b["content_base64"], "YWJj");
+        assert_eq!(b["filename"], "a.png");
+        let (m, b) = attach_request("n.txt", Kind::File, b"abc").unwrap();
+        assert_eq!(m, "file.attach");
+        assert_eq!(b["data_url"], "data:application/octet-stream;base64,YWJj");
+        assert!(attach_request("e.png", Kind::Image, b"").is_err());
+        assert!(attach_request("big.png", Kind::Image, &vec![0; MAX_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn attach_replies() {
+        let (p, r) = parse_attach(
+            Kind::File,
+            &json!({"path": "/w/n.txt", "ref_text": "@file:n.txt"}),
+        );
+        assert_eq!(
+            (p, r),
+            (vec!["/w/n.txt".to_string()], "@file:n.txt".to_string())
+        );
+        let (p, _) = parse_attach(
+            Kind::Pdf,
+            &json!({"pages": [{"path": "/a/1.png"}, {"path": "/a/2.png"}]}),
+        );
+        assert_eq!(p.len(), 2);
+    }
+
+    #[test]
+    fn slash_apply_and_parse() {
+        assert_eq!(apply_slash("/mo", "model"), "/model ");
+        assert_eq!(apply_slash("/model hi", "high"), "/model high ");
+        assert_eq!(apply_slash("/reasoning ", "high"), "/reasoning high ");
+        let v = json!({"items": [{"display": "/model", "kind": "command", "meta": "Switch model", "text": "model"}]});
+        let it = parse_slash(&v);
+        assert_eq!(
+            (it[0].text.as_str(), it[0].display.as_str()),
+            ("model", "/model")
+        );
+    }
+
+    #[test]
+    fn model_options_shape() {
+        let v = json!({"model": "m1", "provider": "or", "providers": [{"slug": "or", "name": "OpenRouter", "authenticated": true, "models": ["m1", "m2"], "capabilities": {"m1": {"reasoning": true, "can_disable_reasoning": true}, "m2": {"reasoning": false, "can_disable_reasoning": false}}}]});
         let m = parse_models(&v);
-        assert_eq!(m.model, "deepseek/deepseek-v4.1-flash-1214");
-        assert_eq!(m.provider, "openrouter");
-        assert_eq!(m.providers.len(), 2);
-        assert_eq!(
-            m.providers[0].models,
-            vec!["a/one".to_string(), "a/two".to_string()]
-        );
-        assert_eq!(m.providers[1].slug, "openrouter");
-        assert_eq!(
-            short_model_n("deepseek/deepseek-v4.1-flash-1214", 22),
-            "deepseek-v4.1-flash-12…"
-        );
-        assert_eq!(short_model_n("openai/gpt-6", 22), "gpt-6");
+        assert_eq!(m.provs[0].models.len(), 2);
+        assert_eq!(m.caps(), Some((true, true)));
+        assert_eq!(model_value("m1", "or"), "m1 --provider or");
+        assert_eq!(reasoning_levels(true)[0], "none");
+        assert!(!reasoning_levels(false).contains(&"none"));
     }
 
     #[test]
-    fn slash_completion_shapes() {
-        // shape measured live from complete.slash
-        let v = json!({"items": [
-            {"display": "/reset", "kind": "command", "meta": "Start a new session", "text": "reset"},
-            {"display": "/reasoning", "kind": "command", "meta": "Manage reasoning effort", "text": "reasoning"},
-            {"display": "/skill-x", "kind": "skill", "meta": "", "text": "skill-x"}
-        ]});
-        let items = parse_slash(&v);
-        assert_eq!(items.len(), 3);
-        assert_eq!(items[0].display, "/reset");
-        assert_eq!(items[0].text, "reset");
-        assert_eq!(items[2].kind, "skill");
-        assert!(slash_typing("/re"));
-        assert!(!slash_typing("hi /re"));
-        assert!(!slash_typing("/re\nmore"));
+    fn clarify_parse() {
+        let p = json!({"questions": [{"qid": "q1", "question": "Which?", "choices": ["a", "b"], "multi_select": true}, {"qid": "q2", "question": "Why?", "choices": null, "multi_select": false}]});
+        let c = parse_clarify(&json!(7), &p).unwrap();
+        assert_eq!(c.request_id, "7");
+        assert_eq!(c.qs.len(), 2);
+        assert!(c.qs[0].multi && !c.qs[1].multi);
+        assert!(parse_clarify(&json!("x"), &json!({"questions": []})).is_none());
     }
 
     #[test]
-    fn slash_apply_replaces_command_token() {
-        let item = SlashItem {
-            display: "/reasoning".into(),
-            meta: String::new(),
-            text: "reasoning".into(),
-            kind: "command".into(),
-        };
-        let mut input = "/rea".to_string();
-        apply_slash_item(&mut input, &item, None);
-        assert_eq!(input, "/reasoning ");
-        let mut input = "/model gpt".to_string();
-        apply_slash_item(&mut input, &item, None);
-        assert_eq!(input, "/model /reasoning ");
-        let mut input = "abc /rea".to_string();
-        apply_slash_item(&mut input, &item, Some(4));
-        assert_eq!(input, "abc /reasoning ");
-    }
-
-    #[test]
-    fn local_slash_filters_by_prefix() {
-        let mk = |name: &str, kind: commands::Kind| commands::Cmd {
-            name: name.into(),
-            desc: format!("{name} desc"),
-            group: "g".into(),
-            kind,
-            slash_exec: true,
-            subs: vec![],
-        };
-        let cmds = vec![
-            mk("/reasoning", commands::Kind::Slash),
-            mk("/reset", commands::Kind::Slash),
-            mk("/model", commands::Kind::Slash),
-            mk("skill-no-slash", commands::Kind::Skill),
-        ];
-        let got = local_slash(&cmds, "/re");
-        assert_eq!(got.len(), 2);
-        assert_eq!(got[0].display, "/reasoning");
-        assert_eq!(got[1].display, "/reset");
-        assert!(local_slash(&cmds, "/re ").is_empty());
-    }
-
-    #[test]
-    fn reasoning_and_choice_labels() {
-        assert_eq!(reasoning_label("medium"), "Med");
-        assert_eq!(reasoning_label("low"), "Low");
-        assert_eq!(reasoning_label("high"), "High");
-        assert_eq!(reasoning_label("ultra"), "Ultra");
-        assert_eq!(reasoning_label("none"), "Off");
-        assert_eq!(reasoning_label(""), "Med");
-        assert_eq!(choice_label("once"), "Allow once");
-        assert_eq!(choice_label("session"), "Allow for session");
-        assert_eq!(choice_label("always"), "Always allow");
-        assert_eq!(choice_label("deny"), "Deny");
-        assert_eq!(choice_label("custom"), "custom");
-        assert!(choice_is_deny("deny"));
-        assert!(!choice_is_deny("always"));
-        assert!(is_display_word("show"));
-        assert!(!is_display_word("high"));
-    }
-
-    #[test]
-    fn clarify_open_request_parses() {
-        // shape from session.events.since open_requests + server_requests.ClarifyRequestParams
-        let v = json!({
-            "id": "srq-abc123",
-            "method": "clarify",
-            "params": {
-                "session_id": "s1",
-                "questions": [
-                    {"qid": "q1", "question": "Pick a colour", "choices": ["Red", "Blue"], "multi_select": false},
-                    {"qid": "q2", "question": "Why?", "choices": null, "multi_select": false},
-                    {"qid": "q3", "question": "Extras", "choices": ["A", "B"], "multi_select": true}
-                ]
-            }
-        });
-        let cl = parse_clarify(&v).expect("clarify parses");
-        assert_eq!(cl.id, "srq-abc123");
-        assert_eq!(cl.questions.len(), 3);
-        assert_eq!(
-            cl.questions[0].choices,
-            vec!["Red".to_string(), "Blue".to_string()]
-        );
-        assert!(!cl.questions[0].multi);
-        assert!(cl.questions[1].choices.is_empty());
-        assert!(cl.questions[2].multi);
-        assert!(parse_clarify(
-            &json!({"id": "x", "method": "clarify", "params": {"questions": []}})
-        )
-        .is_none());
-    }
-
-    #[test]
-    fn tokens_append_with_space() {
-        let mut s = String::new();
-        append_token(&mut s, "[User attached image: a.png]");
-        assert_eq!(s, "[User attached image: a.png]");
-        append_token(&mut s, "@file:b.txt");
-        assert_eq!(s, "[User attached image: a.png] @file:b.txt");
+    fn labels() {
+        assert_eq!(approval_label("once"), "Allow once");
+        assert_eq!(approval_label("weird"), "weird");
+        assert_eq!(short_model("deepseek/deepseek-v4.1"), "deepseek-v4.1");
     }
 }

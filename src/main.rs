@@ -1,5 +1,6 @@
 //! Desktop build: the same app as the phone, with the sidebar layout once the window is wide.
 fn main() -> eframe::Result {
+    hermes_mobile::install_crypto_provider();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1180.0, 780.0])

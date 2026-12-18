@@ -205,6 +205,13 @@ pub(crate) fn poll(app: &mut HermesApp) {
             match r {
                 Ok(v) => {
                     app.sessions = parse_rows(&v["sessions"]);
+                    app.unread_ids = v["sessions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|s| s["unread"].as_bool() == Some(true))
+                        .map(|s| text_of(&s["id"]))
+                        .collect();
                     app.rest_ok = true;
                     app.chat_counts = parse_counts(&v);
                     // First load: expand the agent of the chat that is open (or the newest chat),
@@ -1105,6 +1112,566 @@ impl HermesApp {
             self.refresh();
         }
         if open_settings {
+            self.open_screen(Screen::Settings);
+        }
+    }
+}
+
+/// "5m ago" -> "5m": the official phone shows bare ages.
+fn short_age(t: &str) -> String {
+    t.trim_end_matches(" ago").to_string()
+}
+
+fn text_one_line(
+    p: &egui::Painter,
+    pos: egui::Pos2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    width: f32,
+) {
+    let mut job = egui::text::LayoutJob::simple(text.to_string(), font, color, width.max(20.0));
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job.wrap.overflow_character = Some('…');
+    let g = p.layout_job(job);
+    p.galley(pos, g, color);
+}
+
+impl HermesApp {
+    /// Avatar texture for an agent (cached, retried once a second while the avatar module has none).
+    pub(crate) fn agent_texture(&mut self, name: &str) -> Option<egui::TextureHandle> {
+        let now = now_secs();
+        let hit = self
+            .avatar_cache
+            .get(name)
+            .is_some_and(|(t, _)| t.is_some());
+        let stale = self
+            .avatar_cache
+            .get(name)
+            .is_none_or(|(_, t)| now - *t >= 1.0);
+        if !hit && stale {
+            let tex = avatars::texture(&self.ctx, name, 64);
+            self.avatar_cache.insert(name.to_string(), (tex, now));
+        }
+        self.avatar_cache.get(name).and_then(|(t, _)| t.clone())
+    }
+
+    /// "..." menu of the phone chat header: new chat, rename, delete (second tap confirms).
+    pub(crate) fn chat_menu_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(t) = self.tabs.iter().find(|t| t.key == self.tab_active) else {
+            return;
+        };
+        let (id, profile) = (
+            t.stored.clone().or_else(|| t.sid.clone()),
+            t.profile.clone(),
+        );
+        let row_profile = id
+            .as_ref()
+            .and_then(|i| rows(self).iter().find(|s| &s.id == i))
+            .map(|s| s.profile.clone())
+            .unwrap_or_default();
+        let (mut new_chat, mut rename, mut delete) = (false, false, false);
+        egui::Frame::new()
+            .fill(CARD)
+            .corner_radius(18)
+            .inner_margin(8)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let big = egui::vec2(ui.available_width(), 46.0);
+                new_chat = ui
+                    .add(egui::Button::new("New chat").min_size(big))
+                    .clicked();
+                if id.is_some() {
+                    rename = ui.add(egui::Button::new("Rename").min_size(big)).clicked();
+                    let label = if self.chat_menu_armed {
+                        "Tap again to delete for good"
+                    } else {
+                        "Delete chat"
+                    };
+                    delete = ui
+                        .add(
+                            egui::Button::new(RichText::new(label).color(Color32::LIGHT_RED))
+                                .min_size(big),
+                        )
+                        .clicked();
+                }
+            });
+        if new_chat {
+            self.chat_menu_open = false;
+            self.open_new_chat(profile);
+        } else if rename {
+            if let Some(id) = id {
+                self.renaming = Some((id, self.title.clone()));
+                self.show_all_agent = Some(row_profile);
+                self.chat_menu_open = false;
+                self.screen = Screen::Home;
+            }
+        } else if delete {
+            if !self.chat_menu_armed {
+                self.chat_menu_armed = true;
+            } else if let Some(id) = id {
+                self.chat_menu_open = false;
+                self.chat_menu_armed = false;
+                self.delete_chat(&id, &row_profile);
+                self.screen = Screen::Home;
+            }
+        }
+    }
+
+    /// One session in the phone's indented tree. Long-press opens Rename / Delete.
+    fn tree_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        s: &SessionRow,
+        last: bool,
+        stub: bool,
+    ) -> Option<SessionRow> {
+        if self.renaming.as_ref().is_some_and(|(id, _)| id == &s.id) {
+            return self.chat_row(ui, s, 0.0);
+        }
+        let (r, p) = ui.allocate_painter(egui::vec2(ui.available_width(), 62.0), Sense::click());
+        if r.is_pointer_button_down_on() {
+            p.rect_filled(r.rect, 12.0, Color32::from_gray(18));
+        }
+        let cy = r.rect.center().y;
+        let x0 = r.rect.left() + 30.0;
+        if stub {
+            let st = Stroke::new(1.0, Color32::from_gray(60));
+            p.line_segment(
+                [
+                    egui::pos2(x0, r.rect.top()),
+                    egui::pos2(x0, if last { cy } else { r.rect.bottom() }),
+                ],
+                st,
+            );
+            p.line_segment([egui::pos2(x0, cy), egui::pos2(x0 + 20.0, cy)], st);
+        }
+        let tx = if stub { x0 + 34.0 } else { r.rect.left() + 8.0 };
+        let time = short_age(&rel_time(s.last_active, now_secs()));
+        let mut rx = r.rect.right() - 6.0;
+        p.text(
+            egui::pos2(rx, cy),
+            Align2::RIGHT_CENTER,
+            &time,
+            FontId::new(17.0, FontFamily::Proportional),
+            MUTED,
+        );
+        if self.unread_ids.contains(&s.id) {
+            rx -=
+                p.layout_no_wrap(
+                    time.clone(),
+                    FontId::new(17.0, FontFamily::Proportional),
+                    MUTED,
+                )
+                .size()
+                .x + 14.0;
+            p.circle_filled(egui::pos2(rx, cy), 5.0, ACCENT);
+        }
+        let title = if !s.title.is_empty() {
+            s.title.clone()
+        } else if !s.preview.is_empty() {
+            short_title(&s.preview)
+        } else {
+            "Untitled".into()
+        };
+        text_one_line(
+            &p,
+            egui::pos2(tx, cy - 13.0),
+            &title,
+            FontId::new(21.0, FontFamily::Proportional),
+            Color32::WHITE,
+            rx - tx - 16.0,
+        );
+        if r.long_touched() || r.secondary_clicked() {
+            self.row_menu = Some(s.id.clone());
+            self.confirm_del = None;
+            return None;
+        }
+        let clicked = r.clicked();
+        if self.row_menu.as_deref() == Some(s.id.as_str()) {
+            ui.horizontal(|ui| {
+                ui.add_space(30.0);
+                let b = egui::vec2(96.0, 44.0);
+                if ui.add(egui::Button::new("Rename").min_size(b)).clicked() {
+                    self.renaming = Some((s.id.clone(), s.title.clone()));
+                    self.row_menu = None;
+                }
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("Delete").color(Color32::LIGHT_RED))
+                            .min_size(b),
+                    )
+                    .clicked()
+                {
+                    self.confirm_del = Some(s.id.clone());
+                    self.row_menu = None;
+                }
+                if ui.add(egui::Button::new("Close").min_size(b)).clicked() {
+                    self.row_menu = None;
+                }
+            });
+        }
+        if self.confirm_del.as_deref() == Some(s.id.as_str()) {
+            let (mut go, mut cancel) = (false, false);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(30.0);
+                ui.label(RichText::new("Delete this chat for good?").color(Color32::LIGHT_RED));
+                go = ui
+                    .add(egui::Button::new("Delete").min_size(egui::vec2(90.0, 44.0)))
+                    .clicked();
+                cancel = ui
+                    .add(egui::Button::new("Cancel").min_size(egui::vec2(90.0, 44.0)))
+                    .clicked();
+            });
+            if go {
+                self.delete_chat(&s.id, &s.profile);
+                self.confirm_del = None;
+            }
+            if cancel {
+                self.confirm_del = None;
+            }
+        }
+        if clicked {
+            self.row_menu = None;
+            return Some(s.clone());
+        }
+        None
+    }
+
+    /// Phone Chats home, laid out like the official app: gear left, filter + search right, flat agent
+    /// rows (avatar, name, age, unread dot) each with an indented session tree, round pencil button.
+    pub(crate) fn phone_chats_ui(&mut self, ui: &mut egui::Ui) {
+        let (mut settings, mut new_chat) = (false, false);
+        ui.horizontal(|ui| {
+            settings = round_btn(ui, Icon::Gear).clicked();
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if round_btn(ui, Icon::Search).clicked() {
+                    self.phone_search = !self.phone_search;
+                    if !self.phone_search {
+                        self.search_q.clear();
+                        self.search_hits.clear();
+                        self.search_failed.clear();
+                        self.search_sent.clear();
+                    }
+                }
+                if round_btn(ui, Icon::Filter).clicked() {
+                    self.phone_only_active = !self.phone_only_active;
+                }
+            });
+        });
+        if self.phone_search {
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut self.search_q)
+                    .hint_text("Search chats")
+                    .desired_width(f32::INFINITY)
+                    .margin(egui::Margin::symmetric(12, 10)),
+            );
+            if r.changed() {
+                self.search_at = Some(Instant::now());
+                self.search_failed.clear();
+            }
+            maybe_search(self);
+        }
+        if self.phone_only_active {
+            ui.label(
+                RichText::new("Showing agents with chats")
+                    .color(MUTED)
+                    .size(14.0),
+            );
+        }
+        self.status_line(ui);
+
+        let agents = self.profiles.clone();
+        let all_rows: Vec<SessionRow> = rows(self).to_vec();
+        let q = if self.phone_search {
+            self.search_q.trim().to_lowercase()
+        } else {
+            String::new()
+        };
+        let mut open_row: Option<SessionRow> = None;
+        let mut new_for: Option<String> = None;
+        let mut toggle_all: Option<String> = None;
+        let textures: HashMap<String, Option<egui::TextureHandle>> = agents
+            .iter()
+            .map(|a| (a.name.clone(), self.agent_texture(&a.name)))
+            .collect();
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .id_salt("phone_chats")
+            .show(ui, |ui| {
+                if self.conn != Conn::On {
+                    egui::Frame::new()
+                        .fill(CARD)
+                        .corner_radius(20)
+                        .inner_margin(16)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(
+                                RichText::new(if self.conn == Conn::Connecting {
+                                    "Connecting…"
+                                } else {
+                                    "Not connected"
+                                })
+                                .font(FontId::new(20.0, bold())),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new("Add your Hermes address and token in Settings.")
+                                        .color(MUTED),
+                                )
+                                .wrap(),
+                            );
+                            if ui
+                                .add(
+                                    egui::Button::new("Open Settings")
+                                        .min_size(egui::vec2(0.0, 44.0)),
+                                )
+                                .clicked()
+                            {
+                                settings = true;
+                            }
+                        });
+                    return;
+                }
+                if !q.is_empty() {
+                    let hits = filter_rows(&all_rows, &q);
+                    if hits.is_empty()
+                        && self.search_hits.is_empty()
+                        && self.search_failed.is_empty()
+                    {
+                        ui.label(RichText::new("No matches.").color(MUTED));
+                    }
+                    for s in &hits {
+                        let n = hits.len();
+                        if let Some(r) = self.tree_row(ui, s, false, false) {
+                            open_row = Some(r);
+                        }
+                        let _ = n;
+                    }
+                    for h in self.search_hits.clone() {
+                        let (r, p) = ui.allocate_painter(
+                            egui::vec2(ui.available_width(), 66.0),
+                            Sense::click(),
+                        );
+                        if r.is_pointer_button_down_on() {
+                            p.rect_filled(r.rect, 12.0, Color32::from_gray(18));
+                        }
+                        let title = if !h.title.is_empty() {
+                            h.title.clone()
+                        } else {
+                            short_title(&h.preview)
+                        };
+                        text_one_line(
+                            &p,
+                            egui::pos2(r.rect.left() + 8.0, r.rect.top() + 8.0),
+                            &title,
+                            FontId::new(20.0, FontFamily::Proportional),
+                            Color32::WHITE,
+                            r.rect.width() - 16.0,
+                        );
+                        text_one_line(
+                            &p,
+                            egui::pos2(r.rect.left() + 8.0, r.rect.top() + 36.0),
+                            &h.snippet,
+                            FontId::new(15.0, FontFamily::Proportional),
+                            MUTED,
+                            r.rect.width() - 16.0,
+                        );
+                        if r.clicked() {
+                            open_row = Some(SessionRow {
+                                id: h.sid.clone(),
+                                title: h.title.clone(),
+                                preview: String::new(),
+                                count: 0,
+                                profile: h.profile.clone(),
+                                last_active: 0.0,
+                            });
+                        }
+                    }
+                    if !self.search_failed.is_empty() {
+                        ui.colored_label(Color32::LIGHT_RED, &self.search_failed);
+                    }
+                    return;
+                }
+                if agents.is_empty() && all_rows.is_empty() {
+                    ui.label(RichText::new("No agents or chats yet.").color(MUTED));
+                }
+                let mut order: Vec<(f64, &Profile, Vec<&SessionRow>)> = agents
+                    .iter()
+                    .map(|a| {
+                        let mine: Vec<&SessionRow> =
+                            all_rows.iter().filter(|s| s.profile == a.name).collect();
+                        (
+                            mine.iter().map(|s| s.last_active).fold(0.0, f64::max),
+                            a,
+                            mine,
+                        )
+                    })
+                    .collect();
+                // Most recently active agent first; idle agents keep their order after.
+                order.sort_by(|x, y| y.0.partial_cmp(&x.0).unwrap_or(std::cmp::Ordering::Equal));
+                for (newest, a, mine) in &order {
+                    if self.phone_only_active && mine.is_empty() {
+                        continue;
+                    }
+                    let (r, p) =
+                        ui.allocate_painter(egui::vec2(ui.available_width(), 84.0), Sense::click());
+                    if r.is_pointer_button_down_on() {
+                        p.rect_filled(r.rect, 14.0, Color32::from_gray(18));
+                    }
+                    let c = egui::pos2(r.rect.left() + 31.0, r.rect.center().y);
+                    match textures.get(&a.name).and_then(|t| t.as_ref()) {
+                        Some(t) => {
+                            let rect = egui::Rect::from_center_size(c, egui::vec2(50.0, 50.0));
+                            egui::Image::from_texture(egui::load::SizedTexture::new(
+                                t.id(),
+                                rect.size(),
+                            ))
+                            .corner_radius(25.0)
+                            .paint_at(ui, rect);
+                        }
+                        None => paint_avatar(&p, c, 25.0, &a.name),
+                    }
+                    let time = if mine.is_empty() {
+                        String::new()
+                    } else {
+                        short_age(&rel_time(*newest, now_secs()))
+                    };
+                    let mut rx = r.rect.right() - 6.0;
+                    p.text(
+                        egui::pos2(rx, c.y),
+                        Align2::RIGHT_CENTER,
+                        &time,
+                        FontId::new(17.0, FontFamily::Proportional),
+                        MUTED,
+                    );
+                    if mine.iter().any(|s| self.unread_ids.contains(&s.id)) {
+                        rx -=
+                            p.layout_no_wrap(
+                                time.clone(),
+                                FontId::new(17.0, FontFamily::Proportional),
+                                MUTED,
+                            )
+                            .size()
+                            .x + 14.0;
+                        p.circle_filled(egui::pos2(rx, c.y), 5.0, ACCENT);
+                    }
+                    let name = if a.display.is_empty() {
+                        &a.name
+                    } else {
+                        &a.display
+                    };
+                    text_one_line(
+                        &p,
+                        egui::pos2(c.x + 42.0, c.y - 15.0),
+                        name,
+                        FontId::new(24.0, FontFamily::Proportional),
+                        Color32::WHITE,
+                        rx - c.x - 58.0,
+                    );
+                    if r.clicked() {
+                        new_for = Some(a.name.clone());
+                    }
+                    let show_all = self.show_all_agent.as_deref() == Some(a.name.as_str());
+                    let shown = if show_all {
+                        mine.len()
+                    } else {
+                        mine.len().min(5)
+                    };
+                    let more = mine.len() - shown;
+                    for (i, s) in mine.iter().take(shown).enumerate() {
+                        if let Some(r) = self.tree_row(ui, s, i + 1 == shown && more == 0, true) {
+                            open_row = Some(r);
+                        }
+                    }
+                    if more > 0 || (show_all && mine.len() > 5) {
+                        let (r, p) = ui.allocate_painter(
+                            egui::vec2(ui.available_width(), 56.0),
+                            Sense::click(),
+                        );
+                        let cy = r.rect.center().y;
+                        let x0 = r.rect.left() + 30.0;
+                        let st = Stroke::new(1.0, Color32::from_gray(60));
+                        p.line_segment([egui::pos2(x0, r.rect.top()), egui::pos2(x0, cy)], st);
+                        p.line_segment([egui::pos2(x0, cy), egui::pos2(x0 + 20.0, cy)], st);
+                        let label = if show_all {
+                            "Show fewer".to_string()
+                        } else {
+                            format!("{more} more sessions")
+                        };
+                        p.text(
+                            egui::pos2(x0 + 34.0, cy),
+                            Align2::LEFT_CENTER,
+                            label,
+                            FontId::new(21.0, FontFamily::Proportional),
+                            MUTED,
+                        );
+                        p.text(
+                            egui::pos2(r.rect.right() - 12.0, cy),
+                            Align2::CENTER_CENTER,
+                            if show_all { "‹" } else { "›" },
+                            FontId::new(26.0, FontFamily::Proportional),
+                            MUTED,
+                        );
+                        if r.clicked() {
+                            toggle_all = Some(a.name.clone());
+                        }
+                    }
+                }
+                let known: Vec<&str> = agents.iter().map(|a| a.name.as_str()).collect();
+                let unfiled: Vec<&SessionRow> = all_rows
+                    .iter()
+                    .filter(|s| !known.contains(&s.profile.as_str()))
+                    .collect();
+                if !unfiled.is_empty() {
+                    ui.add_space(10.0);
+                    ui.label(RichText::new("Other chats").color(MUTED).size(16.0));
+                    for s in unfiled.into_iter().take(30) {
+                        if let Some(r) = self.tree_row(ui, s, false, false) {
+                            open_row = Some(r);
+                        }
+                    }
+                }
+                ui.add_space(150.0);
+            });
+        // round pencil button, bottom right above the bottom bar
+        let ctx = ui.ctx().clone();
+        egui::Area::new(egui::Id::unique("fab_new_chat"))
+            .anchor(Align2::RIGHT_BOTTOM, [-18.0, -84.0])
+            .show(&ctx, |ui| {
+                let (r, p) = ui.allocate_painter(egui::vec2(64.0, 64.0), Sense::click());
+                let fill = if r.is_pointer_button_down_on() {
+                    Color32::from_gray(44)
+                } else {
+                    Color32::from_gray(16)
+                };
+                p.circle(
+                    r.rect.center(),
+                    31.0,
+                    fill,
+                    Stroke::new(1.0, Color32::from_gray(60)),
+                );
+                paint_icon(&p, r.rect.center(), Icon::Pencil, Color32::WHITE);
+                new_chat = r.clicked();
+            });
+        if let Some(name) = toggle_all {
+            self.show_all_agent = if self.show_all_agent.as_deref() == Some(name.as_str()) {
+                None
+            } else {
+                Some(name)
+            };
+        }
+        if let Some(p) = new_for {
+            self.open_new_chat(Some(p));
+        }
+        if let Some(row) = open_row {
+            self.resume(&row);
+        }
+        if new_chat && self.conn == Conn::On {
+            self.open_new_chat(None);
+        }
+        if settings {
             self.open_screen(Screen::Settings);
         }
     }

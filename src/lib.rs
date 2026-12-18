@@ -49,6 +49,16 @@ use serde_json::{json, Value};
 
 use rpc::{Client, Incoming};
 
+/// Selects ring as the one rustls CryptoProvider for the whole process. Call before any TLS use:
+/// first line of `main()` on desktop and of `android_main()` on Android. Without it rustls
+/// panics in its worker thread ("Could not automatically determine the process-level
+/// CryptoProvider") when more than one provider feature is in the build graph: ureq and
+/// tungstenite both bring rustls, and an extra provider feature from any dependency leaves the
+/// auto-detection ambiguous. Idempotent: a second call is a no-op.
+pub fn install_crypto_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 #[cfg(target_os = "android")]
 static ANDROID_APP: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> =
     std::sync::OnceLock::new();
@@ -284,6 +294,8 @@ enum Icon {
     Close,
     Trash,
     Menu,
+    Filter,
+    Dots,
 }
 
 /// Icons are drawn as vector strokes: no icon font to ship, and they stay sharp at any DPI.
@@ -556,6 +568,17 @@ fn paint_icon_sized(p: &egui::Painter, c: egui::Pos2, icon: Icon, color: Color32
         Icon::Menu => {
             for dy in [-5.0, 0.0, 5.0] {
                 p.line_segment([pt(-7.0, dy), pt(7.0, dy)], st);
+            }
+        }
+        // Official phone's filter glyph: three shrinking bars.
+        Icon::Filter => {
+            p.line_segment([pt(-9.0, -5.0), pt(9.0, -5.0)], st);
+            p.line_segment([pt(-6.0, 0.0), pt(6.0, 0.0)], st);
+            p.line_segment([pt(-3.0, 5.0), pt(3.0, 5.0)], st);
+        }
+        Icon::Dots => {
+            for dx in [-7.0, 0.0, 7.0] {
+                p.circle_filled(pt(dx, 0.0), 2.2 * s, color);
             }
         }
     }
@@ -1163,6 +1186,12 @@ pub struct HermesApp {
     /// avatar module that starts returning textures later still gets used.
     avatar_cache: HashMap<String, (Option<egui::TextureHandle>, f64)>,
     more_open: bool,
+    /// Ids of chats the gateway flags unread (REST list `unread`).
+    unread_ids: std::collections::HashSet<String>,
+    phone_search: bool,
+    phone_only_active: bool,
+    chat_menu_open: bool,
+    chat_menu_armed: bool,
 }
 
 const KEY_SETTINGS: &str = "settings";
@@ -1246,6 +1275,12 @@ impl HermesApp {
             if secrets::migrate_token_from_json(&p, &secrets) {
                 scrub_legacy_storage = true;
             }
+        }
+        // eframe has no storage path on Android (file_storage::storage_dir() = None), so base_url
+        // is also written to config_dir()/prefs.json by persist_settings(). It wins over eframe
+        // storage: it is the copy updated on every Connect / field edit on both platforms.
+        if let Some(u) = secrets::load_pref("base_url") {
+            settings.base_url = u;
         }
         // Desktop launch override, e.g. `HERMES_TOKEN=$(cat ~/.hermes/webapp/deployment-token) hermes-mobile-desktop`.
         if let Ok(u) = std::env::var("HERMES_URL") {
@@ -1392,6 +1427,11 @@ impl HermesApp {
             ws_sessions: vec![],
             avatar_cache: HashMap::new(),
             more_open: false,
+            unread_ids: Default::default(),
+            phone_search: false,
+            phone_only_active: false,
+            chat_menu_open: false,
+            chat_menu_armed: false,
         };
         if have_token {
             app.connect(&cc.egui_ctx);
@@ -1399,10 +1439,29 @@ impl HermesApp {
         app
     }
 
+    /// Writes the gateway token to the secret store and base_url to config_dir()/prefs.json.
+    /// Called at Connect time and on every field edit — not only from `eframe::App::save`,
+    /// because eframe has no storage path on Android and never calls `save()` there.
+    fn persist_settings(&self) {
+        let token = self.settings.token.trim();
+        let res = if token.is_empty() {
+            self.secrets.delete(secrets::GATEWAY_ACCOUNT)
+        } else {
+            self.secrets.set(secrets::GATEWAY_ACCOUNT, token)
+        };
+        if let Err(e) = res {
+            log::warn!("could not persist gateway token: {e}");
+        }
+        if let Err(e) = secrets::store_pref("base_url", self.settings.base_url.trim()) {
+            log::warn!("could not persist base_url: {e}");
+        }
+    }
+
     fn connect(&mut self, ctx: &egui::Context) {
         if self.conn == Conn::Connecting {
             return;
         }
+        self.persist_settings();
         self.conn = Conn::Connecting;
         self.status = "Connecting…".into();
         self.client = None;
@@ -2234,22 +2293,41 @@ impl HermesApp {
     }
 
     fn chat_ui(&mut self, ui: &mut egui::Ui) {
-        // header
+        // header: back, avatar + name, "..." menu (official phone layout)
         let mut back = false;
         let wide = self.wide;
+        let name = self.profile.clone().unwrap_or_else(|| self.title.clone());
+        let tex = self.agent_texture(&name);
+        let mut menu = false;
         ui.horizontal(|ui| {
             if !wide {
                 back = round_btn(ui, Icon::Back).clicked();
             }
             let (r, p) = ui.allocate_painter(egui::vec2(46.0, 46.0), Sense::hover());
-            paint_avatar(
-                &p,
-                r.rect.center(),
-                22.0,
-                self.profile.as_deref().unwrap_or(&self.title),
-            );
+            match &tex {
+                Some(t) => {
+                    let rect =
+                        egui::Rect::from_center_size(r.rect.center(), egui::vec2(44.0, 44.0));
+                    egui::Image::from_texture(egui::load::SizedTexture::new(t.id(), rect.size()))
+                        .corner_radius(22.0)
+                        .paint_at(ui, rect);
+                }
+                None => paint_avatar(&p, r.rect.center(), 22.0, &name),
+            }
             ui.label(RichText::new(&self.title).font(FontId::new(21.0, bold())));
+            if !wide {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    menu = round_btn(ui, Icon::Dots).clicked();
+                });
+            }
         });
+        if menu {
+            self.chat_menu_open = !self.chat_menu_open;
+            self.chat_menu_armed = false;
+        }
+        if self.chat_menu_open && !wide {
+            self.chat_menu_ui(ui);
+        }
         if back {
             self.screen = Screen::Home;
             return;
@@ -3168,16 +3246,8 @@ impl eframe::App for HermesApp {
         // eframe storage is plaintext: persist only non-secret settings (base_url). Settings.token
         // is `skip_serializing`, so it never reaches app.ron.
         eframe::set_value(storage, KEY_SETTINGS, &self.settings);
-        // Keep the secure store in sync with the token field (the only source of the token now).
-        let token = self.settings.token.trim();
-        let res = if token.is_empty() {
-            self.secrets.delete(secrets::GATEWAY_ACCOUNT)
-        } else {
-            self.secrets.set(secrets::GATEWAY_ACCOUNT, token)
-        };
-        if let Err(e) = res {
-            log::warn!("could not persist gateway token: {e}");
-        }
+        // Keep the secure store (token) and prefs.json (base_url) in sync with the fields.
+        self.persist_settings();
         self.scrub_legacy_storage = false;
     }
 
@@ -3279,7 +3349,7 @@ impl eframe::App for HermesApp {
                 }
                 match self.screen {
                     Screen::Home if wide => self.welcome_ui(ui),
-                    Screen::Home => self.chats_panel_ui(ui),
+                    Screen::Home => self.phone_chats_ui(ui),
                     Screen::Chat => self.chat_ui(ui),
                     Screen::Settings => self.prefs_ui(ui, &ctx),
                     Screen::Skills => self.skills_ui(ui),
@@ -3317,6 +3387,7 @@ impl eframe::App for HermesApp {
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    install_crypto_provider();
     android_logger::init_once(
         android_logger::Config::default().with_max_level(log::LevelFilter::Info),
     );

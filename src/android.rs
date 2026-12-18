@@ -1,509 +1,553 @@
-//! Platform helpers (JNI on Android, no-ops on desktop). WORKER-OWNED FILE: edit only this file (see WORKERS.md). Everything in the parent module is reachable via `super::*`.
-//! Every function must compile and be a harmless no-op off Android.
+//! Platform helpers: JNI on Android, harmless no-ops on desktop. WORKER-OWNED FILE (see WORKERS.md).
 //!
-//! Android glue uses the Java helper `tools/android-helper/ai/hermes/platform/Bridge.java`:
-//! a plain NativeActivity never forwards activity results to native code, so a headless
-//! `Fragment` (`Bridge.Host`) hosts the file-picker / camera / speech / permission intents and
-//! parks their results in static fields that we poll over JNI. `Bridge.java` is compiled to
-//! DEX (`tools/android-helper/build-dex.sh`) and embedded below as base64; the class loads at
-//! runtime through `InMemoryDexClassLoader` (API 26+), so this crate needs no Gradle step and
-//! no extra Java source in the APK (see NOTES.md for the rebuild command).
+//! Why a DEX: NativeActivity never forwards activity results (file picker, camera, speech) to
+//! native code, and Rust cannot subclass a Java Fragment. `tools/android-helper/ai/hermes/platform/Bridge.java`
+//! (compiled by `build-dex.sh`) is embedded below as base64, loaded with InMemoryDexClassLoader
+//! (API 26 = our min sdk), and parks results in static fields that Rust polls over JNI.
+//! If the DEX cannot load, every helper that needs it fails with a real message in `last_error()`.
+//!
+//! Blocking helpers (`pick_file`, `scan_qr`, `voice::dictate`) wait for the user: call them on a
+//! worker thread, or use the `*_async` wrappers that return a channel. Never call them from the UI thread.
+use std::sync::mpsc::Receiver;
+use std::sync::Mutex;
 
-// These are the API the composer / prefs / inbox workers call; most are not called yet.
-#![allow(dead_code)]
+static LAST_ERROR: Mutex<String> = Mutex::new(String::new());
 
-use std::time::{Duration, Instant};
-
-/// Longest wait for the user to pick a file; the picker itself stays open.
-const PICK_TIMEOUT: Duration = Duration::from_secs(180);
-/// Longest wait for the camera app to return a photo.
-const QR_TIMEOUT: Duration = Duration::from_secs(120);
-const POLL_EVERY: Duration = Duration::from_millis(50);
-
-/// Non-blocking state of the system file picker.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Picked {
-    Idle,
-    Pending,
-    Done { name: String, data: Vec<u8> },
-    Failed(String),
+fn set_error(e: impl Into<String>) {
+    if let Ok(mut g) = LAST_ERROR.lock() {
+        *g = e.into();
+    }
 }
 
-/// Non-blocking state of the QR scan (camera photo + decode).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Qr {
-    Idle,
-    Pending,
-    Done(String),
-    Failed(String),
+/// Why the last helper returned nothing/false (for the status line). Empty if it was a plain cancel.
+pub(crate) fn last_error() -> String {
+    LAST_ERROR.lock().map(|g| g.clone()).unwrap_or_default()
 }
 
-/// Non-blocking state of the system speech recogniser (dictation).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Stt {
-    Idle,
-    Pending,
-    Done(String),
-    Failed(String),
-}
-
-/// Posts a system notification. Returns true if shown.
-/// First call on Android 13+ without the POST_NOTIFICATIONS grant returns false and raises the
-/// permission prompt once (Bridge.notifyUser); later calls show the notification when granted.
+/// Posts a system notification. Returns true if shown. On Android 13+ the first call raises the
+/// POST_NOTIFICATIONS prompt and returns false; later calls show once the user allowed it.
 pub(crate) fn notify(title: &str, body: &str) -> bool {
-    imp::notify(title, body)
+    #[cfg(target_os = "android")]
+    {
+        return jni_impl::notify(title, body);
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (title, body);
+        false
+    }
 }
 
-/// Opens the system file picker (ACTION_OPEN_DOCUMENT); returns (file name, bytes).
-///
-/// Blocks the calling thread until the user picks, cancels or `PICK_TIMEOUT` passes. egui stops
-/// repainting meanwhile but the Java UI thread keeps running, so the picker works; a caller that
-/// wants to keep animating should use `pick_start` + `pick_poll` instead.
+/// Opens the system file picker; returns (file name, bytes) of the chosen file (max 25 MB).
+/// Blocking: run on a worker thread. None = cancelled or failed (see `last_error`).
 pub(crate) fn pick_file() -> Option<(String, Vec<u8>)> {
-    if !imp::pick_start() {
-        return None;
+    #[cfg(target_os = "android")]
+    {
+        return jni_impl::pick_file();
     }
-    let deadline = Instant::now() + PICK_TIMEOUT;
-    loop {
-        match imp::pick_poll() {
-            Picked::Done { name, data } => return Some((name, data)),
-            Picked::Pending => {}
-            Picked::Idle | Picked::Failed(_) => return None,
-        }
-        if Instant::now() >= deadline {
-            return None;
-        }
-        std::thread::sleep(POLL_EVERY);
-    }
-}
-
-/// Starts the file picker without waiting. False when the picker could not be launched.
-pub(crate) fn pick_start() -> bool {
-    imp::pick_start()
-}
-
-/// Current picker state; poll it each frame after `pick_start`.
-pub(crate) fn pick_poll() -> Picked {
-    imp::pick_poll()
-}
-
-/// Opens a URL in the system browser (ACTION_VIEW, NEW_TASK from the app context).
-pub(crate) fn open_url(url: &str) -> bool {
-    imp::open_url(url)
-}
-
-/// Scans a QR code with the camera; returns its text.
-///
-/// Camera route: the system camera app takes one photo, we read it back as greyscale and decode
-/// it with `rqrr` (`decode_qr_luma`). Fallback: when no camera app is available, or the photo
-/// held no readable code, the trimmed clipboard text is returned — a pairing string pasted by
-/// hand. A cancelled camera returns None and does not read the clipboard.
-pub(crate) fn scan_qr() -> Option<String> {
-    if imp::qr_start() {
-        let deadline = Instant::now() + QR_TIMEOUT;
-        loop {
-            match imp::qr_poll() {
-                Qr::Done(text) => return Some(text),
-                Qr::Pending => {}
-                Qr::Failed(e) if e == "cancelled" => return None,
-                Qr::Failed(_) | Qr::Idle => break,
-            }
-            if Instant::now() >= deadline {
-                break;
-            }
-            std::thread::sleep(POLL_EVERY);
-        }
-    }
-    // camera missing or unreadable photo: the user can paste the same pairing text instead
-    imp::clipboard().and_then(|t| qr_from_clipboard(&t))
-}
-
-/// Starts the camera QR scan without waiting. False when the camera app could not be launched.
-pub(crate) fn qr_start() -> bool {
-    imp::qr_start()
-}
-
-/// Current scan state (runs the QR decode when the photo is ready); poll each frame.
-pub(crate) fn qr_poll() -> Qr {
-    imp::qr_poll()
-}
-
-/// Text on the Android clipboard. This is the same JNI path as `android_clipboard` in lib.rs;
-/// the integrator can delete that private copy and call this one. Desktop: None (egui owns the
-/// desktop clipboard).
-pub(crate) fn clipboard() -> Option<String> {
-    imp::clipboard()
-}
-
-/// Starts the system speech-recogniser dialog (`RecognizerIntent.ACTION_RECOGNIZE_SPEECH`).
-/// Needs no RECORD_AUDIO permission of our own: the recogniser app records and we get the text.
-pub(crate) fn stt_start(lang: &str) -> bool {
-    imp::stt_start(lang)
-}
-
-/// Current dictation state; poll each frame while listening.
-pub(crate) fn stt_poll() -> Stt {
-    imp::stt_poll()
-}
-
-/// Speaks text through Android `TextToSpeech`. False when the helper could not be reached.
-pub(crate) fn speak(text: &str) -> bool {
-    imp::speak(text)
-}
-
-/// Stops speech output (TextToSpeech.stop).
-pub(crate) fn stop_speak() {
-    imp::stop_speak()
-}
-
-/// True while TextToSpeech is speaking.
-pub(crate) fn speaking() -> bool {
-    imp::speaking()
-}
-
-/// Decodes a QR code from 8-bit greyscale pixels (row-major, `w * h`, 0 = black).
-/// Pure Rust, so the desktop build unit-tests it without a camera.
-pub(crate) fn decode_qr_luma(luma: &[u8], w: usize, h: usize) -> Option<String> {
-    let pixels = w.checked_mul(h)?;
-    if w == 0 || h == 0 || luma.len() < pixels {
-        return None;
-    }
-    let mut img = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| luma[y * w + x]);
-    for grid in img.detect_grids() {
-        if let Ok((_, text)) = grid.decode() {
-            return Some(text);
-        }
-    }
+    #[allow(unreachable_code)]
     None
 }
 
-/// Clipboard fallback for `scan_qr`: any non-empty text is taken as the scanned content.
-fn qr_from_clipboard(text: &str) -> Option<String> {
-    let t = text.trim();
-    if t.is_empty() {
+/// Non-blocking `pick_file`: poll the receiver with `try_recv()` each frame.
+pub(crate) fn pick_file_async() -> Receiver<Option<(String, Vec<u8>)>> {
+    spawn(pick_file)
+}
+
+/// Opens a URL in the system browser. Only http, https and mailto are allowed.
+pub(crate) fn open_url(url: &str) -> bool {
+    if !url_allowed(url) {
+        set_error("only http, https and mailto links can be opened");
+        return false;
+    }
+    #[cfg(target_os = "android")]
+    {
+        return jni_impl::open_url(url);
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+fn url_allowed(url: &str) -> bool {
+    let u = url.trim().to_ascii_lowercase();
+    u.starts_with("http://") || u.starts_with("https://") || u.starts_with("mailto:")
+}
+
+/// Text on the clipboard (egui has none on Android). Desktop: None, egui handles paste there.
+pub(crate) fn clipboard() -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        return jni_impl::clipboard();
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+/// Scans a QR code: opens the system camera app, the user takes one photo of the code, we decode
+/// it with `rqrr` and delete the photo again (it holds the pairing token). Blocking: worker thread.
+/// There is no live preview: that needs Camera2 callbacks, which need more Java than this glue has.
+/// Fallback for a failed scan: the caller can offer `clipboard()`.
+pub(crate) fn scan_qr() -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        return jni_impl::scan_qr();
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+/// Non-blocking `scan_qr`.
+pub(crate) fn scan_qr_async() -> Receiver<Option<String>> {
+    spawn(scan_qr)
+}
+
+/// Decodes the first QR code in an 8-bit grayscale image. Pure Rust, runs everywhere.
+pub(crate) fn decode_qr(width: usize, height: usize, luma: &[u8]) -> Result<String, String> {
+    if luma.len() != width * height || width == 0 {
+        return Err("bad image size".into());
+    }
+    let mut img =
+        rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| luma[y * width + x]);
+    let grids = img.detect_grids();
+    if grids.is_empty() {
+        return Err("no QR code found in the photo".into());
+    }
+    let mut last = String::new();
+    for g in grids {
+        match g.decode() {
+            Ok((_meta, text)) => return Ok(text),
+            Err(e) => last = format!("{e:?}"),
+        }
+    }
+    Err(format!("QR code found but unreadable: {last}"))
+}
+
+fn spawn<T: Send + 'static>(f: fn() -> T) -> Receiver<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx
+}
+
+// ── voice plumbing used by voice.rs ───────────────────────────────────────────────────────
+/// Starts Google's recogniser dialog and waits for its text. Blocking: worker thread.
+pub(crate) fn dictate() -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        return jni_impl::dictate();
+    }
+    #[allow(unreachable_code)]
+    {
+        set_error("dictation needs the Android app");
         None
-    } else {
-        Some(t.to_string())
     }
 }
 
-/// base64 decoder for the embedded DEX (no base64 crate in the dependency list).
-/// Skips ASCII whitespace so the constant below can be wrapped across lines.
-fn b64_decode(s: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(s.len() / 4 * 3);
-    let mut acc: u32 = 0;
-    let mut bits: u32 = 0;
-    for b in s.bytes() {
-        let v = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' | b'\n' | b'\r' | b' ' | b'\t' => continue,
-            _ => return None,
-        } as u32;
-        acc = (acc << 6) | v;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push(((acc >> bits) & 0xff) as u8);
-        }
+/// Speaks text with Android TextToSpeech. False off Android or if the engine is missing.
+pub(crate) fn speak(text: &str) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        return jni_impl::speak(text);
     }
-    Some(out)
+    #[allow(unreachable_code)]
+    {
+        let _ = text;
+        false
+    }
+}
+
+/// Stops speech output.
+pub(crate) fn stop_speaking() {
+    #[cfg(target_os = "android")]
+    jni_impl::stop_speaking();
 }
 
 #[cfg(target_os = "android")]
-mod imp {
-    use super::{decode_qr_luma, Picked, Qr, Stt};
+mod jni_impl {
+    use super::set_error;
     use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
     use jni::{JNIEnv, JavaVM};
     use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
 
-    /// `ai.hermes.platform.Bridge` loaded from the embedded DEX; `None` cached after a failure.
-    static BRIDGE: OnceLock<Option<GlobalRef>> = OnceLock::new();
-    /// Decoded DEX bytes; InMemoryDexClassLoader needs them as a ByteBuffer.
-    static DEX: OnceLock<Vec<u8>> = OnceLock::new();
+    static BRIDGE: OnceLock<Result<GlobalRef, String>> = OnceLock::new();
 
-    /// JNI error or our own message; `From<jni::errors::Error>` is what `with_local_frame` wants.
-    #[derive(Debug)]
-    enum Fail {
-        Jni(jni::errors::Error),
-        Msg(String),
-    }
-    impl From<jni::errors::Error> for Fail {
-        fn from(e: jni::errors::Error) -> Self {
-            Fail::Jni(e)
-        }
-    }
-    impl From<String> for Fail {
-        fn from(s: String) -> Self {
-            Fail::Msg(s)
-        }
-    }
-
-    fn vm() -> Option<JavaVM> {
+    /// Runs `f` on an attached thread with the activity. JNI exceptions are cleared and reported.
+    fn with_env<T>(f: impl FnOnce(&mut JNIEnv, &JObject) -> Result<T, String>) -> Option<T> {
         let ctx = ndk_context::android_context();
-        // SAFETY: android-activity registered this JVM pointer before android_main ran.
-        unsafe { JavaVM::from_raw(ctx.vm().cast()) }.ok()
-    }
-
-    fn dex() -> &'static [u8] {
-        DEX.get_or_init(|| super::b64_decode(super::BRIDGE_DEX_B64).unwrap_or_default())
-    }
-
-    /// The Activity jobject android-activity owns. Unowned global ref: never wrap it in a
-    /// GlobalRef (that would delete the app's reference on drop).
-    fn activity() -> Option<JObject<'static>> {
-        let app = crate::ANDROID_APP.get()?;
-        let raw = app.activity_as_ptr() as jni::sys::jobject;
-        if raw.is_null() {
-            return None;
+        let vm = match unsafe { JavaVM::from_raw(ctx.vm().cast()) } {
+            Ok(v) => v,
+            Err(e) => return fail(format!("no JVM: {e}")),
+        };
+        let mut env = match vm.attach_current_thread() {
+            Ok(e) => e,
+            Err(e) => return fail(format!("cannot attach to the JVM: {e}")),
+        };
+        // The pointer is the Activity (the same assumption the old clipboard helper made).
+        let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+        let r = f(&mut env, &activity);
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
         }
-        Some(unsafe { JObject::from_raw(raw) })
-    }
-
-    fn load_bridge(env: &mut JNIEnv) -> Result<GlobalRef, Fail> {
-        let act =
-            activity().ok_or_else(|| Fail::Msg("the Android activity is not ready".into()))?;
-        let bytes = dex();
-        if bytes.is_empty() {
-            return Err(Fail::Msg(
-                "the embedded Bridge dex is missing or corrupt".into(),
-            ));
+        match r {
+            Ok(v) => Some(v),
+            Err(e) => fail(e),
         }
-        let arr = env.new_byte_array(bytes.len() as i32)?;
-        let signed: Vec<i8> = bytes.iter().map(|&b| b as i8).collect();
-        env.set_byte_array_region(&arr, 0, &signed)?;
-        let buf = env
-            .call_static_method(
-                "java/nio/ByteBuffer",
-                "wrap",
-                "([B)Ljava/nio/ByteBuffer;",
-                &[(&arr).into()],
-            )?
-            .l()?;
-        let parent = env
-            .call_method(&act, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
-            .l()?;
-        let loader = env.new_object(
-            "dalvik/system/InMemoryDexClassLoader",
-            "(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V",
-            &[(&buf).into(), (&parent).into()],
-        )?;
-        let cname = env.new_string("ai.hermes.platform.Bridge")?;
-        let raw_cls = env
-            .call_method(
-                &loader,
-                "loadClass",
-                "(Ljava/lang/String;)Ljava/lang/Class;",
-                &[(&cname).into()],
-            )?
-            .l()?;
-        let cls = JClass::from(raw_cls);
-        // keeps the Activity for every later Bridge call (activity results need it)
-        env.call_static_method(&cls, "init", "(Landroid/app/Activity;)V", &[(&act).into()])?;
-        Ok(env.new_global_ref(&cls)?)
     }
 
-    /// Cached class ref; the DEX load runs once and a failure is remembered (None).
-    fn bridge(env: &mut JNIEnv) -> Result<GlobalRef, Fail> {
-        let cached = BRIDGE.get_or_init(|| match load_bridge(env) {
-            Ok(g) => Some(g),
-            Err(e) => {
-                log::warn!("android bridge unavailable: {e:?}");
-                None
+    fn fail<T>(e: String) -> Option<T> {
+        log::warn!("android helper: {e}");
+        set_error(e);
+        None
+    }
+
+    fn je<E: std::fmt::Display>(e: E) -> String {
+        e.to_string()
+    }
+
+    fn b64(s: &str) -> Vec<u8> {
+        let mut out = Vec::with_capacity(s.len() * 3 / 4);
+        let (mut acc, mut bits) = (0u32, 0);
+        for c in s.bytes() {
+            let v = match c {
+                b'A'..=b'Z' => c - b'A',
+                b'a'..=b'z' => c - b'a' + 26,
+                b'0'..=b'9' => c - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                _ => continue,
+            };
+            acc = (acc << 6) | v as u32;
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                out.push((acc >> bits) as u8);
+                acc &= (1 << bits) - 1;
             }
+        }
+        out
+    }
+
+    /// Loads Bridge from the embedded DEX once and calls Bridge.init(activity).
+    fn bridge(env: &mut JNIEnv, activity: &JObject) -> Result<JClass<'static>, String> {
+        let g = BRIDGE.get_or_init(|| {
+            let mut load = || -> Result<GlobalRef, String> {
+                let dex = b64(super::DEX_B64);
+                let arr = env.byte_array_from_slice(&dex).map_err(je)?;
+                let buf = env
+                    .call_static_method(
+                        "java/nio/ByteBuffer",
+                        "wrap",
+                        "([B)Ljava/nio/ByteBuffer;",
+                        &[JValue::Object(&arr)],
+                    )
+                    .map_err(je)?
+                    .l()
+                    .map_err(je)?;
+                let parent = env
+                    .call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+                    .map_err(je)?
+                    .l()
+                    .map_err(je)?;
+                let loader = env
+                    .new_object(
+                        "dalvik/system/InMemoryDexClassLoader",
+                        "(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V",
+                        &[JValue::Object(&buf), JValue::Object(&parent)],
+                    )
+                    .map_err(je)?;
+                let name = env.new_string("ai.hermes.platform.Bridge").map_err(je)?;
+                let cls = env
+                    .call_method(
+                        &loader,
+                        "loadClass",
+                        "(Ljava/lang/String;)Ljava/lang/Class;",
+                        &[JValue::Object(&name)],
+                    )
+                    .map_err(je)?
+                    .l()
+                    .map_err(je)?;
+                env.call_static_method(
+                    JClass::from(env.new_local_ref(&cls).map_err(je)?),
+                    "init",
+                    "(Landroid/app/Activity;)V",
+                    &[JValue::Object(activity)],
+                )
+                .map_err(je)?;
+                env.new_global_ref(cls).map_err(je)
+            };
+            load().map_err(|e| format!("helper DEX did not load: {e}"))
         });
-        cached
-            .clone()
-            .ok_or_else(|| Fail::Msg("the Android bridge class failed to load".into()))
+        match g {
+            Ok(g) => {
+                let local = env.new_local_ref(g.as_obj()).map_err(je)?;
+                // SAFETY: the object is a java.lang.Class; the lifetime is tied to this attach scope only.
+                Ok(unsafe {
+                    std::mem::transmute::<JClass<'_>, JClass<'static>>(JClass::from(local))
+                })
+            }
+            Err(e) => Err(e.clone()),
+        }
     }
 
-    /// Runs `f` on the calling thread inside a local-reference frame, so polling every frame
-    /// cannot overflow the JNI local reference table.
-    fn call<T>(f: impl FnOnce(&mut JNIEnv, &GlobalRef) -> Result<T, Fail>) -> Option<T> {
-        let vm = vm()?;
-        let mut guard = vm.attach_current_thread().ok()?;
-        let env = &mut *guard;
-        env.with_local_frame(24, |env| {
-            let b = bridge(env)?;
-            f(env, &b)
-        })
-        .ok()
+    fn call(
+        env: &mut JNIEnv,
+        cls: &JClass,
+        name: &str,
+        sig: &str,
+        args: &[JValue],
+    ) -> Result<(), String> {
+        env.call_static_method(cls, name, sig, args)
+            .map(|_| ())
+            .map_err(|e| format!("{name}: {e}"))
     }
-
-    fn state(env: &mut JNIEnv, b: &GlobalRef, field: &str) -> i32 {
-        env.get_static_field(b, field, "I")
+    fn int_field(env: &mut JNIEnv, cls: &JClass, name: &str) -> Result<i32, String> {
+        env.get_static_field(cls, name, "I")
             .and_then(|v| v.i())
-            .unwrap_or(0)
+            .map_err(je)
+    }
+    fn str_field(env: &mut JNIEnv, cls: &JClass, name: &str) -> Result<Option<String>, String> {
+        let o = env
+            .get_static_field(cls, name, "Ljava/lang/String;")
+            .and_then(|v| v.l())
+            .map_err(je)?;
+        if o.is_null() {
+            return Ok(None);
+        }
+        let s: String = env.get_string(&JString::from(o)).map_err(je)?.into();
+        Ok(Some(s))
+    }
+    fn bytes_field(env: &mut JNIEnv, cls: &JClass, name: &str) -> Result<Option<Vec<u8>>, String> {
+        let o = env
+            .get_static_field(cls, name, "[B")
+            .and_then(|v| v.l())
+            .map_err(je)?;
+        if o.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(
+            env.convert_byte_array(JByteArray::from(o)).map_err(je)?,
+        ))
     }
 
-    fn text(env: &mut JNIEnv, b: &GlobalRef, field: &str) -> Option<String> {
-        let v = env
-            .get_static_field(b, field, "Ljava/lang/String;")
-            .ok()?
-            .l()
-            .ok()?;
-        if v.is_null() {
+    /// Polls `<state>` until it leaves 1 (pending) or the timeout hits. Returns the final state.
+    fn wait_state(state: &str, timeout: Duration) -> Option<i32> {
+        let end = Instant::now() + timeout;
+        loop {
+            let s = with_env(|env, a| {
+                let c = bridge(env, a)?;
+                int_field(env, &c, state)
+            })?;
+            if s != 1 {
+                return Some(s);
+            }
+            if Instant::now() > end {
+                return fail("timed out waiting for the system dialog".into());
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
+
+    pub fn pick_file() -> Option<(String, Vec<u8>)> {
+        super::set_error("");
+        with_env(|env, a| {
+            let c = bridge(env, a)?;
+            call(env, &c, "pickStart", "()V", &[])
+        })?;
+        if wait_state("pickState", Duration::from_secs(600))? != 2 {
+            let e = with_env(|env, a| {
+                let c = bridge(env, a)?;
+                str_field(env, &c, "pickErr")
+            })
+            .flatten()
+            .unwrap_or_default();
+            if e != "cancelled" {
+                set_error(format!("file picker failed: {e}"));
+            }
             return None;
         }
-        let s: String = env.get_string(&JString::from(v)).ok()?.into();
-        Some(s)
+        with_env(|env, a| {
+            let c = bridge(env, a)?;
+            let name = str_field(env, &c, "pickName")?.unwrap_or_else(|| "file".into());
+            let data = bytes_field(env, &c, "pickData")?.ok_or("picker returned no data")?;
+            Ok((name, data))
+        })
     }
 
-    fn bytes(env: &mut JNIEnv, b: &GlobalRef, field: &str) -> Option<Vec<u8>> {
-        let v = env.get_static_field(b, field, "[B").ok()?.l().ok()?;
-        if v.is_null() {
+    pub fn scan_qr() -> Option<String> {
+        super::set_error("");
+        with_env(|env, a| {
+            let c = bridge(env, a)?;
+            call(env, &c, "camStart", "()V", &[])
+        })?;
+        if wait_state("camState", Duration::from_secs(300))? != 2 {
+            let e = with_env(|env, a| {
+                let c = bridge(env, a)?;
+                str_field(env, &c, "camErr")
+            })
+            .flatten()
+            .unwrap_or_default();
+            if e != "cancelled" {
+                set_error(format!("camera scan failed: {e}"));
+            }
             return None;
         }
-        env.convert_byte_array(&JByteArray::from(v)).ok()
+        let (w, h, luma) = with_env(|env, a| {
+            let c = bridge(env, a)?;
+            let w = int_field(env, &c, "camW")? as usize;
+            let h = int_field(env, &c, "camH")? as usize;
+            let l = bytes_field(env, &c, "camLuma")?.ok_or("camera returned no pixels")?;
+            Ok((w, h, l))
+        })?;
+        match super::decode_qr(w, h, &luma) {
+            Ok(t) => Some(t),
+            Err(e) => fail(e),
+        }
     }
 
-    pub(super) fn notify(title: &str, body: &str) -> bool {
-        call(|env, b| {
-            let t = env.new_string(title)?;
-            let body = env.new_string(body)?;
-            // 1 shown, 0 needs the POST_NOTIFICATIONS grant (Bridge raises the prompt once), -1 error
+    pub fn dictate() -> Option<String> {
+        super::set_error("");
+        with_env(|env, a| {
+            let c = bridge(env, a)?;
+            let lang = env.new_string("").map_err(je)?;
+            call(
+                env,
+                &c,
+                "sttStart",
+                "(Ljava/lang/String;)V",
+                &[JValue::Object(&lang)],
+            )
+        })?;
+        if wait_state("sttState", Duration::from_secs(120))? != 2 {
+            let e = with_env(|env, a| {
+                let c = bridge(env, a)?;
+                str_field(env, &c, "sttErr")
+            })
+            .flatten()
+            .unwrap_or_default();
+            if e != "cancelled" {
+                set_error(format!("dictation failed: {e}"));
+            }
+            return None;
+        }
+        with_env(|env, a| {
+            let c = bridge(env, a)?;
+            str_field(env, &c, "sttText")?.ok_or_else(|| "no text".to_string())
+        })
+    }
+
+    pub fn speak(text: &str) -> bool {
+        with_env(|env, a| {
+            let c = bridge(env, a)?;
+            let s = env.new_string(text).map_err(je)?;
+            call(
+                env,
+                &c,
+                "speak",
+                "(Ljava/lang/String;)V",
+                &[JValue::Object(&s)],
+            )
+        })
+        .is_some()
+    }
+
+    pub fn stop_speaking() {
+        let _ = with_env(|env, a| {
+            let c = bridge(env, a)?;
+            call(env, &c, "stopSpeak", "()V", &[])
+        });
+    }
+
+    pub fn notify(title: &str, body: &str) -> bool {
+        with_env(|env, a| {
+            let c = bridge(env, a)?;
+            let (t, b) = (
+                env.new_string(title).map_err(je)?,
+                env.new_string(body).map_err(je)?,
+            );
             let r = env
                 .call_static_method(
-                    b,
+                    &c,
                     "notifyUser",
                     "(Ljava/lang/String;Ljava/lang/String;)I",
-                    &[(&t).into(), (&body).into()],
-                )?
-                .i()?;
-            Ok(r == 1)
-        })
-        .unwrap_or(false)
-    }
-
-    pub(super) fn pick_start() -> bool {
-        call(|env, b| {
-            env.call_static_method(b, "pickStart", "()V", &[])?;
-            Ok(true)
-        })
-        .unwrap_or(false)
-    }
-
-    pub(super) fn pick_poll() -> Picked {
-        call(|env, b| match state(env, b, "pickState") {
-            2 => {
-                let name = text(env, b, "pickName").unwrap_or_else(|| "file".into());
-                let data = bytes(env, b, "pickData").unwrap_or_default();
-                Ok(Picked::Done { name, data })
+                    &[JValue::Object(&t), JValue::Object(&b)],
+                )
+                .and_then(|v| v.i())
+                .map_err(je)?;
+            match r {
+                1 => Ok(true),
+                0 => Err(
+                    "notifications are not allowed yet (permission prompt raised once)".to_string(),
+                ),
+                _ => Err("the notification could not be posted".to_string()),
             }
-            3 => Ok(Picked::Failed(
-                text(env, b, "pickErr").unwrap_or_else(|| "the picker failed".into()),
-            )),
-            1 => Ok(Picked::Pending),
-            _ => Ok(Picked::Idle),
         })
-        .unwrap_or(Picked::Idle)
+        .unwrap_or(false)
     }
 
-    pub(super) fn open_url(url: &str) -> bool {
-        let Some(vm) = vm() else { return false };
-        let Ok(mut guard) = vm.attach_current_thread() else {
-            return false;
-        };
-        let env = &mut *guard;
-        env.with_local_frame(16, |env| -> Result<(), Fail> {
-            let s = env.new_string(url)?;
-            let action = env.new_string("android.intent.action.VIEW")?;
-            let intent = env.new_object(
-                "android/content/Intent",
-                "(Ljava/lang/String;)V",
-                &[(&action).into()],
-            )?;
+    pub fn open_url(url: &str) -> bool {
+        with_env(|env, activity| {
+            let s = env.new_string(url.trim()).map_err(je)?;
             let uri = env
                 .call_static_method(
                     "android/net/Uri",
                     "parse",
                     "(Ljava/lang/String;)Landroid/net/Uri;",
-                    &[(&s).into()],
-                )?
-                .l()?;
-            env.call_method(
-                &intent,
-                "setData",
-                "(Landroid/net/Uri;)Landroid/content/Intent;",
-                &[(&uri).into()],
-            )?;
-            // the Application context (ndk_context) may only start activities with NEW_TASK
+                    &[JValue::Object(&s)],
+                )
+                .map_err(je)?
+                .l()
+                .map_err(je)?;
+            let action = env.new_string("android.intent.action.VIEW").map_err(je)?;
+            let intent = env
+                .new_object(
+                    "android/content/Intent",
+                    "(Ljava/lang/String;Landroid/net/Uri;)V",
+                    &[JValue::Object(&action), JValue::Object(&uri)],
+                )
+                .map_err(je)?;
             env.call_method(
                 &intent,
                 "addFlags",
                 "(I)Landroid/content/Intent;",
                 &[JValue::Int(0x1000_0000)],
-            )?;
-            let ctx = ndk_context::android_context();
-            // SAFETY: ndk-context holds a global ref to the Application for the process lifetime.
-            let context = unsafe { JObject::from_raw(ctx.context().cast()) };
+            )
+            .map_err(je)?; // NEW_TASK
             env.call_method(
-                &context,
+                activity,
                 "startActivity",
                 "(Landroid/content/Intent;)V",
-                &[(&intent).into()],
-            )?;
+                &[JValue::Object(&intent)],
+            )
+            .map_err(|e| format!("no app can open this link: {e}"))?;
             Ok(())
         })
-        .is_ok()
+        .is_some()
     }
 
-    pub(super) fn qr_start() -> bool {
-        call(|env, b| {
-            env.call_static_method(b, "camStart", "()V", &[])?;
-            Ok(true)
-        })
-        .unwrap_or(false)
-    }
-
-    pub(super) fn qr_poll() -> Qr {
-        call(|env, b| match state(env, b, "camState") {
-            2 => {
-                let w = state(env, b, "camW").max(0) as usize;
-                let h = state(env, b, "camH").max(0) as usize;
-                let luma = bytes(env, b, "camLuma").unwrap_or_default();
-                Ok(match decode_qr_luma(&luma, w, h) {
-                    Some(text) => Qr::Done(text),
-                    None => Qr::Failed("no QR code found in the photo".into()),
-                })
-            }
-            3 => Ok(Qr::Failed(
-                text(env, b, "camErr").unwrap_or_else(|| "the camera failed".into()),
-            )),
-            1 => Ok(Qr::Pending),
-            _ => Ok(Qr::Idle),
-        })
-        .unwrap_or(Qr::Idle)
-    }
-
-    pub(super) fn clipboard() -> Option<String> {
-        let vm = vm()?;
-        let mut guard = vm.attach_current_thread().ok()?;
-        let env = &mut *guard;
-        env.with_local_frame(16, |env| -> Result<Option<String>, Fail> {
-            let ctx = ndk_context::android_context();
-            // SAFETY: ndk-context holds a global ref to the Application for the process lifetime.
-            let context = unsafe { JObject::from_raw(ctx.context().cast()) };
-            let name = env.new_string("clipboard")?;
+    /// Moved from lib.rs `android_clipboard`: same JNI calls.
+    pub fn clipboard() -> Option<String> {
+        with_env(|env, activity| {
+            let name = env.new_string("clipboard").map_err(je)?;
             let cm = env
                 .call_method(
-                    &context,
+                    activity,
                     "getSystemService",
                     "(Ljava/lang/String;)Ljava/lang/Object;",
-                    &[(&name).into()],
-                )?
-                .l()?;
-            if cm.is_null() {
-                return Ok(None);
-            }
+                    &[JValue::Object(&name)],
+                )
+                .map_err(je)?
+                .l()
+                .map_err(je)?;
             let clip = env
-                .call_method(&cm, "getPrimaryClip", "()Landroid/content/ClipData;", &[])?
-                .l()?;
+                .call_method(&cm, "getPrimaryClip", "()Landroid/content/ClipData;", &[])
+                .map_err(je)?
+                .l()
+                .map_err(je)?;
             if clip.is_null() {
-                return Ok(None);
+                return Err("the clipboard is empty".to_string());
             }
             let item = env
                 .call_method(
@@ -511,378 +555,101 @@ mod imp {
                     "getItemAt",
                     "(I)Landroid/content/ClipData$Item;",
                     &[JValue::Int(0)],
-                )?
-                .l()?;
-            if item.is_null() {
-                return Ok(None);
-            }
+                )
+                .map_err(je)?
+                .l()
+                .map_err(je)?;
             let text = env
-                .call_method(&item, "getText", "()Ljava/lang/CharSequence;", &[])?
-                .l()?;
+                .call_method(&item, "getText", "()Ljava/lang/CharSequence;", &[])
+                .map_err(je)?
+                .l()
+                .map_err(je)?;
             if text.is_null() {
-                return Ok(None);
+                return Err("the clipboard holds no text".to_string());
             }
             let s = env
-                .call_method(&text, "toString", "()Ljava/lang/String;", &[])?
-                .l()?;
-            Ok(Some(env.get_string(&JString::from(s))?.into()))
+                .call_method(&text, "toString", "()Ljava/lang/String;", &[])
+                .map_err(je)?
+                .l()
+                .map_err(je)?;
+            Ok(String::from(env.get_string(&JString::from(s)).map_err(je)?))
         })
-        .ok()
-        .flatten()
-    }
-
-    pub(super) fn stt_start(lang: &str) -> bool {
-        call(|env, b| {
-            let l = env.new_string(lang)?;
-            env.call_static_method(b, "sttStart", "(Ljava/lang/String;)V", &[(&l).into()])?;
-            Ok(true)
-        })
-        .unwrap_or(false)
-    }
-
-    pub(super) fn stt_poll() -> Stt {
-        call(|env, b| match state(env, b, "sttState") {
-            2 => Ok(Stt::Done(text(env, b, "sttText").unwrap_or_default())),
-            3 => Ok(Stt::Failed(
-                text(env, b, "sttErr").unwrap_or_else(|| "dictation failed".into()),
-            )),
-            1 => Ok(Stt::Pending),
-            _ => Ok(Stt::Idle),
-        })
-        .unwrap_or(Stt::Idle)
-    }
-
-    pub(super) fn speak(text: &str) -> bool {
-        call(|env, b| {
-            let t = env.new_string(text)?;
-            env.call_static_method(b, "speak", "(Ljava/lang/String;)V", &[(&t).into()])?;
-            Ok(true)
-        })
-        .unwrap_or(false)
-    }
-
-    pub(super) fn stop_speak() {
-        let _ = call(|env, b| {
-            env.call_static_method(b, "stopSpeak", "()V", &[])?;
-            Ok(())
-        });
-    }
-
-    pub(super) fn speaking() -> bool {
-        call(|env, b| {
-            let r = env.call_static_method(b, "speaking", "()I", &[])?.i()?;
-            Ok(r == 1)
-        })
-        .unwrap_or(false)
     }
 }
-
-#[cfg(not(target_os = "android"))]
-mod imp {
-    use super::{Picked, Qr, Stt};
-
-    pub(super) fn notify(_title: &str, _body: &str) -> bool {
-        false
-    }
-    pub(super) fn pick_start() -> bool {
-        false
-    }
-    pub(super) fn pick_poll() -> Picked {
-        Picked::Idle
-    }
-    pub(super) fn open_url(_url: &str) -> bool {
-        false
-    }
-    pub(super) fn qr_start() -> bool {
-        false
-    }
-    pub(super) fn qr_poll() -> Qr {
-        Qr::Idle
-    }
-    pub(super) fn clipboard() -> Option<String> {
-        None
-    }
-    pub(super) fn stt_start(_lang: &str) -> bool {
-        false
-    }
-    pub(super) fn stt_poll() -> Stt {
-        Stt::Idle
-    }
-    pub(super) fn speak(_text: &str) -> bool {
-        false
-    }
-    pub(super) fn stop_speak() {}
-    pub(super) fn speaking() -> bool {
-        false
-    }
-}
-
-/// `tools/android-helper/ai/hermes/platform/Bridge.java` compiled to DEX and base64-encoded
-/// (javac -source 8 -target 8, d8 from Android build-tools 36.1.0, --min-api 26).
-/// Rebuild command in NOTES.md; tests assert this decodes to a real dex holding the class.
-const BRIDGE_DEX_B64: &str = "\
-ZGV4CjAzOABUHgaMPQDrNc0sQnRVmeMtk+BR6o1YKDEIMgAAcAAAAHhWNBIAAAAAAAAAADgxAAD/AAAAcAAAAD0AAABsBAAASgAAAGAFAAAlAAAA2AgAAHkA\
-AAAACgAABgAAAMgNAACAIwAAiA4AAHAeAAB1HgAAeh4AAIIeAACPHgAApR4AAK0eAACzHgAAth4AALoeAAC/HgAAwx4AAMoeAADPHgAA1R4AANgeAADbHgAA\
-3x4AAOMeAADoHgAA7x4AAPQeAAD6HgAAAh8AAAYfAAAlHwAARh8AAGUfAACEHwAAph8AAMMfAADbHwAA8x8AABIgAAA1IAAAXiAAAIIgAACkIAAAwCAAAOMg\
-AAAGIQAAIyEAAEYhAABnIQAAgiEAAJwhAADCIQAA5yEAAAIiAAAdIgAARyIAAGkiAACCIgAAlSIAALEiAADGIgAA3yIAAAsjAAA9IwAAYCMAAIQjAACpIwAA\
-ySMAAOwjAAASJAAAMSQAAE0kAABuJAAAhSQAAJ8kAAC2JAAAyCQAANwkAADyJAAABiUAACElAAA1JQAATCUAAGAlAABrJQAAdCUAAH8lAACJJQAAkiUAAJsl\
-AACeJQAAoiUAAKglAACtJQAAsyUAALclAAC8JQAAwiUAAMwlAADRJQAA1yUAANolAADeJQAA4iUAAOYlAAD7JQAACiYAABYmAAAiJgAALiYAADomAABGJgAA\
-UiYAAF4mAABqJgAAdiYAAIImAACOJgAAmiYAAKYmAACyJgAAviYAAMsmAADQJgAA1SYAAOImAAAHJwAAKScAAE0nAAB0JwAAnCcAALsnAADgJwAAAigAACAo\
-AAAoKAAAOigAAEMoAABKKAAAUigAAFgoAABhKAAAaygAAHUoAAB+KAAAhigAAIwoAACXKAAAsygAAMkoAADeKAAA5SgAAP4oAAAZKQAALCkAADopAABCKQAA\
-SykAAFUpAABeKQAAZCkAAGopAACFKQAAjSkAAJgpAACdKQAAqikAAMEpAADVKQAA5SkAAPkpAAACKgAADioAACIqAAAtKgAASCoAAFsqAABrKgAAdioAAIEq\
-AACaKgAArCoAALYqAAC+KgAAzCoAAOAqAADmKgAA8ioAAAYrAAAUKwAAGisAACIrAAArKwAANysAAD8rAABHKwAATCsAAFcrAABkKwAAaisAAHErAACFKwAA\
-kSsAAJ8rAACnKwAAsysAAMUrAADPKwAA1ysAAPMrAAAELAAADywAABksAAAhLAAAMCwAADwsAABGLAAATywAAFksAABkLAAAbywAAHQsAAB+LAAAhSwAAIss\
-AACTLAAApywAAKwsAAC7LAAAyiwAANwsAADsLAAA/SwAAAotAAAYLQAAIi0AACstAAAxLQAAOC0AAEItAABaLQAAYC0AAGstAABzLQAAfS0AAIctAACQLQAA\
-rS0AALUtAADCLQAAzC0AANEtAADcLQAA5i0AAO0tAAD2LQAAAC4AAAcuAAAQLgAAFy4AAAcAAAAOAAAAGAAAABkAAAAaAAAAGwAAABwAAAAdAAAAHgAAAB8A\
-AAAgAAAAIQAAACIAAAAjAAAAJAAAACUAAAAmAAAAJwAAACgAAAApAAAAKgAAACsAAAAsAAAALQAAAC4AAAAvAAAAMAAAADEAAAAyAAAAMwAAADQAAAA1AAAA\
-NgAAADcAAAA4AAAAOQAAADoAAAA7AAAAPAAAAD0AAAA+AAAAPwAAAEAAAABBAAAAQgAAAEMAAABEAAAARQAAAEYAAABHAAAASAAAAEkAAABKAAAASwAAAEwA\
-AABNAAAAVAAAAF8AAABhAAAAYgAAAGMAAAAHAAAAAAAAAAAAAAAIAAAAAAAAAPwcAAAJAAAAAAAAAAQdAAANAAAAAAAAAAwdAAALAAAAAAAAABgdAAAKAAAA\
-AAAAACQdAAAMAAAAAAAAACwdAAAKAAAAAAAAADQdAAAKAAAAAAAAADwdAAAOAAAAAQAAAAAAAAAPAAAACAAAAAAAAAAPAAAACgAAAAAAAAAPAAAACwAAAAAA\
-AAARAAAACwAAAEQdAAAUAAAACwAAAEwdAAARAAAADAAAAFQdAAAQAAAADQAAAPwcAAARAAAADQAAAFwdAAARAAAADQAAAGQdAAARAAAADQAAAFQdAAAXAAAA\
-DQAAAGwdAAAPAAAADwAAAAAAAAATAAAAEgAAAHQdAAAPAAAAEwAAAAAAAAAPAAAAFQAAAAAAAAAPAAAAFgAAAAAAAAARAAAAFgAAAIAdAAARAAAAFgAAACQd\
-AAASAAAAFgAAAIgdAAAUAAAAFgAAAJAdAAAUAAAAFgAAACwdAAAPAAAAFwAAAAAAAAAPAAAAGAAAAAAAAAAWAAAAGQAAAJgdAAAVAAAAGgAAAKgdAAAPAAAA\
-HgAAAAAAAAAUAAAAHgAAALQdAAAPAAAAJAAAAAAAAAARAAAAJAAAALwdAAARAAAALQAAAMQdAAAQAAAAMQAAAPwcAAARAAAAMQAAACQdAAAPAAAAMwAAAAAA\
-AAAQAAAAMwAAAPwcAAARAAAAMwAAAMwdAAARAAAAMwAAACQdAAAQAAAANAAAAPwcAAARAAAANAAAACQdAAARAAAANgAAACQdAAAPAAAANwAAAAAAAABUAAAA\
-OAAAAAAAAABVAAAAOAAAAPwcAABWAAAAOAAAANQdAABXAAAAOAAAAOAdAABXAAAAOAAAAOgdAABXAAAAOAAAAPAdAABYAAAAOAAAAPgdAABZAAAAOAAAAAQe\
-AABZAAAAOAAAAAweAABZAAAAOAAAABQeAABdAAAAOAAAABweAABdAAAAOAAAACQeAABaAAAAOAAAACweAABZAAAAOAAAADQeAABZAAAAOAAAAOwcAABZAAAA\
-OAAAACQdAABeAAAAOAAAADweAABdAAAAOAAAACwdAABbAAAAOAAAAEgeAABcAAAAOAAAAFQeAABaAAAAOAAAAGgeAABfAAAAOQAAAAAAAABgAAAAOQAAAGwd\
-AAAPAAAAOgAAAAAAAAACABYA+AAAAAIAAAD5AAAAAwAEAPIAAAAEADMA+gAAAAcAAQBOAAAABwAAAE8AAAAHAAAAUAAAAAcAAABRAAAABwAAAFIAAAAHAAgA\
-dQAAAAcAMwCFAAAABwAAAIYAAAAHADoAhwAAAAcAAACJAAAABwAzAIoAAAAHAB4AiwAAAAcAAACMAAAABwAAAMQAAAAHABYA0AAAAAcAAADRAAAABwA6ANIA\
-AAAHADMA0wAAAAcAMwDUAAAABwAAANYAAAAHADMA7QAAAAcAAADvAAAABwAzAPAAAAAHACQA9QAAAAcAMwD2AAAABwA5APcAAAAXAAAAtAAAABsAOQC2AAAA\
-GwAAALcAAAAbAAAAzQAAABsAAADOAAAAHwAAAFMAAAAiAB4ABAAAAAIAPgACAAAAAgAyAN0AAAADADkAAgAAAAMAMwDKAAAABABBAAIAAAAEADIA3QAAAAUA\
-MgACAAAABQAyAN0AAAAGADIAAgAAAAYAMgCdAAAABgALAKcAAAAGADQAyAAAAAYAPwDJAAAABgA4AMsAAAAGAEYA3AAAAAYAPgDqAAAABwAyAAIAAAAHABkA\
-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\
-tP/Dh1p4AREPw1r/HgDnAQAOACAADgAfAgAADgCMAQAOiHh4eOHD8DyWAJkBAQAOLT2HaVo8SzxaHv9aLUtLWgIMhgJ00R6HS3gtPC0BFww/mNMCZB0CGmgC\
-ZtECGh3wAHECAAAO4UtpHodMaQESD6ZLllpNaUsBEhA5Hzy0GwJraADFAQIAAA54aZbDG3UAWgIAAA6llocAMwEADgBgAgAADqsAawAOpQETD1oAzQEBAA4C\
-E6QA4wEADqUAvAEBAA6HeIdp0loAAAAAAQAAADIAAAABAAAAIwAAAAEAAAAAAAAAAgAAAAAAAAADAAAAHgAzADwAAAAEAAAALgAAACAAMwABAAAAMwAAAAIA\
-AAAzADMAAQAAADcAAAABAAAAOgAAAAEAAAAJAAAAAgAAAAkAMwABAAAALgAAAAEAAAAOAAAAAQAAABIAAAABAAAAOQAAAAQAAAAVAAAAFgAAAAEAAAAWAAAA\
-AgAAADMAAAACAAAAMwAhAAUAAAAeADwAMwA8ADMAAAADAAAALQAdABsAAAACAAAAHgAUAAEAAAAkAAAAAQAAAB4AAAABAAAAMQAAAAMAAAAAAAAAFgAAAAIA\
-AAAAAA8AAgAAAAAAFgACAAAAAAAzAAMAAAAAADwAOwAAAAEAAAAEAAAAAQAAAAgAAAABAAAAEAAAAAIAAAAVACMAAgAAABUAMwACAAAAFgAAAAEAAAAgAAAA\
-AwAAADMALgAAAAAAAwAAADoAAAAAAAAABwAAADsAAAAAAAAAAAAAAAAAAAACAAAAPAAAAAMoKVYAAyovKgAGPGluaXQ+AAtCcmlkZ2UuamF2YQAURVhURVJO\
-QUxfQ09OVEVOVF9VUkkABkhlcm1lcwAESG9zdAABSQACSUkAA0lJSQACSUwABUlMSUxMAANJTEwABElMTEwAAUoAAUwAAkxJAAJMTAADTExJAAVMTElMSQAD\
-TExMAARMTExMAAZMTExMTEwAAkxaAB1MYWkvaGVybWVzL3BsYXRmb3JtL0JyaWRnZSQxOwAfTGFpL2hlcm1lcy9wbGF0Zm9ybS9CcmlkZ2UkMiQxOwAdTGFp\
-L2hlcm1lcy9wbGF0Zm9ybS9CcmlkZ2UkMjsAHUxhaS9oZXJtZXMvcGxhdGZvcm0vQnJpZGdlJDM7ACBMYWkvaGVybWVzL3BsYXRmb3JtL0JyaWRnZSRIb3N0\
-OwAbTGFpL2hlcm1lcy9wbGF0Zm9ybS9CcmlkZ2U7ABZMYW5kcm9pZC9hcHAvQWN0aXZpdHk7ABZMYW5kcm9pZC9hcHAvRnJhZ21lbnQ7AB1MYW5kcm9pZC9h\
-cHAvRnJhZ21lbnRNYW5hZ2VyOwAhTGFuZHJvaWQvYXBwL0ZyYWdtZW50VHJhbnNhY3Rpb247ACdMYW5kcm9pZC9hcHAvTm90aWZpY2F0aW9uJEJpZ1RleHRT\
-dHlsZTsAIkxhbmRyb2lkL2FwcC9Ob3RpZmljYXRpb24kQnVpbGRlcjsAIExhbmRyb2lkL2FwcC9Ob3RpZmljYXRpb24kU3R5bGU7ABpMYW5kcm9pZC9hcHAv\
-Tm90aWZpY2F0aW9uOwAhTGFuZHJvaWQvYXBwL05vdGlmaWNhdGlvbkNoYW5uZWw7ACFMYW5kcm9pZC9hcHAvTm90aWZpY2F0aW9uTWFuYWdlcjsAG0xhbmRy\
-b2lkL2FwcC9QZW5kaW5nSW50ZW50OwAhTGFuZHJvaWQvY29udGVudC9Db250ZW50UmVzb2x2ZXI7AB9MYW5kcm9pZC9jb250ZW50L0NvbnRlbnRWYWx1ZXM7\
-ABlMYW5kcm9pZC9jb250ZW50L0NvbnRleHQ7ABhMYW5kcm9pZC9jb250ZW50L0ludGVudDsAJExhbmRyb2lkL2NvbnRlbnQvcG0vQXBwbGljYXRpb25JbmZv\
-OwAjTGFuZHJvaWQvY29udGVudC9wbS9QYWNrYWdlTWFuYWdlcjsAGUxhbmRyb2lkL2RhdGFiYXNlL0N1cnNvcjsAGUxhbmRyb2lkL2dyYXBoaWNzL0JpdG1h\
-cDsAKExhbmRyb2lkL2dyYXBoaWNzL0JpdG1hcEZhY3RvcnkkT3B0aW9uczsAIExhbmRyb2lkL2dyYXBoaWNzL0JpdG1hcEZhY3Rvcnk7ABdMYW5kcm9pZC9n\
-cmFwaGljcy9SZWN0OwARTGFuZHJvaWQvbmV0L1VyaTsAGkxhbmRyb2lkL29zL0J1aWxkJFZFUlNJT047ABNMYW5kcm9pZC9vcy9CdW5kbGU7ABdMYW5kcm9p\
-ZC9vcy9QYXJjZWxhYmxlOwAqTGFuZHJvaWQvcHJvdmlkZXIvTWVkaWFTdG9yZSRJbWFnZXMkTWVkaWE7ADBMYW5kcm9pZC9zcGVlY2gvdHRzL1RleHRUb1Nw\
-ZWVjaCRPbkluaXRMaXN0ZW5lcjsAIUxhbmRyb2lkL3NwZWVjaC90dHMvVGV4dFRvU3BlZWNoOwAiTGRhbHZpay9hbm5vdGF0aW9uL0VuY2xvc2luZ0NsYXNz\
-OwAjTGRhbHZpay9hbm5vdGF0aW9uL0VuY2xvc2luZ01ldGhvZDsAHkxkYWx2aWsvYW5ub3RhdGlvbi9Jbm5lckNsYXNzOwAhTGRhbHZpay9hbm5vdGF0aW9u\
-L01lbWJlckNsYXNzZXM7ACRMZGFsdmlrL2Fubm90YXRpb24vTWV0aG9kUGFyYW1ldGVyczsAHUxkYWx2aWsvYW5ub3RhdGlvbi9TaWduYXR1cmU7ABpMZGFs\
-dmlrL2Fubm90YXRpb24vVGhyb3dzOwAfTGphdmEvaW8vQnl0ZUFycmF5T3V0cHV0U3RyZWFtOwAVTGphdmEvaW8vSW5wdXRTdHJlYW07ABhMamF2YS9sYW5n\
-L0NoYXJTZXF1ZW5jZTsAFUxqYXZhL2xhbmcvRXhjZXB0aW9uOwAQTGphdmEvbGFuZy9NYXRoOwASTGphdmEvbGFuZy9PYmplY3Q7ABRMamF2YS9sYW5nL1J1\
-bm5hYmxlOwASTGphdmEvbGFuZy9TdHJpbmc7ABlMamF2YS9sYW5nL1N0cmluZ0J1aWxkZXI7ABJMamF2YS9sYW5nL1N5c3RlbTsAFUxqYXZhL3V0aWwvQXJy\
-YXlMaXN0OwASTGphdmEvdXRpbC9Mb2NhbGU7AAlNQVhfQllURVMAB1JFUV9DQU0ACVJFUV9OT1RJRgAIUkVRX1BJQ0sAB1JFUV9TVFQAB1NES19JTlQAAVYA\
-AlZJAARWSUlMAANWSUwABFZJTEwAAlZMAANWTEkABFZMSUkACFZMSUlJSUlJAANWTEwABFZMTEkAAVoAAlpaAAJbQgACW0kAE1tMamF2YS9sYW5nL1N0cmlu\
-ZzsADV9kaXNwbGF5X25hbWUACmFjY2VzcyQwMDAACmFjY2VzcyQwMDIACmFjY2VzcyQxMDAACmFjY2VzcyQxMDIACmFjY2VzcyQyMDAACmFjY2VzcyQzMDAA\
-CmFjY2VzcyQ0MDAACmFjY2VzcyQ1MDAACmFjY2VzcyQ2MDAACmFjY2VzcyQ3MDAACmFjY2VzcyQ3MDIACmFjY2VzcyQ4MDAACmFjY2VzcyQ4MDIACmFjY2Vz\
-cyQ5MDAACmFjY2VzcyQ5MDIAC2FjY2Vzc0ZsYWdzAANhY3QAA2FkZAALYWRkQ2F0ZWdvcnkAI2FuZHJvaWQuaW50ZW50LmFjdGlvbi5PUEVOX0RPQ1VNRU5U\
-ACBhbmRyb2lkLmludGVudC5jYXRlZ29yeS5PUEVOQUJMRQAiYW5kcm9pZC5tZWRpYS5hY3Rpb24uSU1BR0VfQ0FQVFVSRQAlYW5kcm9pZC5wZXJtaXNzaW9u\
-LlBPU1RfTk9USUZJQ0FUSU9OUwAmYW5kcm9pZC5zcGVlY2guYWN0aW9uLlJFQ09HTklaRV9TUEVFQ0gAHWFuZHJvaWQuc3BlZWNoLmV4dHJhLkxBTkdVQUdF\
-ACNhbmRyb2lkLnNwZWVjaC5leHRyYS5MQU5HVUFHRV9NT0RFTAAgYW5kcm9pZC5zcGVlY2guZXh0cmEuTUFYX1JFU1VMVFMAHGFuZHJvaWQuc3BlZWNoLmV4\
-dHJhLlJFU1VMVFMABmFwcGVuZAAQYmVnaW5UcmFuc2FjdGlvbgAHYmlnVGV4dAAFYnVpbGQABmNhbUVycgAEY2FtSAAHY2FtTHVtYQAIY2FtU3RhcnQACGNh\
-bVN0YXRlAAdjYW1UZXh0AAZjYW1VcmkABGNhbVcACWNhbmNlbGxlZAAaY2Fubm90IGNyZWF0ZSBhIHBob3RvIHNsb3QAFGNhbm5vdCBvcGVuIHRoZSBmaWxl\
-ABNjaGVja1NlbGZQZXJtaXNzaW9uAAVjbG9zZQAXY29tbWl0QWxsb3dpbmdTdGF0ZUxvc3MAGWNyZWF0ZU5vdGlmaWNhdGlvbkNoYW5uZWwAEWN1cnJlbnRU\
-aW1lTWlsbGlzAAxkZWNvZGVTdHJlYW0ABmRlbGV0ZQAHZG9uZUNhbQAIZG9uZVBpY2sAB2RvbmVTdHQABGZhaWwABGZpbGUAGWZpbGUgaXMgbGFyZ2VyIHRo\
-YW4gMjUgTUIABmZpbmlzaAAJZnJlZV9mb3JtAANnZXQAC2dldEFjdGl2aXR5ABVnZXRBcHBsaWNhdGlvbkNvbnRleHQAEmdldEFwcGxpY2F0aW9uSW5mbwAO\
-Z2V0Q29sdW1uSW5kZXgAEmdldENvbnRlbnRSZXNvbHZlcgAHZ2V0RGF0YQAKZ2V0RGVmYXVsdAASZ2V0RnJhZ21lbnRNYW5hZ2VyAAlnZXRIZWlnaHQAGWdl\
-dExhdW5jaEludGVudEZvclBhY2thZ2UAEWdldFBhY2thZ2VNYW5hZ2VyAA5nZXRQYWNrYWdlTmFtZQAJZ2V0UGl4ZWxzAAlnZXRTdHJpbmcAF2dldFN0cmlu\
-Z0FycmF5TGlzdEV4dHJhABBnZXRTeXN0ZW1TZXJ2aWNlAAhnZXRXaWR0aAAGaGVybWVzAAxoZXJtZXMtaG9zdC0AEmhlcm1lcy1xci1zY2FuLmpwZwAEaWNv\
-bgAKaW1hZ2UvanBlZwASaW5KdXN0RGVjb2RlQm91bmRzAAxpblNhbXBsZVNpemUABGluaXQABmluc2VydAAHaXNFbXB0eQAKaXNTcGVha2luZwAGbGF1bmNo\
-AAZsZW5ndGgAA21heAAJbWltZV90eXBlAAttb3ZlVG9GaXJzdAAEbmFtZQAFbmFtZXMAEm5vdGhpbmcgcmVjb2duaXNlZAAKbm90aWZBc2tlZAAMbm90aWZp\
-Y2F0aW9uAAZub3RpZnkACm5vdGlmeVVzZXIAEG9uQWN0aXZpdHlSZXN1bHQACG9uQ3JlYXRlAAZvbkluaXQAGm9uUmVxdWVzdFBlcm1pc3Npb25zUmVzdWx0\
-AA9vcGVuSW5wdXRTdHJlYW0ACW91dEhlaWdodAAIb3V0V2lkdGgABm91dHB1dAANcGVuZGluZ0ludGVudAAKcGVuZGluZ1JlcQAIcGlja0RhdGEAB3BpY2tF\
-cnIACHBpY2tOYW1lAAlwaWNrU3RhcnQACXBpY2tTdGF0ZQADcHV0AAhwdXRFeHRyYQAFcXVlcnkABHJlYWQABnJlbW92ZQAScmVxdWVzdFBlcm1pc3Npb25z\
-AANydW4ADXJ1bk9uVWlUaHJlYWQADXNldEF1dG9DYW5jZWwAEHNldENvbnRlbnRJbnRlbnQADnNldENvbnRlbnRUZXh0AA9zZXRDb250ZW50VGl0bGUAC3Nl\
-dExhbmd1YWdlAAxzZXRTbWFsbEljb24ACHNldFN0eWxlAAdzZXRUeXBlAARzaXplAAVzcGVhawAIc3BlYWtpbmcAFnN0YXJ0QWN0aXZpdHlGb3JSZXN1bHQA\
-BHN0b3AACXN0b3BTcGVhawAGc3R0RXJyAAhzdHRTdGFydAAIc3R0U3RhdGUAB3N0dFRleHQAG3RoZSBwaG90byBjb3VsZCBub3QgYmUgcmVhZAAGdGhpcyQw\
-AAt0b0J5dGVBcnJheQAIdG9TdHJpbmcAA3R0cwAJdHRzUXVldWVkAAh0dHNSZWFkeQAFdmFsJGkAB3ZhbCRyZXEACHZhbCR0ZXh0AAV2YWx1ZQAHdmFsdWVP\
-ZgAFd3JpdGUAnAF+fkQ4eyJiYWNrZW5kIjoiZGV4IiwiY29tcGlsYXRpb24tbW9kZSI6ImRlYnVnIiwiaGFzLWNoZWNrc3VtcyI6ZmFsc2UsIm1pbi1hcGki\
-OjI2LCJzaGEtMSI6Ijc1MGEyMWI0ZjQyODFiMWY0NTNiNjQ5ZTBiODRmMWJhOWMwNGY0ZmMiLCJ2ZXJzaW9uIjoiOS4wLjMtZGV2In0AAioB+wEcARcAAiYB\
-+wEaJgInAnQEAMEBHgIpAnQcAUQQgADCARwBHgImAfsBGgUCJgH7ARopAiYB+wEaKwInAnQEGcEBFwYCJQH7ARgHAisB+wEcARgvAigB+wEcARgGAAIBAQCQ\
-IAGQIACAgASIHQEBqB0AAQEBApAgAoCABMweAwHoHgABAQEDkCAEgIAE6B8FAYQgAAABAQaAgAScIQcBtCEAAAEECIGABPAhCQCIIgIByCIBAbQjAQG4JBoA\
-HQAEGAEYARgBGAEYAQoBSQFJAUkBSQFJAQoBSQFJAQoBCgFJAUkBSQFJAUkBSQFJAQoBCgEKEIKABPQpAYgg6CQBiCCAJQGIIPglAYggkCYBiCCMKgGIIKQq\
-AYggvCoBiCDUKgGIINAkAYggmCUBiCCwJQGIIMQpAYgg3CkBiCDIJQGIIOAlAQnsKgEKsCwBCqwwAQqIMwEK/DMBCcQ0AQrcNAEJqCYBCYQ1AQncNQEJ/CgB\
-CYQ2AQmsNgVmAACQASS+GyTAGyS9GyS/GwABAAAAti4AAAIAAAC/LgAAxi4AAAEAAADPLgAAAgAAAN4uAADGLgAAAgAAAOUuAADGLgAAAgAAAOwuAADGLgAA\
-AgAAAP0uAADzLgAAAQAAAAQvAAABAAAADS8AAEwwAAAAAAAAAQAAAAAAAAAAAAAARDAAAGAwAAAAAAAAAQAAAAAAAAACAAAAWDAAAGwwAAAAAAAAAQAAAAAA\
-AAAEAAAARDAAAHgwAAAAAAAAAAAAAAAAAACEMAAAAAAAAAAAAAAAAAAAmDAAAAAAAAAEAAAAAAAAABYAAACQMAAAFwAAAJAwAAAhAAAAkDAAACIAAACQMAAA\
-EQAAAAAAAAABAAAAAAAAAAEAAAD/AAAAcAAAAAIAAAA9AAAAbAQAAAMAAABKAAAAYAUAAAQAAAAlAAAA2AgAAAUAAAB5AAAAAAoAAAYAAAAGAAAAyA0AAAEg\
-AAAqAAAAiA4AAAMgAAAdAAAAnBsAAAEQAAAqAAAA7BwAAAIgAAD/AAAAcB4AAAQgAAALAAAAti4AAAAgAAAGAAAAFi8AAAUgAAABAAAAMTAAAAMQAAAJAAAA\
-RDAAAAYgAAAGAAAAoDAAAAAQAAABAAAAODEAAA==";
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // 25x25 QR for "hermes://pair?t=abc123" (error correction M).
-    const QR: [&str; 25] = [
-        "#######....#....#.#######",
-        "#.....#..###.#.##.#.....#",
-        "#.###.#.#.#.#..#..#.###.#",
-        "#.###.#.##.#####..#.###.#",
-        "#.###.#.##.##...#.#.###.#",
-        "#.....#.###..#.##.#.....#",
-        "#######.#.#.#.#.#.#######",
-        "........###...###........",
-        "#.#####..#...#..#.#####..",
-        "#####..###....#..#.#.#.#.",
-        "##.#####.#.#...#..#######",
-        "###.##....#...###.###..##",
-        "##....###.##.#.####.#####",
-        "##..#....#..#.#.#.....#..",
-        "#.###.#.##...#.##.###..##",
-        "#..#.#....#.#...#####...#",
-        "#..##.#..##.##..#######..",
-        "........#.#...#.#...#....",
-        "#######...####..#.#.#..##",
-        "#.....#.####..###...#....",
-        "#.###.#.#.##...######.###",
-        "#.###.#.#...##.####.##.##",
-        "#.###.#.##...###......#.#",
-        "#.....#..#..##..#...##..#",
-        "#######.#...#.#..##.#.###",
-    ];
+    #[test]
+    fn url_allowlist() {
+        assert!(url_allowed("https://example.com"));
+        assert!(url_allowed(" MAILTO:a@b.c"));
+        assert!(!url_allowed("intent://x#Intent;end"));
+        assert!(!url_allowed("file:///etc/passwd"));
+        assert!(!open_url("javascript:alert(1)"));
+    }
 
-    fn qr_luma(scale: usize, quiet: usize) -> (Vec<u8>, usize) {
-        let n = QR.len();
-        let side = (n + quiet * 2) * scale;
-        let mut luma = vec![255u8; side * side];
-        for (y, row) in QR.iter().enumerate() {
-            for (x, ch) in row.bytes().enumerate() {
-                if ch == b'#' {
-                    for dy in 0..scale {
-                        for dx in 0..scale {
-                            let px = (x + quiet) * scale + dx;
-                            let py = (y + quiet) * scale + dy;
-                            luma[py * side + px] = 0;
-                        }
+    #[test]
+    fn qr_roundtrip() {
+        let text = "hermes://pair?token=abc123";
+        let code = qrcode::QrCode::new(text.as_bytes()).unwrap();
+        let n = code.width();
+        let (scale, quiet) = (6, 4);
+        let side = (n + 2 * quiet) * scale;
+        let mut img = vec![255u8; side * side];
+        for (i, c) in code.to_colors().iter().enumerate() {
+            if *c == qrcode::Color::Dark {
+                let (mx, my) = ((i % n + quiet) * scale, (i / n + quiet) * scale);
+                for y in my..my + scale {
+                    for x in mx..mx + scale {
+                        img[y * side + x] = 0;
                     }
                 }
             }
         }
-        (luma, side)
+        let (w, h) = (side, side);
+        assert_eq!(decode_qr(w, h, &img).unwrap(), text);
     }
 
     #[test]
-    fn decodes_a_qr_from_greyscale_luma() {
-        let (luma, side) = qr_luma(4, 4);
-        assert_eq!(
-            decode_qr_luma(&luma, side, side).as_deref(),
-            Some("hermes://pair?t=abc123")
-        );
-        // the same code at a photo-like size still decodes
-        let (big, big_side) = qr_luma(12, 4);
-        assert_eq!(
-            decode_qr_luma(&big, big_side, big_side).as_deref(),
-            Some("hermes://pair?t=abc123")
-        );
+    fn qr_blank_is_an_honest_error() {
+        let e = decode_qr(64, 64, &[255u8; 64 * 64]).unwrap_err();
+        assert!(e.contains("no QR code"), "{e}");
+        assert!(decode_qr(10, 10, &[0u8; 5]).is_err());
     }
 
     #[test]
-    fn rejects_blank_and_bad_input() {
-        assert_eq!(decode_qr_luma(&vec![255u8; 64 * 64], 64, 64), None);
-        assert_eq!(decode_qr_luma(&[], 0, 0), None);
-        assert_eq!(decode_qr_luma(&[0u8; 4], 4, 4), None);
-        assert_eq!(decode_qr_luma(&[0u8; 3], 2, 2), None);
-        assert_eq!(decode_qr_luma(&[0u8; 4], 0, 4), None);
+    fn dex_is_a_dex() {
+        let d = dex_bytes();
+        assert_eq!(&d[..4], b"dex\n");
     }
 
-    #[test]
-    fn embedded_dex_is_a_real_dex_with_the_bridge_class() {
-        let dex = b64_decode(BRIDGE_DEX_B64).expect("base64");
-        assert!(dex.starts_with(b"dex\n03"), "not a dex: {:?}", dex.get(..8));
-        assert!(dex
-            .windows(b"Lai/hermes/platform/Bridge;".len())
-            .any(|w| w == b"Lai/hermes/platform/Bridge;"));
-        assert_eq!(dex.len(), 12808);
-    }
-
-    #[test]
-    fn base64_decoder_handles_padding_and_whitespace() {
-        assert_eq!(b64_decode("AQID"), Some(vec![1, 2, 3]));
-        assert_eq!(b64_decode("AQ ID\n"), Some(vec![1, 2, 3]));
-        assert_eq!(b64_decode("AQ=="), Some(vec![1]));
-        assert_eq!(b64_decode("!!!!"), None);
-        assert_eq!(b64_decode(""), Some(vec![]));
-    }
-
-    #[test]
-    fn clipboard_fallback_takes_trimmed_text_only() {
-        assert_eq!(
-            qr_from_clipboard("  hermes://pair?t=abc123\n").as_deref(),
-            Some("hermes://pair?t=abc123")
-        );
-        assert_eq!(qr_from_clipboard("   "), None);
-        assert_eq!(qr_from_clipboard(""), None);
-    }
-
-    #[test]
-    fn desktop_is_a_harmless_noop() {
-        assert!(!notify("Hermes", "done"));
-        assert!(!open_url("https://example.com"));
-        assert_eq!(clipboard(), None);
-        assert_eq!(pick_file(), None);
-        assert_eq!(scan_qr(), None);
-        assert_eq!(pick_poll(), Picked::Idle);
-        assert_eq!(qr_poll(), Qr::Idle);
-        assert_eq!(stt_poll(), Stt::Idle);
-        assert!(!speak("hello"));
-        assert!(!speaking());
-        stop_speak();
+    fn dex_bytes() -> Vec<u8> {
+        // same decoder as the Android path, kept independent so the test checks the embedded data
+        let mut out = Vec::new();
+        let (mut acc, mut bits) = (0u32, 0);
+        for c in DEX_B64.bytes() {
+            let v = match c {
+                b'A'..=b'Z' => c - b'A',
+                b'a'..=b'z' => c - b'a' + 26,
+                b'0'..=b'9' => c - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                _ => continue,
+            };
+            acc = (acc << 6) | v as u32;
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                out.push((acc >> bits) as u8);
+                acc &= (1 << bits) - 1;
+            }
+        }
+        out
     }
 }
+
+/// Bridge.dex, generated by tools/android-helper/build-dex.sh (javac + d8). Regenerate when Bridge.java changes.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+const DEX_B64: &str = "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OwAbTGFpL2hlcm1lcy9wbGF0Zm9ybS9CcmlkZ2U7ABZMYW5kcm9pZC9hcHAvQWN0aXZpdHk7ABZMYW5kcm9pZC9hcHAvRnJhZ21lbnQ7AB1MYW5kcm9pZC9hcHAvRnJhZ21lbnRNYW5hZ2VyOwAhTGFuZHJvaWQvYXBwL0ZyYWdtZW50VHJhbnNhY3Rpb247ACdMYW5kcm9pZC9hcHAvTm90aWZpY2F0aW9uJEJpZ1RleHRTdHlsZTsAIkxhbmRyb2lkL2FwcC9Ob3RpZmljYXRpb24kQnVpbGRlcjsAIExhbmRyb2lkL2FwcC9Ob3RpZmljYXRpb24kU3R5bGU7ABpMYW5kcm9pZC9hcHAvTm90aWZpY2F0aW9uOwAhTGFuZHJvaWQvYXBwL05vdGlmaWNhdGlvbkNoYW5uZWw7ACFMYW5kcm9pZC9hcHAvTm90aWZpY2F0aW9uTWFuYWdlcjsAG0xhbmRyb2lkL2FwcC9QZW5kaW5nSW50ZW50OwAhTGFuZHJvaWQvY29udGVudC9Db250ZW50UmVzb2x2ZXI7AB9MYW5kcm9pZC9jb250ZW50L0NvbnRlbnRWYWx1ZXM7ABlMYW5kcm9pZC9jb250ZW50L0NvbnRleHQ7ABhMYW5kcm9pZC9jb250ZW50L0ludGVudDsAJExhbmRyb2lkL2NvbnRlbnQvcG0vQXBwbGljYXRpb25JbmZvOwAjTGFuZHJvaWQvY29udGVudC9wbS9QYWNrYWdlTWFuYWdlcjsAGUxhbmRyb2lkL2RhdGFiYXNlL0N1cnNvcjsAGUxhbmRyb2lkL2dyYXBoaWNzL0JpdG1hcDsAKExhbmRyb2lkL2dyYXBoaWNzL0JpdG1hcEZhY3RvcnkkT3B0aW9uczsAIExhbmRyb2lkL2dyYXBoaWNzL0JpdG1hcEZhY3Rvcnk7ABdMYW5kcm9pZC9ncmFwaGljcy9SZWN0OwARTGFuZHJvaWQvbmV0L1VyaTsAGkxhbmRyb2lkL29zL0J1aWxkJFZFUlNJT047ABNMYW5kcm9pZC9vcy9CdW5kbGU7ABdMYW5kcm9pZC9vcy9QYXJjZWxhYmxlOwAqTGFuZHJvaWQvcHJvdmlkZXIvTWVkaWFTdG9yZSRJbWFnZXMkTWVkaWE7ADBMYW5kcm9pZC9zcGVlY2gvdHRzL1RleHRUb1NwZWVjaCRPbkluaXRMaXN0ZW5lcjsAIUxhbmRyb2lkL3NwZWVjaC90dHMvVGV4dFRvU3BlZWNoOwAiTGRhbHZpay9hbm5vdGF0aW9uL0VuY2xvc2luZ0NsYXNzOwAjTGRhbHZpay9hbm5vdGF0aW9uL0VuY2xvc2luZ01ldGhvZDsAHkxkYWx2aWsvYW5ub3RhdGlvbi9Jbm5lckNsYXNzOwAhTGRhbHZpay9hbm5vdGF0aW9uL01lbWJlckNsYXNzZXM7ACRMZGFsdmlrL2Fubm90YXRpb24vTWV0aG9kUGFyYW1ldGVyczsAHUxkYWx2aWsvYW5ub3RhdGlvbi9TaWduYXR1cmU7ABpMZGFsdmlrL2Fubm90YXRpb24vVGhyb3dzOwAfTGphdmEvaW8vQnl0ZUFycmF5T3V0cHV0U3RyZWFtOwAVTGphdmEvaW8vSW5wdXRTdHJlYW07ABhMamF2YS9sYW5nL0NoYXJTZXF1ZW5jZTsAFUxqYXZhL2xhbmcvRXhjZXB0aW9uOwAQTGphdmEvbGFuZy9NYXRoOwASTGphdmEvbGFuZy9PYmplY3Q7ABRMamF2YS9sYW5nL1J1bm5hYmxlOwASTGphdmEvbGFuZy9TdHJpbmc7ABlMamF2YS9sYW5nL1N0cmluZ0J1aWxkZXI7ABJMamF2YS9sYW5nL1N5c3RlbTsAFUxqYXZhL3V0aWwvQXJyYXlMaXN0OwASTGphdmEvdXRpbC9Mb2NhbGU7AAlNQVhfQllURVMAB1JFUV9DQU0ACVJFUV9OT1RJRgAIUkVRX1BJQ0sAB1JFUV9TVFQAB1NES19JTlQAAVYAAlZJAARWSUlMAANWSUwABFZJTEwAAlZMAANWTEkABFZMSUkACFZMSUlJSUlJAANWTEwABFZMTEkAAVoAAlpaAAJbQgACW0kAE1tMamF2YS9sYW5nL1N0cmluZzsADV9kaXNwbGF5X25hbWUACmFjY2VzcyQwMDAACmFjY2VzcyQwMDIACmFjY2VzcyQxMDAACmFjY2VzcyQxMDIACmFjY2VzcyQyMDAACmFjY2VzcyQzMDAACmFjY2VzcyQ0MDAACmFjY2VzcyQ1MDAACmFjY2VzcyQ2MDAACmFjY2VzcyQ3MDAACmFjY2VzcyQ3MDIACmFjY2VzcyQ4MDAACmFjY2VzcyQ4MDIACmFjY2VzcyQ5MDAACmFjY2VzcyQ5MDIAC2FjY2Vzc0ZsYWdzAANhY3QAA2FkZAALYWRkQ2F0ZWdvcnkAI2FuZHJvaWQuaW50ZW50LmFjdGlvbi5PUEVOX0RPQ1VNRU5UACBhbmRyb2lkLmludGVudC5jYXRlZ29yeS5PUEVOQUJMRQAiYW5kcm9pZC5tZWRpYS5hY3Rpb24uSU1BR0VfQ0FQVFVSRQAlYW5kcm9pZC5wZXJtaXNzaW9uLlBPU1RfTk9USUZJQ0FUSU9OUwAmYW5kcm9pZC5zcGVlY2guYWN0aW9uLlJFQ09HTklaRV9TUEVFQ0gAHWFuZHJvaWQuc3BlZWNoLmV4dHJhLkxBTkdVQUdFACNhbmRyb2lkLnNwZWVjaC5leHRyYS5MQU5HVUFHRV9NT0RFTAAgYW5kcm9pZC5zcGVlY2guZXh0cmEuTUFYX1JFU1VMVFMAHGFuZHJvaWQuc3BlZWNoLmV4dHJhLlJFU1VMVFMABmFwcGVuZAAQYmVnaW5UcmFuc2FjdGlvbgAHYmlnVGV4dAAFYnVpbGQABmNhbUVycgAEY2FtSAAHY2FtTHVtYQAIY2FtU3RhcnQACGNhbVN0YXRlAAdjYW1UZXh0AAZjYW1VcmkABGNhbVcACWNhbmNlbGxlZAAaY2Fubm90IGNyZWF0ZSBhIHBob3RvIHNsb3QAFGNhbm5vdCBvcGVuIHRoZSBmaWxlABNjaGVja1NlbGZQZXJtaXNzaW9uAAVjbG9zZQAXY29tbWl0QWxsb3dpbmdTdGF0ZUxvc3MAGWNyZWF0ZU5vdGlmaWNhdGlvbkNoYW5uZWwAEWN1cnJlbnRUaW1lTWlsbGlzAAxkZWNvZGVTdHJlYW0ABmRlbGV0ZQAHZG9uZUNhbQAIZG9uZVBpY2sAB2RvbmVTdHQABGZhaWwABGZpbGUAGWZpbGUgaXMgbGFyZ2VyIHRoYW4gMjUgTUIABmZpbmlzaAAJZnJlZV9mb3JtAANnZXQAC2dldEFjdGl2aXR5ABVnZXRBcHBsaWNhdGlvbkNvbnRleHQAEmdldEFwcGxpY2F0aW9uSW5mbwAOZ2V0Q29sdW1uSW5kZXgAEmdldENvbnRlbnRSZXNvbHZlcgAHZ2V0RGF0YQAKZ2V0RGVmYXVsdAASZ2V0RnJhZ21lbnRNYW5hZ2VyAAlnZXRIZWlnaHQAGWdldExhdW5jaEludGVudEZvclBhY2thZ2UAEWdldFBhY2thZ2VNYW5hZ2VyAA5nZXRQYWNrYWdlTmFtZQAJZ2V0UGl4ZWxzAAlnZXRTdHJpbmcAF2dldFN0cmluZ0FycmF5TGlzdEV4dHJhABBnZXRTeXN0ZW1TZXJ2aWNlAAhnZXRXaWR0aAAGaGVybWVzAAxoZXJtZXMtaG9zdC0AEmhlcm1lcy1xci1zY2FuLmpwZwAEaWNvbgAKaW1hZ2UvanBlZwASaW5KdXN0RGVjb2RlQm91bmRzAAxpblNhbXBsZVNpemUABGluaXQABmluc2VydAAHaXNFbXB0eQAKaXNTcGVha2luZwAGbGF1bmNoAAZsZW5ndGgAA21heAAJbWltZV90eXBlAAttb3ZlVG9GaXJzdAAEbmFtZQAFbmFtZXMAEm5vdGhpbmcgcmVjb2duaXNlZAAKbm90aWZBc2tlZAAMbm90aWZpY2F0aW9uAAZub3RpZnkACm5vdGlmeVVzZXIAEG9uQWN0aXZpdHlSZXN1bHQACG9uQ3JlYXRlAAZvbkluaXQAGm9uUmVxdWVzdFBlcm1pc3Npb25zUmVzdWx0AA9vcGVuSW5wdXRTdHJlYW0ACW91dEhlaWdodAAIb3V0V2lkdGgABm91dHB1dAANcGVuZGluZ0ludGVudAAKcGVuZGluZ1JlcQAIcGlja0RhdGEAB3BpY2tFcnIACHBpY2tOYW1lAAlwaWNrU3RhcnQACXBpY2tTdGF0ZQADcHV0AAhwdXRFeHRyYQAFcXVlcnkABHJlYWQABnJlbW92ZQAScmVxdWVzdFBlcm1pc3Npb25zAANydW4ADXJ1bk9uVWlUaHJlYWQADXNldEF1dG9DYW5jZWwAEHNldENvbnRlbnRJbnRlbnQADnNldENvbnRlbnRUZXh0AA9zZXRDb250ZW50VGl0bGUAC3NldExhbmd1YWdlAAxzZXRTbWFsbEljb24ACHNldFN0eWxlAAdzZXRUeXBlAARzaXplAAVzcGVhawAIc3BlYWtpbmcAFnN0YXJ0QWN0aXZpdHlGb3JSZXN1bHQABHN0b3AACXN0b3BTcGVhawAGc3R0RXJyAAhzdHRTdGFydAAIc3R0U3RhdGUAB3N0dFRleHQAG3RoZSBwaG90byBjb3VsZCBub3QgYmUgcmVhZAAGdGhpcyQwAAt0b0J5dGVBcnJheQAIdG9TdHJpbmcAA3R0cwAJdHRzUXVldWVkAAh0dHNSZWFkeQAFdmFsJGkAB3ZhbCRyZXEACHZhbCR0ZXh0AAV2YWx1ZQAHdmFsdWVPZgAFd3JpdGUAnAF+fkQ4eyJiYWNrZW5kIjoiZGV4IiwiY29tcGlsYXRpb24tbW9kZSI6ImRlYnVnIiwiaGFzLWNoZWNrc3VtcyI6ZmFsc2UsIm1pbi1hcGkiOjI2LCJzaGEtMSI6Ijc1MGEyMWI0ZjQyODFiMWY0NTNiNjQ5ZTBiODRmMWJhOWMwNGY0ZmMiLCJ2ZXJzaW9uIjoiOS4wLjMtZGV2In0AAioB+wEcARcAAiYB+wEaJgInAnQEAMEBHgIpAnQcAUQQgADCARwBHgImAfsBGgUCJgH7ARopAiYB+wEaKwInAnQEGcEBFwYCJQH7ARgHAisB+wEcARgvAigB+wEcARgGAAIBAQCQIAGQIACAgASIHQEBqB0AAQEBApAgAoCABMweAwHoHgABAQEDkCAEgIAE6B8FAYQgAAABAQaAgAScIQcBtCEAAAEECIGABPAhCQCIIgIByCIBAbQjAQG4JBoAHQAEGAEYARgBGAEYAQoBSQFJAUkBSQFJAQoBSQFJAQoBCgFJAUkBSQFJAUkBSQFJAQoBCgEKEIKABPQpAYgg6CQBiCCAJQGIIPglAYggkCYBiCCMKgGIIKQqAYggvCoBiCDUKgGIINAkAYggmCUBiCCwJQGIIMQpAYgg3CkBiCDIJQGIIOAlAQnsKgEKsCwBCqwwAQqIMwEK/DMBCcQ0AQrcNAEJqCYBCYQ1AQncNQEJ/CgBCYQ2AQmsNgVmAACQASS+GyTAGyS9GyS/GwABAAAAti4AAAIAAAC/LgAAxi4AAAEAAADPLgAAAgAAAN4uAADGLgAAAgAAAOUuAADGLgAAAgAAAOwuAADGLgAAAgAAAP0uAADzLgAAAQAAAAQvAAABAAAADS8AAEwwAAAAAAAAAQAAAAAAAAAAAAAARDAAAGAwAAAAAAAAAQAAAAAAAAACAAAAWDAAAGwwAAAAAAAAAQAAAAAAAAAEAAAARDAAAHgwAAAAAAAAAAAAAAAAAACEMAAAAAAAAAAAAAAAAAAAmDAAAAAAAAAEAAAAAAAAABYAAACQMAAAFwAAAJAwAAAhAAAAkDAAACIAAACQMAAAEQAAAAAAAAABAAAAAAAAAAEAAAD/AAAAcAAAAAIAAAA9AAAAbAQAAAMAAABKAAAAYAUAAAQAAAAlAAAA2AgAAAUAAAB5AAAAAAoAAAYAAAAGAAAAyA0AAAEgAAAqAAAAiA4AAAMgAAAdAAAAnBsAAAEQAAAqAAAA7BwAAAIgAAD/AAAAcB4AAAQgAAALAAAAti4AAAAgAAAGAAAAFi8AAAUgAAABAAAAMTAAAAMQAAAJAAAARDAAAAYgAAAGAAAAoDAAAAAQAAABAAAAODEAAA==";

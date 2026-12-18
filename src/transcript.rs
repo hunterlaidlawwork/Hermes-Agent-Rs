@@ -177,7 +177,8 @@ impl State {
                 if let Some(line) = text_of(&p["text"])
                     .lines()
                     .map(str::trim)
-                    .rfind(|l| !l.is_empty())
+                    .filter(|l| !l.is_empty())
+                    .last()
                 {
                     self.wait = line
                         .trim_start_matches(|c: char| !c.is_alphanumeric())
@@ -279,7 +280,7 @@ impl State {
                 }
             }
             "session.usage" => {
-                if !usage_line(&p["usage"]).is_empty() {
+                if usage_line(&p["usage"]) != "" {
                     self.session_usage = Some(p["usage"].clone());
                 }
             }
@@ -325,10 +326,8 @@ impl State {
     }
 }
 
-type ParsedHistory = (Vec<(String, String)>, HashMap<usize, Vec<Extra>>);
-
 /// Stored history (`session.history` result) -> plain messages + the extras that go with them.
-pub(crate) fn parse_history(v: &Value) -> ParsedHistory {
+pub(crate) fn parse_history(v: &Value) -> (Vec<(String, String)>, HashMap<usize, Vec<Extra>>) {
     let mut msgs: Vec<(String, String)> = vec![];
     let mut before: HashMap<usize, Vec<Extra>> = HashMap::new();
     let mut pending: Vec<Extra> = vec![];

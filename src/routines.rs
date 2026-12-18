@@ -19,6 +19,10 @@ enum Mode {
     List,
     Detail,
     Form,
+    /// Template gallery (`/api/cron/blueprints`).
+    Blueprints,
+    /// Filling one template's slots.
+    Blueprint,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -40,6 +44,11 @@ struct Form {
     schedule: String,
     deliver: String,
     repeat: String,
+    // Advanced (optional): model override, provider, working dir, IANA timezone.
+    model: String,
+    provider: String,
+    workdir: String,
+    timezone: String,
 }
 
 #[derive(Default)]
@@ -64,6 +73,12 @@ pub(crate) struct State {
     estop: Estop,
     estop_rx: Option<(Answer, u8)>, // 0 = status read, 1 = pause, 2 = resume
     pause_reason: String,
+    bps: Vec<Value>,
+    bps_loaded: bool,
+    bps_rx: Option<Answer>,
+    bp: Option<Value>,
+    bp_vals: Vec<(String, String)>,
+    bp_profile: String,
 }
 
 // ---- pure helpers (unit-tested) ----
@@ -177,6 +192,16 @@ fn create_body(f: &Form) -> Result<Value, String> {
     if let Some(r) = repeat_value(&f.repeat) {
         b["repeat"] = r;
     }
+    for (k, v) in [
+        ("model", &f.model),
+        ("provider", &f.provider),
+        ("workdir", &f.workdir),
+        ("timezone", &f.timezone),
+    ] {
+        if !v.trim().is_empty() {
+            b[k] = json!(v.trim());
+        }
+    }
     Ok(b)
 }
 
@@ -187,6 +212,14 @@ fn update_body(f: &Form) -> Result<Value, String> {
     };
     if f.repeat.trim().is_empty() {
         u.remove("repeat");
+    }
+    // Blank clears these on the server (optional text), so an edit can remove an override.
+    for (k, v) in [
+        ("model", &f.model),
+        ("provider", &f.provider),
+        ("workdir", &f.workdir),
+    ] {
+        u.insert(k.into(), json!(v.trim()));
     }
     Ok(json!({"updates": u}))
 }
@@ -359,6 +392,18 @@ impl HermesApp {
                 }
             }
         }
+        if let Some(rx) = &self.routines.bps_rx {
+            if let Ok(r) = rx.try_recv() {
+                self.routines.bps_rx = None;
+                match r {
+                    Ok(v) => {
+                        self.routines.bps = v["blueprints"].as_array().cloned().unwrap_or_default();
+                        self.routines.bps_loaded = true;
+                    }
+                    Err(e) => self.status = format!("Failed: {e}"),
+                }
+            }
+        }
         if let Some((rx, kind)) = &self.routines.estop_rx {
             let kind = *kind;
             if let Ok(r) = rx.try_recv() {
@@ -453,6 +498,8 @@ impl HermesApp {
                 Mode::List => self.rt_list_ui(ui),
                 Mode::Detail => self.rt_detail_ui(ui),
                 Mode::Form => self.rt_form_ui(ui),
+                Mode::Blueprints => self.rt_bps_ui(ui),
+                Mode::Blueprint => self.rt_bp_ui(ui),
             },
         );
     }
@@ -550,6 +597,16 @@ impl HermesApp {
                     ..Default::default()
                 };
                 self.routines.mode = Mode::Form;
+            }
+            if ui
+                .add(egui::Button::new("Templates").min_size(egui::vec2(0.0, 44.0)))
+                .clicked()
+            {
+                self.routines.mode = Mode::Blueprints;
+                if !self.routines.bps_loaded && self.routines.bps_rx.is_none() {
+                    self.routines.bps_rx =
+                        Some(self.rt_req("GET", "/api/cron/blueprints".into(), None, 30));
+                }
             }
             if ui
                 .add_enabled(
@@ -783,6 +840,10 @@ impl HermesApp {
                             schedule: s(&job, "schedule_display").into(),
                             deliver: s(&job, "deliver").into(),
                             repeat: String::new(),
+                            model: s(&job, "model").into(),
+                            provider: s(&job, "provider").into(),
+                            workdir: s(&job, "workdir").into(),
+                            timezone: s(&job, "timezone").into(),
                         };
                         self.routines.mode = Mode::Form;
                     }
@@ -990,6 +1051,25 @@ impl HermesApp {
                             );
                             ui.add(egui::TextEdit::singleline(&mut f.repeat).desired_width(200.0));
                         }
+                        egui::CollapsingHeader::new("Advanced").show(ui, |ui| {
+                            for (label, val, hint) in [
+                                ("Model override", &mut f.model, "blank = profile default"),
+                                (
+                                    "Provider override",
+                                    &mut f.provider,
+                                    "blank = profile default",
+                                ),
+                                ("Working directory", &mut f.workdir, "blank = none"),
+                                ("Timezone", &mut f.timezone, "e.g. America/Chicago"),
+                            ] {
+                                ui.label(RichText::new(label).color(muted));
+                                ui.add(
+                                    egui::TextEdit::singleline(val)
+                                        .hint_text(hint)
+                                        .desired_width(f32::INFINITY),
+                                );
+                            }
+                        });
                     });
                 ui.add_space(8.0);
                 let idle = self.routines.act_rx.is_none();
@@ -1031,6 +1111,179 @@ impl HermesApp {
             }
         }
     }
+}
+
+impl HermesApp {
+    fn rt_bps_ui(&mut self, ui: &mut egui::Ui) {
+        let (card, muted, _) = self.rt_colors();
+        if self.rt_title_bar(ui, "Templates") {
+            self.routines.mode = Mode::List;
+            return;
+        }
+        let mut pick: Option<Value> = None;
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                if !self.routines.bps_loaded {
+                    ui.label(RichText::new("Loading…").color(muted));
+                } else if self.routines.bps.is_empty() {
+                    ui.label(RichText::new("No templates available").color(muted));
+                }
+                for b in &self.routines.bps {
+                    let r = egui::Frame::new()
+                        .fill(card)
+                        .corner_radius(16)
+                        .inner_margin(12)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.set_min_height(44.0);
+                            ui.label(RichText::new(s(b, "title")).font(FontId::new(18.0, bold())));
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(s(b, "description")).color(muted).size(13.0),
+                                )
+                                .wrap(),
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · {}",
+                                    s(b, "category"),
+                                    s(b, "scheduleHuman")
+                                ))
+                                .color(muted)
+                                .size(12.0),
+                            );
+                        });
+                    if r.response.interact(Sense::click()).clicked() {
+                        pick = Some(b.clone());
+                    }
+                    ui.add_space(6.0);
+                }
+            });
+        if let Some(b) = pick {
+            self.routines.bp_vals = b["fields"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|f| (s(f, "name").to_string(), text_of(&f["default"])))
+                .collect();
+            self.routines.bp_profile = self
+                .profiles
+                .first()
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| "default".into());
+            self.routines.bp = Some(b);
+            self.routines.mode = Mode::Blueprint;
+        }
+    }
+
+    fn rt_bp_ui(&mut self, ui: &mut egui::Ui) {
+        let (card, muted, _) = self.rt_colors();
+        let Some(bp) = self.routines.bp.clone() else {
+            self.routines.mode = Mode::Blueprints;
+            return;
+        };
+        if self.rt_title_bar(ui, s(&bp, "title")) {
+            self.routines.mode = Mode::Blueprints;
+            return;
+        }
+        let profiles: Vec<String> = self.profiles.iter().map(|p| p.name.clone()).collect();
+        let mut submit = false;
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                egui::Frame::new()
+                    .fill(card)
+                    .corner_radius(16)
+                    .inner_margin(12)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(
+                            egui::Label::new(RichText::new(s(&bp, "description")).color(muted))
+                                .wrap(),
+                        );
+                        for f in bp["fields"].as_array().into_iter().flatten() {
+                            let name = s(f, "name");
+                            let Some(slot) =
+                                self.routines.bp_vals.iter_mut().find(|(k, _)| k == name)
+                            else {
+                                continue;
+                            };
+                            ui.label(RichText::new(s(f, "label")).color(muted));
+                            let opts: Vec<&str> = f["options"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|o| o.as_str())
+                                .collect();
+                            if opts.is_empty() {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut slot.1)
+                                        .desired_width(f32::INFINITY),
+                                );
+                            } else {
+                                egui::ComboBox::from_id_salt(format!("rt_bp_{name}"))
+                                    .selected_text(slot.1.as_str())
+                                    .width(240.0)
+                                    .show_ui(ui, |ui| {
+                                        for o in &opts {
+                                            ui.selectable_value(&mut slot.1, o.to_string(), *o);
+                                        }
+                                    });
+                            }
+                            if !s(f, "help").is_empty() {
+                                ui.label(RichText::new(s(f, "help")).color(muted).size(12.0));
+                            }
+                        }
+                        ui.label(RichText::new("Profile").color(muted));
+                        if profiles.is_empty() {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.routines.bp_profile)
+                                    .desired_width(200.0),
+                            );
+                        } else {
+                            egui::ComboBox::from_id_salt("rt_bp_profile")
+                                .selected_text(self.routines.bp_profile.as_str())
+                                .width(240.0)
+                                .show_ui(ui, |ui| {
+                                    for p in &profiles {
+                                        ui.selectable_value(
+                                            &mut self.routines.bp_profile,
+                                            p.clone(),
+                                            p,
+                                        );
+                                    }
+                                });
+                        }
+                    });
+                ui.add_space(8.0);
+                submit = ui
+                    .add_enabled(
+                        self.routines.act_rx.is_none(),
+                        egui::Button::new("Create routine").min_size(egui::vec2(160.0, 44.0)),
+                    )
+                    .clicked();
+            });
+        if submit {
+            let body = bp_body(s(&bp, "key"), &self.routines.bp_vals);
+            let path = format!(
+                "/api/cron/blueprints/instantiate?profile={}",
+                enc(self.routines.bp_profile.trim())
+            );
+            self.rt_act("POST", path, Some(body), "Created from template");
+            self.routines.mode = Mode::List;
+        }
+    }
+}
+
+/// Body for `/api/cron/blueprints/instantiate`: slot values are strings; blank slots are left out so server defaults apply.
+fn bp_body(key: &str, vals: &[(String, String)]) -> Value {
+    let values: serde_json::Map<String, Value> = vals
+        .iter()
+        .filter(|(_, v)| !v.trim().is_empty())
+        .map(|(k, v)| (k.clone(), json!(v.trim())))
+        .collect();
+    json!({"blueprint": key, "values": values})
 }
 
 /// One blocking HTTP call (run on a worker thread). Same auth header as lib.rs `rest_call`.
@@ -1112,6 +1365,29 @@ mod tests {
         assert!(u["updates"].get("repeat").is_none());
         f.schedule.clear();
         assert!(create_body(&f).is_err());
+    }
+
+    #[test]
+    fn blueprint_body_and_advanced() {
+        let b = bp_body(
+            "morning-brief",
+            &[
+                ("time".into(), "08:00".into()),
+                ("deliver".into(), " ".into()),
+            ],
+        );
+        assert_eq!(b["blueprint"], "morning-brief");
+        assert_eq!(b["values"]["time"], "08:00");
+        assert!(b["values"].get("deliver").is_none());
+        let f = Form {
+            schedule: "30m".into(),
+            prompt: "p".into(),
+            model: "m".into(),
+            ..Default::default()
+        };
+        assert_eq!(create_body(&f).unwrap()["model"], "m");
+        assert!(create_body(&f).unwrap().get("provider").is_none());
+        assert_eq!(update_body(&f).unwrap()["updates"]["provider"], "");
     }
 
     #[test]

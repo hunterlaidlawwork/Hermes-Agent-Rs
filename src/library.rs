@@ -19,9 +19,6 @@ use super::*;
 
 use std::collections::{HashSet, VecDeque};
 
-/// One profile group in the library sidebar: (profile name, chats as (id, title, item indexes)).
-type ChatGroup = (String, Vec<(String, String, Vec<usize>)>);
-
 /// Official ARTIFACT_MESSAGE_PAGE_SIZE.
 const PAGE: usize = 100;
 /// Official loadArtifactsForSessions stops only on a short page / 32 MB JSON cap; 20 pages (2000
@@ -397,7 +394,7 @@ fn artifact_label(value: &str) -> String {
         let after = value.split_once("://").map(|(_, r)| r).unwrap_or(value);
         let path = after.split(['?', '#']).next().unwrap_or(after);
         let path = path.find('/').map(|i| &path[i..]).unwrap_or("");
-        if let Some(last) = path.split('/').rfind(|s| !s.is_empty()) {
+        if let Some(last) = path.split('/').filter(|s| !s.is_empty()).next_back() {
             return percent_decode(last);
         }
         return after.to_string();
@@ -405,7 +402,8 @@ fn artifact_label(value: &str) -> String {
     percent_decode(
         value
             .split(['/', '\\'])
-            .rfind(|s| !s.is_empty())
+            .filter(|s| !s.is_empty())
+            .next_back()
             .unwrap_or(value),
     )
 }
@@ -766,7 +764,10 @@ fn collect_from_text(text: &str, produced: bool, push: &mut impl FnMut(String, b
 fn unquote_media_value(value: &str) -> String {
     let trimmed = value.trim();
     if let Some(q) = trimmed.chars().next() {
-        if trimmed.len() >= 2 && trimmed.ends_with(q) && matches!(q, '"' | '\'' | '`') {
+        if trimmed.len() >= 2
+            && trimmed.chars().next_back() == Some(q)
+            && matches!(q, '"' | '\'' | '`')
+        {
             return trimmed[1..trimmed.len() - 1].to_string();
         }
     }
@@ -1394,7 +1395,7 @@ fn decode_data_url(url: &str) -> Result<Vec<u8>, String> {
     }
     use base64::Engine as _;
     base64::engine::general_purpose::STANDARD
-        .decode(b64.split_whitespace().collect::<String>())
+        .decode(b64.trim().split_whitespace().collect::<String>())
         .map_err(|e| format!("base64: {e}"))
 }
 
@@ -1417,20 +1418,9 @@ fn open_external(url: &str) -> bool {
     }
     #[cfg(not(target_os = "android"))]
     {
-        let mut cmd = if cfg!(target_os = "windows") {
-            let mut c = std::process::Command::new("cmd");
-            c.args(["/C", "start", "", url]);
-            c
-        } else if cfg!(target_os = "macos") {
-            let mut c = std::process::Command::new("open");
-            c.arg(url);
-            c
-        } else {
-            let mut c = std::process::Command::new("xdg-open");
-            c.arg(url);
-            c
-        };
-        cmd.stdout(std::process::Stdio::null())
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
             .is_ok()
@@ -1499,7 +1489,9 @@ fn share_text(_text: &str) -> bool {
 
 #[cfg(not(target_os = "android"))]
 fn downloads_dir() -> std::path::PathBuf {
-    let home = home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
     let dl = home.join("Downloads");
     if dl.is_dir() {
         dl
@@ -1812,17 +1804,14 @@ impl HermesApp {
         let Some(item) = self.library.items.get(idx).cloned() else {
             return;
         };
-        let mode = match item.kind {
+        let mut pv = Preview::default();
+        pv.item = Some(item.clone());
+        pv.mode = match item.kind {
             Kind::Image => PvMode::Image,
             Kind::File => PvMode::Text,
             Kind::Link => PvMode::Link,
         };
-        let mut pv = Preview {
-            item: Some(item.clone()),
-            mode,
-            loading: true,
-            ..Default::default()
-        };
+        pv.loading = true;
         self.library.note.clear();
         let rx = match pv.mode {
             PvMode::Image if item.value.starts_with("data:image/") => {
@@ -2158,7 +2147,7 @@ impl HermesApp {
         });
         let total_n = idx.len();
 
-        let mut groups: Vec<ChatGroup> = Vec::new();
+        let mut groups: Vec<(String, Vec<(String, String, Vec<usize>)>)> = Vec::new();
         for i in idx {
             let it = &self.library.items[i];
             let profile = if it.profile.is_empty() {
@@ -2217,7 +2206,7 @@ impl HermesApp {
                     for (_, title, rows) in chats {
                         let newest = rows
                             .iter()
-                            .map(|&i| self.library.items[i].ts)
+                            .filter_map(|&i| Some(self.library.items[i].ts))
                             .fold(0.0f64, f64::max);
                         let ago = fmt_ago(newest, now);
                         ui.horizontal(|ui| {

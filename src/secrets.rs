@@ -305,6 +305,82 @@ fn remove_private(dir: &Path, account: &str) -> std::io::Result<()> {
     }
 }
 
+/// Non-secret user settings next to the secret store: `config_dir()/prefs.json`. Written on
+/// Connect and field edits because eframe's storage has no path on Android and never saves there.
+pub(crate) fn prefs_path() -> Option<PathBuf> {
+    config_dir().map(|d| d.join("prefs.json"))
+}
+
+fn read_prefs(path: &Path) -> serde_json::Map<String, serde_json::Value> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+fn load_pref_in(path: &Path, key: &str) -> Option<String> {
+    read_prefs(path)
+        .get(key)
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn store_pref_in(path: &Path, key: &str, value: &str) -> Result<(), String> {
+    let dir = path.parent().ok_or_else(|| "bad prefs path".to_string())?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let mut map = read_prefs(path);
+    map.insert(
+        key.to_string(),
+        serde_json::Value::String(value.to_string()),
+    );
+    let out = serde_json::to_string_pretty(&serde_json::Value::Object(map))
+        .map_err(|e| format!("prefs.json: {e}"))?;
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    {
+        use std::io::Write;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts
+            .open(&tmp)
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        f.write_all(out.as_bytes())
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        f.sync_all().ok();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    let _ = std::fs::remove_file(path);
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Reads a string setting from `config_dir()/prefs.json`; None when missing or empty.
+pub(crate) fn load_pref(key: &str) -> Option<String> {
+    prefs_path().and_then(|p| load_pref_in(&p, key))
+}
+
+/// Merges `key = value` into `config_dir()/prefs.json`, keeping every other key.
+pub(crate) fn store_pref(key: &str, value: &str) -> Result<(), String> {
+    let path = prefs_path().ok_or_else(|| "no config dir".to_string())?;
+    store_pref_in(&path, key, value)
+}
+
 /// Resolve the gateway token on startup: migrate a legacy plaintext token into the secure
 /// store when present, otherwise read the stored token. A legacy value wins over an older
 /// stored value because the user last typed it into the old plaintext settings.
@@ -458,5 +534,33 @@ mod tests {
         assert_eq!(v["font_scale"], 1.0);
         // Second pass is a no-op.
         assert!(!migrate_token_from_json(&path, &store));
+    }
+
+    #[test]
+    fn prefs_json_round_trip_keeps_other_keys() {
+        let dir = temp_dir("prefs");
+        let path = dir.join("prefs.json");
+        assert_eq!(load_pref_in(&path, "base_url"), None);
+        store_pref_in(&path, "base_url", "https://hunter.tail95ea7b.ts.net").unwrap();
+        store_pref_in(&path, "other", "keep").unwrap();
+        assert_eq!(
+            load_pref_in(&path, "base_url").as_deref(),
+            Some("https://hunter.tail95ea7b.ts.net")
+        );
+        assert_eq!(load_pref_in(&path, "other").as_deref(), Some("keep"));
+        store_pref_in(&path, "base_url", "http://100.1.2.3:9120").unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(v["base_url"], "http://100.1.2.3:9120");
+        assert_eq!(v["other"], "keep");
+        assert_eq!(load_pref_in(&path, "missing"), None);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
     }
 }

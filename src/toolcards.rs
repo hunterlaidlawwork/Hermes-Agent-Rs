@@ -617,7 +617,6 @@ fn draw_glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
 
 /// Paints a collapsible header row: chevron, glyph, title, muted args summary, status glyph + duration.
 /// Returns the new open state (toggles on click, stored in egui memory under `id`).
-#[allow(clippy::too_many_arguments)]
 fn header_row(
     ui: &mut egui::Ui,
     id: egui::Id,
@@ -843,6 +842,9 @@ fn render_body(
             return;
         }
     }
+    if render_todos(ui, payload, look) {
+        return;
+    }
     let text = result_text(payload);
     if !text.trim().is_empty() {
         render_plain(ui, &text, look, id.with("result"), 14);
@@ -868,6 +870,42 @@ fn render_body(
     } else {
         ui.label(RichText::new("No output").color(look.muted).size(14.0));
     }
+}
+
+/// Full todo snapshot (`tool.complete.todos`: `[{id, content, status}]`) as a checklist. False when absent/empty.
+fn render_todos(ui: &mut egui::Ui, payload: &Value, look: &Look) -> bool {
+    let Some(todos) = payload
+        .get("todos")
+        .and_then(Value::as_array)
+        .filter(|t| !t.is_empty())
+    else {
+        return false;
+    };
+    for t in todos {
+        let status = t.get("status").and_then(Value::as_str).unwrap_or("pending");
+        let content = t.get("content").and_then(Value::as_str).unwrap_or("");
+        let (mark, color) = match status {
+            "completed" => ("\u{2713}", look.ok),
+            "in_progress" => ("\u{25B6}", look.accent),
+            "cancelled" => ("\u{2715}", look.muted),
+            _ => ("\u{25CB}", look.muted),
+        };
+        ui.horizontal_top(|ui| {
+            ui.label(RichText::new(mark).color(color).size(14.0));
+            let mut r = RichText::new(content).size(14.5).color(
+                if status == "completed" || status == "cancelled" {
+                    look.muted
+                } else {
+                    look.fg
+                },
+            );
+            if status == "completed" || status == "cancelled" {
+                r = r.strikethrough();
+            }
+            ui.add(egui::Label::new(r).wrap());
+        });
+    }
+    true
 }
 
 fn render_plain(ui: &mut egui::Ui, text: &str, look: &Look, id: egui::Id, max_lines: usize) {
@@ -1036,7 +1074,7 @@ fn strip_ansi(s: &str) -> String {
         if ch == '\u{1b}' {
             if chars.peek() == Some(&'[') {
                 chars.next();
-                for c in chars.by_ref() {
+                while let Some(c) = chars.next() {
                     if c.is_ascii_alphabetic() {
                         break;
                     }
@@ -1166,7 +1204,7 @@ pub(crate) fn render_reasoning(ui: &mut egui::Ui, text: &str) {
             ui.vertical(|ui| {
                 ui.set_width(ui.available_width());
                 let size = if look.desktop { 15.0 } else { 16.0 };
-                if text.lines().count() > 40 {
+                let body = if text.lines().count() > 40 {
                     let job = egui::text::LayoutJob::simple(
                         text.to_string(),
                         FontId::new(size, FontFamily::Proportional),
@@ -1181,12 +1219,10 @@ pub(crate) fn render_reasoning(ui: &mut egui::Ui, text: &str) {
                             ui.add(egui::Label::new(job).wrap().selectable(true));
                         });
                 } else {
-                    ui.add(
-                        egui::Label::new(RichText::new(text).color(look.muted).size(size))
-                            .wrap()
-                            .selectable(true),
-                    );
+                    // Official app renders reasoning as markdown too.
+                    markdown::render(ui, text);
                 };
+                let _ = body;
             });
         });
         let bottom = ui.cursor().top() - 6.0;
@@ -1223,6 +1259,23 @@ mod tests {
         assert!(glyph_for("memory") == Glyph::Brain);
         assert!(glyph_for("mcp__fs__read_file") == Glyph::File);
         assert!(glyph_for("unknown_thing") == Glyph::Tools);
+    }
+
+    #[test]
+    fn todos_render_headless() {
+        let ctx = egui::Context::default();
+        let p = json!({"name":"todo","result":"{}","todos":[{"id":"1","content":"a","status":"completed"},{"id":"2","content":"b","status":"in_progress"}]});
+        let mut drawn = false;
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            drawn = render_todos(ui, &p, &markdown::look(ui));
+            assert!(!render_todos(
+                ui,
+                &json!({"todos": []}),
+                &markdown::look(ui)
+            ));
+        });
+        out.textures_delta.clear();
+        assert!(drawn);
     }
 
     #[test]
