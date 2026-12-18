@@ -25,6 +25,7 @@ pub mod terminal;
 pub mod stackhub;
 pub mod onestack;
 pub mod claude_ref;
+pub mod host_exec;
 pub mod privacy;
 pub mod prefs;
 pub mod markdown;
@@ -669,6 +670,7 @@ enum Screen {
     StackHub,
     OneStack,
     ClaudeRef,
+    HostExec,
     Privacy,
 }
 
@@ -759,6 +761,7 @@ pub struct HermesApp {
     stackhub: stackhub::State,
     onestack: onestack::State,
     claude_ref: claude_ref::State,
+    host_exec: host_exec::State,
     privacy: privacy::State,
     prefs: prefs::State,
     tr: transcript::State,
@@ -976,6 +979,7 @@ impl HermesApp {
             stackhub: Default::default(),
             onestack: Default::default(),
             claude_ref: Default::default(),
+            host_exec: Default::default(),
             privacy: Default::default(),
             prefs: Default::default(),
             tr: Default::default(),
@@ -1874,6 +1878,7 @@ impl HermesApp {
             Screen::StackHub => self.stackhub_open(),
             Screen::OneStack => self.onestack_open(),
             Screen::ClaudeRef => self.claude_ref_open(),
+            Screen::HostExec => self.host_exec_open(),
             Screen::Privacy => self.privacy_open(),
             Screen::Settings => {
                 self.load_about();
@@ -2444,6 +2449,7 @@ impl eframe::App for HermesApp {
                 Screen::StackHub => self.stackhub_ui(ui),
                 Screen::OneStack => self.onestack_ui(ui),
                 Screen::ClaudeRef => self.claude_ref_ui(ui),
+                Screen::HostExec => self.host_exec_ui(ui),
                 Screen::Privacy => self.privacy_ui(ui),
             }
         });
