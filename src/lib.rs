@@ -17,6 +17,7 @@ pub mod center;
 pub mod council;
 pub mod research;
 pub mod audit;
+pub mod platform_dev;
 pub mod littlebit;
 pub mod lobby;
 pub mod powerkit;
@@ -657,6 +658,7 @@ enum Screen {
     Council,
     Research,
     Audit,
+    PlatformDev,
     LittleBit,
     Lobby,
     Powerkit,
@@ -743,6 +745,7 @@ pub struct HermesApp {
     council: council::State,
     research: research::State,
     audit: audit::State,
+    platform_dev: platform_dev::State,
     littlebit: littlebit::State,
     lobby: lobby::State,
     powerkit: powerkit::State,
@@ -956,6 +959,7 @@ impl HermesApp {
             council: Default::default(),
             research: Default::default(),
             audit: Default::default(),
+            platform_dev: Default::default(),
             littlebit: Default::default(),
             lobby: Default::default(),
             powerkit: Default::default(),
@@ -1850,6 +1854,7 @@ impl HermesApp {
             Screen::Council => self.council_open(),
             Screen::Research => self.research_open(),
             Screen::Audit => self.audit_open(),
+            Screen::PlatformDev => self.platform_dev_open(),
             Screen::LittleBit => self.littlebit_open(),
             Screen::Lobby => self.lobby_open(),
             Screen::Powerkit => self.powerkit_open(),
@@ -2416,6 +2421,7 @@ impl eframe::App for HermesApp {
                 Screen::Council => self.council_ui(ui),
                 Screen::Research => self.research_ui(ui),
                 Screen::Audit => self.audit_ui(ui),
+                Screen::PlatformDev => self.platform_dev_ui(ui),
                 Screen::LittleBit => self.littlebit_ui(ui),
                 Screen::Lobby => self.lobby_ui(ui),
                 Screen::Powerkit => self.powerkit_ui(ui),

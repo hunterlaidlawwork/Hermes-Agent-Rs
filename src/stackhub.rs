@@ -55,6 +55,7 @@ fn repo_screen(name: &str) -> Option<Screen> {
         "hermes-tui-rs" => Some(Screen::Terminal),
         "researcher-loop-rs" => Some(Screen::Research),
         "audit-agent-rs" => Some(Screen::Audit),
+        "platform-dev-rs" => Some(Screen::PlatformDev),
         "bot-avatars-rs" => Some(Screen::Agents),
         _ => None,
     }
@@ -69,6 +70,7 @@ fn screen_label(sc: Screen) -> &'static str {
         Screen::Terminal => "Terminal",
         Screen::Research => "Research",
         Screen::Audit => "Audit",
+        Screen::PlatformDev => "Platform Dev",
         Screen::Agents => "Agents",
         _ => "screen",
     }
@@ -486,6 +488,7 @@ mod tests {
         assert!(matches!(repo_screen("hermes-tui-rs"), Some(Screen::Terminal)));
         assert!(matches!(repo_screen("researcher-loop-rs"), Some(Screen::Research)));
         assert!(matches!(repo_screen("audit-agent-rs"), Some(Screen::Audit)));
+        assert!(matches!(repo_screen("platform-dev-rs"), Some(Screen::PlatformDev)));
         assert!(matches!(repo_screen("bot-avatars-rs"), Some(Screen::Agents)));
         assert!(repo_screen("something-else").is_none());
     }
