@@ -45,6 +45,7 @@ fn rail_groups() -> [NavGroup; 2] {
                 ("Port", Screen::Port, Icon::Tray),
                 ("Craft Studio", Screen::Craft, Icon::Chip),
                 ("Spend", Screen::Spend, Icon::Gauge),
+        ("Report errors", Screen::ErrFix, Icon::Shield),
             ],
         ),
     ]
@@ -81,6 +82,7 @@ pub(crate) fn more_screens() -> Vec<(&'static str, Screen, Icon)> {
         ("Port", Screen::Port, Icon::Tray),
         ("Craft Studio", Screen::Craft, Icon::Chip),
         ("Spend", Screen::Spend, Icon::Gauge),
+        ("Report errors", Screen::ErrFix, Icon::Shield),
         ("Settings", Screen::Settings, Icon::Gear),
     ]
 }
@@ -119,6 +121,7 @@ fn section_name(s: Screen) -> &'static str {
         Screen::Port => "Port",
         Screen::Craft => "Craft Studio",
         Screen::Spend => "Spend",
+        Screen::ErrFix => "Report errors",
     }
 }
 
@@ -656,5 +659,10 @@ mod tests {
             "Spend must sit in the Tools rail"
         );
         assert!(labels.contains(&"Spend"));
+        assert!(
+            tools.contains(&Screen::ErrFix),
+            "Report errors must sit in the Tools rail"
+        );
+        assert!(labels.contains(&"Report errors"));
     }
 }

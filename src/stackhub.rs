@@ -67,6 +67,7 @@ fn repo_screen(name: &str) -> Option<Screen> {
         "hermes-port-rs" => Some(Screen::Port),
         "artbridge-rs" | "craft-bridge-rs" => Some(Screen::Craft),
         "token-spend-rs" => Some(Screen::Spend),
+        "errfix-rs" => Some(Screen::ErrFix),
         _ => None,
     }
 }
@@ -89,6 +90,7 @@ fn screen_label(sc: Screen) -> &'static str {
         Screen::Port => "Port",
         Screen::Craft => "Craft Studio",
         Screen::Spend => "Spend",
+        Screen::ErrFix => "Report errors",
         _ => "screen",
     }
 }
@@ -655,6 +657,7 @@ mod tests {
         ));
         assert!(matches!(repo_screen("jarvis-vr-rs"), Some(Screen::Jarvis)));
         assert!(matches!(repo_screen("token-spend-rs"), Some(Screen::Spend)));
+        assert!(matches!(repo_screen("errfix-rs"), Some(Screen::ErrFix)));
         assert!(matches!(
             repo_screen("bot-avatars-rs"),
             Some(Screen::Agents)
