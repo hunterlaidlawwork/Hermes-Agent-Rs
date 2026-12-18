@@ -39,9 +39,44 @@ struct RunOut {
 
 type HubAnswer = Receiver<Result<(bool, String), String>>;
 
+/// Shared-secret token for a hub: env var first, then a 0600 `tokens.env` file under
+/// `~/.config/hermes-hubs/` (the file the systemd user units load).
+pub(crate) fn hub_token_from_env(key: &str) -> String {
+    if let Ok(t) = std::env::var(key) {
+        let t = t.trim();
+        if !t.is_empty() {
+            return t.to_string();
+        }
+    }
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join(".config")));
+    let Some(path) = base.map(|b| b.join("hermes-hubs").join("tokens.env")) else { return String::new() };
+    let Ok(text) = std::fs::read_to_string(path) else { return String::new() };
+    parse_token_env(&text, key).unwrap_or_default()
+}
+
+fn parse_token_env(text: &str, key: &str) -> Option<String> {
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let v = v.trim().trim_matches(|c| c == '"' || c == '\'');
+            if k.trim() == key && !v.is_empty() {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     hub: String,
+    /// Shared secret sent as `X-Powerkit-Token` (empty = hub has no token).
+    token: String,
     health: Option<Result<(), String>>,
     health_rx: Option<HubAnswer>,
     acts: Vec<Act>,
@@ -94,18 +129,39 @@ fn change_note(id: &str) -> Option<&'static str> {
 
 /// One call to the hub on a worker thread. Ok((header_ok, body)); `header_ok` is
 /// `X-Powerkit-Ok` for runs, and plain HTTP success for everything else.
-fn hub_spawn(ctx: &egui::Context, hub: &str, method: &'static str, path: String, wait: Duration) -> HubAnswer {
+fn hub_spawn(
+    ctx: &egui::Context,
+    hub: &str,
+    token: &str,
+    method: &'static str,
+    path: String,
+    wait: Duration,
+) -> HubAnswer {
     let (tx, rx) = std::sync::mpsc::channel();
     let (ctx, url) = (ctx.clone(), format!("{}{path}", hub.trim().trim_end_matches('/')));
+    let token = token.trim().to_string();
     std::thread::spawn(move || {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(wait))
             .http_status_as_error(false)
             .build()
             .into();
+        let tok = token.as_str();
         let r = match method {
-            "POST" => agent.post(&url).send_empty(),
-            _ => agent.get(&url).call(),
+            "POST" => {
+                let mut r = agent.post(&url);
+                if !tok.is_empty() {
+                    r = r.header("X-Powerkit-Token", tok);
+                }
+                r.send_empty()
+            }
+            _ => {
+                let mut r = agent.get(&url);
+                if !tok.is_empty() {
+                    r = r.header("X-Powerkit-Token", tok);
+                }
+                r.call()
+            }
         };
         let res = match r {
             Err(e) => Err(format!("hub unreachable at {url}: {e}")),
@@ -131,22 +187,25 @@ impl HermesApp {
         if self.powerkit.hub.trim().is_empty() {
             self.powerkit.hub = default_hub(&self.settings.base_url);
         }
+        if self.powerkit.token.trim().is_empty() {
+            self.powerkit.token = hub_token_from_env("POWERKIT_HUB_TOKEN");
+        }
         self.powerkit_refresh();
     }
 
     fn powerkit_refresh(&mut self) {
-        let (ctx, hub) = (self.ctx.clone(), self.powerkit.hub.clone());
+        let (ctx, hub, token) = (self.ctx.clone(), self.powerkit.hub.clone(), self.powerkit.token.clone());
         let s = &mut self.powerkit;
         s.health = None;
-        s.health_rx = Some(hub_spawn(&ctx, &hub, "GET", "/health".into(), Duration::from_secs(5)));
-        s.acts_rx = Some(hub_spawn(&ctx, &hub, "GET", "/api/actions".into(), Duration::from_secs(15)));
-        s.tiny_rx = Some(hub_spawn(&ctx, &hub, "GET", "/api/littlebit?status=1".into(), Duration::from_secs(20)));
+        s.health_rx = Some(hub_spawn(&ctx, &hub, &token, "GET", "/health".into(), Duration::from_secs(5)));
+        s.acts_rx = Some(hub_spawn(&ctx, &hub, &token, "GET", "/api/actions".into(), Duration::from_secs(15)));
+        s.tiny_rx = Some(hub_spawn(&ctx, &hub, &token, "GET", "/api/littlebit?status=1".into(), Duration::from_secs(20)));
     }
 
     fn powerkit_run(&mut self, i: usize) {
         let Some(a) = self.powerkit.acts.get(i) else { return };
         let (id, label) = (a.id.clone(), a.label.clone());
-        let rx = hub_spawn(&self.ctx, &self.powerkit.hub, "POST", format!("/api/run/{id}"), RUN_WAIT);
+        let rx = hub_spawn(&self.ctx, &self.powerkit.hub, &self.powerkit.token, "POST", format!("/api/run/{id}"), RUN_WAIT);
         self.powerkit.run_rx = Some(rx);
         self.powerkit.running = Some((id, label, std::time::Instant::now()));
         self.powerkit.out = None;
@@ -213,6 +272,12 @@ impl HermesApp {
         egui::Frame::new().fill(card).stroke(stroke).corner_radius(14.0).inner_margin(12.0).show(ui, |ui| {
             ui.label(RichText::new("Powerkit hub").color(sub).size(14.0));
             ui.add(egui::TextEdit::singleline(&mut self.powerkit.hub).desired_width(f32::INFINITY).hint_text("http://host:8788"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.powerkit.token)
+                    .password(true)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("hub token (X-Powerkit-Token; empty if the hub has none)"),
+            );
             ui.horizontal(|ui| {
                 if ui.add_sized([110.0, 44.0], egui::Button::new("Reconnect")).clicked() {
                     refresh = true;
@@ -431,5 +496,14 @@ mod tests {
         let l = tiny_lines(&v);
         assert_eq!(l[0], "Pack p1: 87 skills, 20 examples, review: needs_review");
         assert_eq!(l[1], "Seats up: 0 of 0");
+    }
+
+    #[test]
+    fn token_env_file_parses_key() {
+        let text = "# hubs\nPOWERKIT_HUB_TOKEN=abc123\nLOBBY_HUB_TOKEN='def456'\n";
+        assert_eq!(parse_token_env(text, "POWERKIT_HUB_TOKEN").as_deref(), Some("abc123"));
+        assert_eq!(parse_token_env(text, "LOBBY_HUB_TOKEN").as_deref(), Some("def456"));
+        assert_eq!(parse_token_env(text, "OTHER"), None);
+        assert_eq!(parse_token_env("POWERKIT_HUB_TOKEN=\n", "POWERKIT_HUB_TOKEN"), None);
     }
 }

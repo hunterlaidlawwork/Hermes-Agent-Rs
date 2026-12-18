@@ -362,6 +362,9 @@ impl HermesApp {
         if self.lobby.board_url.is_empty() {
             self.lobby.board_url = default_url(&self.settings.base_url, BOARD_PORT);
         }
+        if self.lobby.hub_token.trim().is_empty() {
+            self.lobby.hub_token = powerkit::hub_token_from_env("LOBBY_HUB_TOKEN");
+        }
         self.lobby_check_hub();
     }
 
