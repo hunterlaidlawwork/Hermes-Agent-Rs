@@ -1,0 +1,435 @@
+//! Powerkit screen: one-click Powerkit actions through `powerkit-hub` (port 8788).
+//! Protocol ported from ~/Projects/powerkit-android (hub/src/main.rs + android/src/lib.rs):
+//!   GET  /health                 -> "ok"
+//!   GET  /api/actions            -> lines "id \t label \t description \t 1|0"
+//!   POST /api/run/<id>           -> text/plain output, header `X-Powerkit-Ok: 1|0`
+//!   GET  /api/littlebit?status=1 -> JSON {compounds, seats, count, up_count, errors}
+//! The hub only runs fixed argv lists of installed Rust tools, so the app never sends
+//! command text. Same route on phone and desktop: the hub runs on the PC.
+use super::*;
+
+/// Actions that write to disk or refresh state. They get a confirm step; the rest only read.
+/// Mirrors the argv in the hub (`-y` ones and `free-council daily`).
+const CHANGES: &[(&str, &str)] = &[
+    ("knowledge", "Ingests and gzips local docs and rewrites the knowledge index."),
+    ("consolidate", "Merges skill libraries and folds LESSONS.md into skill bodies."),
+    ("packs", "Builds LittleBit packs under ~/.local/share/littlebit/packs."),
+    ("sync-souls", "Rewrites profile SOUL.md files from the default SOUL (custom SOULs untouched)."),
+    ("organize-skills", "Moves skills in the shared library into category folders."),
+    ("free-council", "Refreshes the free-model list and its cache."),
+];
+
+const HUB_PORT: u16 = 8788;
+// The hub kills a command after 900 s; wait a bit longer so its answer can arrive.
+const RUN_WAIT: Duration = Duration::from_secs(930);
+
+struct Act {
+    id: String,
+    label: String,
+    desc: String,
+    avail: bool,
+}
+
+struct RunOut {
+    label: String,
+    ok: bool,
+    text: String,
+    secs: u64,
+}
+
+type HubAnswer = Receiver<Result<(bool, String), String>>;
+
+#[derive(Default)]
+pub(crate) struct State {
+    hub: String,
+    health: Option<Result<(), String>>,
+    health_rx: Option<HubAnswer>,
+    acts: Vec<Act>,
+    acts_loaded: bool,
+    acts_rx: Option<HubAnswer>,
+    tiny: Option<Result<Value, String>>,
+    tiny_rx: Option<HubAnswer>,
+    /// (action id, label, started) while a command runs on the hub.
+    running: Option<(String, String, std::time::Instant)>,
+    run_rx: Option<HubAnswer>,
+    confirm: Option<usize>,
+    out: Option<RunOut>,
+}
+
+/// Host part of the gateway address; the hub runs on the same machine.
+fn host_of(base: &str) -> String {
+    let s = base.trim();
+    let s = s.split_once("://").map_or(s, |(_, r)| r);
+    let s = s.split(['/', '?', '#']).next().unwrap_or("");
+    let s = s.rsplit_once('@').map_or(s, |(_, h)| h);
+    if let Some(rest) = s.strip_prefix('[') {
+        return rest.split(']').next().unwrap_or("").to_string();
+    }
+    s.split(':').next().unwrap_or("").to_string()
+}
+
+fn default_hub(base: &str) -> String {
+    let h = host_of(base);
+    let h = if h.is_empty() { "127.0.0.1".to_string() } else { h };
+    let h = if h.contains(':') { format!("[{h}]") } else { h };
+    format!("http://{h}:{HUB_PORT}")
+}
+
+fn parse_actions(body: &str) -> Vec<Act> {
+    body.lines()
+        .filter_map(|l| {
+            let mut p = l.split('\t');
+            let (id, label, desc, av) = (p.next()?, p.next()?, p.next()?, p.next()?);
+            if id.is_empty() {
+                return None;
+            }
+            Some(Act { id: id.into(), label: label.into(), desc: desc.into(), avail: av.trim() == "1" })
+        })
+        .collect()
+}
+
+fn change_note(id: &str) -> Option<&'static str> {
+    CHANGES.iter().find(|(i, _)| *i == id).map(|(_, n)| *n)
+}
+
+/// One call to the hub on a worker thread. Ok((header_ok, body)); `header_ok` is
+/// `X-Powerkit-Ok` for runs, and plain HTTP success for everything else.
+fn hub_spawn(ctx: &egui::Context, hub: &str, method: &'static str, path: String, wait: Duration) -> HubAnswer {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (ctx, url) = (ctx.clone(), format!("{}{path}", hub.trim().trim_end_matches('/')));
+    std::thread::spawn(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(wait))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let r = match method {
+            "POST" => agent.post(&url).send_empty(),
+            _ => agent.get(&url).call(),
+        };
+        let res = match r {
+            Err(e) => Err(format!("hub unreachable at {url}: {e}")),
+            Ok(mut resp) => {
+                let status = resp.status();
+                let hdr = resp.headers().get("X-Powerkit-Ok").and_then(|v| v.to_str().ok()).map(|v| v.trim() == "1");
+                match resp.body_mut().read_to_string() {
+                    Ok(body) if status.is_success() => Ok((hdr.unwrap_or(true), body)),
+                    Ok(body) => Err(format!("HTTP {status}: {}", body.trim())),
+                    Err(e) => Err(format!("HTTP {status}: unreadable body ({e})")),
+                }
+            }
+        };
+        let _ = tx.send(res);
+        ctx.request_repaint();
+    });
+    rx
+}
+
+impl HermesApp {
+    /// Called each time the user navigates to this screen: kick off loads here.
+    pub(crate) fn powerkit_open(&mut self) {
+        if self.powerkit.hub.trim().is_empty() {
+            self.powerkit.hub = default_hub(&self.settings.base_url);
+        }
+        self.powerkit_refresh();
+    }
+
+    fn powerkit_refresh(&mut self) {
+        let (ctx, hub) = (self.ctx.clone(), self.powerkit.hub.clone());
+        let s = &mut self.powerkit;
+        s.health = None;
+        s.health_rx = Some(hub_spawn(&ctx, &hub, "GET", "/health".into(), Duration::from_secs(5)));
+        s.acts_rx = Some(hub_spawn(&ctx, &hub, "GET", "/api/actions".into(), Duration::from_secs(15)));
+        s.tiny_rx = Some(hub_spawn(&ctx, &hub, "GET", "/api/littlebit?status=1".into(), Duration::from_secs(20)));
+    }
+
+    fn powerkit_run(&mut self, i: usize) {
+        let Some(a) = self.powerkit.acts.get(i) else { return };
+        let (id, label) = (a.id.clone(), a.label.clone());
+        let rx = hub_spawn(&self.ctx, &self.powerkit.hub, "POST", format!("/api/run/{id}"), RUN_WAIT);
+        self.powerkit.run_rx = Some(rx);
+        self.powerkit.running = Some((id, label, std::time::Instant::now()));
+        self.powerkit.out = None;
+    }
+
+    fn powerkit_poll(&mut self) {
+        let s = &mut self.powerkit;
+        if let Some(rx) = &s.health_rx {
+            if let Ok(r) = rx.try_recv() {
+                s.health_rx = None;
+                s.health = Some(r.map(|_| ()));
+            }
+        }
+        if let Some(rx) = &s.acts_rx {
+            if let Ok(r) = rx.try_recv() {
+                s.acts_rx = None;
+                match r {
+                    Ok((_, body)) => {
+                        s.acts = parse_actions(&body);
+                        s.acts_loaded = true;
+                    }
+                    Err(e) => {
+                        s.acts.clear();
+                        s.acts_loaded = false;
+                        self.status = format!("Failed: {e}");
+                    }
+                }
+            }
+        }
+        let s = &mut self.powerkit;
+        if let Some(rx) = &s.tiny_rx {
+            if let Ok(r) = rx.try_recv() {
+                s.tiny_rx = None;
+                s.tiny = Some(r.and_then(|(_, b)| serde_json::from_str::<Value>(&b).map_err(|e| format!("bad JSON from hub: {e}"))));
+            }
+        }
+        if let Some(rx) = &s.run_rx {
+            if let Ok(r) = rx.try_recv() {
+                s.run_rx = None;
+                let (label, secs) = s.running.take().map_or(("action".to_string(), 0), |(_, l, t)| (l, t.elapsed().as_secs()));
+                s.out = Some(match r {
+                    Ok((ok, text)) => RunOut { label, ok, text, secs },
+                    Err(e) => RunOut { label, ok: false, text: e, secs },
+                });
+            }
+        }
+    }
+
+    pub(crate) fn powerkit_ui(&mut self, ui: &mut egui::Ui) {
+        if self.header(ui, "Powerkit") {
+            return;
+        }
+        self.powerkit_poll();
+        self.status_line(ui);
+        let wide = self.wide;
+        let card = if wide { D_CARD } else { CARD };
+        let stroke = if wide { Stroke::new(1.0, D_BORDER) } else { Stroke::NONE };
+        let sub = if wide { D_SUB } else { MUTED };
+        let loading = self.powerkit.acts_rx.is_some() || self.powerkit.health_rx.is_some();
+        let running = self.powerkit.running.is_some();
+
+        // Hub address + status.
+        let mut refresh = false;
+        egui::Frame::new().fill(card).stroke(stroke).corner_radius(14.0).inner_margin(12.0).show(ui, |ui| {
+            ui.label(RichText::new("Powerkit hub").color(sub).size(14.0));
+            ui.add(egui::TextEdit::singleline(&mut self.powerkit.hub).desired_width(f32::INFINITY).hint_text("http://host:8788"));
+            ui.horizontal(|ui| {
+                if ui.add_sized([110.0, 44.0], egui::Button::new("Reconnect")).clicked() {
+                    refresh = true;
+                }
+                if loading {
+                    ui.spinner();
+                }
+                match &self.powerkit.health {
+                    Some(Ok(())) => ui.label(RichText::new("hub ok").color(Color32::LIGHT_GREEN)),
+                    Some(Err(_)) => ui.label(RichText::new("hub not reachable").color(Color32::LIGHT_RED)),
+                    None => ui.label(RichText::new("checking...").color(sub)),
+                };
+            });
+            if let Some(Err(e)) = &self.powerkit.health {
+                ui.add(egui::Label::new(RichText::new(e).color(Color32::LIGHT_RED).size(13.0)).wrap());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("Start it on the PC: systemctl --user start powerkit-hub  (or: powerkit-hub --bind 0.0.0.0 --port 8788). Phone: use the PC's LAN or tailnet address.")
+                            .color(sub)
+                            .size(13.0),
+                    )
+                    .wrap(),
+                );
+            }
+        });
+        if refresh {
+            self.powerkit_refresh();
+        }
+        ui.add_space(8.0);
+
+        let mut run_idx = None;
+        let mut ask_idx = None;
+        let mut cancel = false;
+        let mut copy = false;
+
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // Confirm card for actions that change the machine.
+            if let Some(i) = self.powerkit.confirm {
+                if let Some(a) = self.powerkit.acts.get(i) {
+                    egui::Frame::new().fill(card).stroke(Stroke::new(1.0, Color32::from_rgb(200, 150, 60))).corner_radius(14.0).inner_margin(12.0).show(ui, |ui| {
+                        ui.label(RichText::new(format!("Run \"{}\"?", a.label)).strong().size(17.0));
+                        ui.add(egui::Label::new(RichText::new(change_note(&a.id).unwrap_or("")).color(sub)).wrap());
+                        ui.add(egui::Label::new(RichText::new("It runs on the PC that hosts the hub and can take minutes. Output shows when it finishes.").color(sub).size(13.0)).wrap());
+                        ui.horizontal(|ui| {
+                            if ui.add_sized([120.0, 46.0], egui::Button::new("Run it")).clicked() {
+                                run_idx = Some(i);
+                            }
+                            if ui.add_sized([120.0, 46.0], egui::Button::new("Cancel")).clicked() {
+                                cancel = true;
+                            }
+                        });
+                    });
+                    ui.add_space(8.0);
+                }
+            }
+
+            ui.label(RichText::new("Actions").size(18.0).family(bold()));
+            if self.powerkit.acts.is_empty() {
+                let t = if loading { "Loading actions..." } else if self.powerkit.acts_loaded { "The hub lists no actions." } else { "No actions: hub not reachable." };
+                ui.label(RichText::new(t).color(sub));
+            }
+            for (i, a) in self.powerkit.acts.iter().enumerate() {
+                let changes = change_note(&a.id).is_some();
+                let busy_this = self.powerkit.running.as_ref().is_some_and(|r| r.0 == a.id);
+                egui::Frame::new().fill(card).stroke(stroke).corner_radius(12.0).inner_margin(10.0).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width((ui.available_width() - 100.0).max(80.0));
+                            ui.add(egui::Label::new(RichText::new(&a.label).size(16.0)).wrap());
+                            ui.add(egui::Label::new(RichText::new(&a.desc).color(sub).size(13.0)).wrap());
+                            if !a.avail {
+                                ui.label(RichText::new("not installed on the hub machine").color(Color32::LIGHT_RED).size(12.0));
+                            } else if changes {
+                                ui.label(RichText::new("changes files: asks first").color(Color32::from_rgb(200, 150, 60)).size(12.0));
+                            }
+                        });
+                        let go = ui.add_enabled_ui(a.avail && !running, |ui| ui.add_sized([88.0, 46.0], egui::Button::new(if busy_this { "Running" } else { "Run" })));
+                        if go.inner.clicked() {
+                            if changes {
+                                ask_idx = Some(i);
+                            } else {
+                                run_idx = Some(i);
+                            }
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+            }
+
+            // Live state of the running command (the hub returns output when it ends).
+            if let Some((_, label, t0)) = &self.powerkit.running {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(format!("Running \"{label}\" ... {}s (output appears when it finishes)", t0.elapsed().as_secs()));
+                });
+                ui.ctx().request_repaint_after(Duration::from_secs(1));
+            }
+
+            if let Some(o) = &self.powerkit.out {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let (t, c) = if o.ok { ("OK", Color32::LIGHT_GREEN) } else { ("FAILED", Color32::LIGHT_RED) };
+                    ui.label(RichText::new(format!("{} - {t} after {}s", o.label, o.secs)).color(c).strong());
+                    if ui.add_sized([80.0, 40.0], egui::Button::new("Copy")).clicked() {
+                        copy = true;
+                    }
+                });
+                egui::Frame::new().fill(if wide { D_BG } else { Color32::BLACK }).corner_radius(10.0).inner_margin(8.0).show(ui, |ui| {
+                    egui::ScrollArea::both().max_height(360.0).id_salt("pk_out").show(ui, |ui| {
+                        let t = if o.text.trim().is_empty() { "(no output)" } else { o.text.as_str() };
+                        ui.add(egui::Label::new(RichText::new(t).monospace().size(12.0)).extend());
+                    });
+                });
+            }
+
+            // Tiny models, from the hub's littlebit probe.
+            ui.add_space(10.0);
+            ui.label(RichText::new("Tiny models").size(18.0).family(bold()));
+            match &self.powerkit.tiny {
+                None => {
+                    ui.label(RichText::new(if self.powerkit.tiny_rx.is_some() { "Loading..." } else { "Not loaded." }).color(sub));
+                }
+                Some(Err(e)) => {
+                    ui.add(egui::Label::new(RichText::new(format!("Failed: {e}")).color(Color32::LIGHT_RED)).wrap());
+                }
+                Some(Ok(v)) => {
+                    for line in tiny_lines(v) {
+                        ui.add(egui::Label::new(RichText::new(line).color(sub).size(14.0)).wrap());
+                    }
+                }
+            }
+        });
+
+        if cancel {
+            self.powerkit.confirm = None;
+        }
+        if let Some(i) = ask_idx {
+            self.powerkit.confirm = Some(i);
+        }
+        if let Some(i) = run_idx {
+            self.powerkit.confirm = None;
+            self.powerkit_run(i);
+        }
+        if copy {
+            if let Some(o) = &self.powerkit.out {
+                ui.ctx().copy_text(o.text.clone());
+                self.status = "Copied output".into();
+            }
+        }
+    }
+}
+
+/// Plain lines for the tiny-model block, real fields only.
+fn tiny_lines(v: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    if v["littlebit"].as_bool() == Some(false) {
+        out.push("littlebit is not installed on the hub machine.".to_string());
+    }
+    let comps = v["compounds"].as_array().cloned().unwrap_or_default();
+    if comps.is_empty() {
+        out.push("No compound packs.".into());
+    }
+    for c in &comps {
+        out.push(format!(
+            "Pack {}: {} skills, {} examples, review: {}",
+            c["pack_id"].as_str().unwrap_or("?"),
+            c["skill_count"].as_u64().unwrap_or(0),
+            c["example_count"].as_u64().unwrap_or(0),
+            c["review_status"].as_str().unwrap_or("unknown")
+        ));
+    }
+    out.push(format!("Seats up: {} of {}", v["up_count"].as_u64().unwrap_or(0), v["count"].as_u64().unwrap_or(0)));
+    for e in v["errors"].as_array().cloned().unwrap_or_default() {
+        out.push(format!("Error: {}", e.as_str().unwrap_or("?")));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_hub_action_lines() {
+        let body = "knowledge\tBuild knowledge base\tIngest docs\t1\ndoctor\tDoctor\tCheck tools\t0\n\nbad line\n";
+        let a = parse_actions(body);
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[0].id, "knowledge");
+        assert!(a[0].avail);
+        assert!(!a[1].avail);
+    }
+
+    #[test]
+    fn hub_default_from_gateway_address() {
+        assert_eq!(default_hub("https://your-pc.your-tailnet.ts.net"), "http://your-pc.your-tailnet.ts.net:8788");
+        assert_eq!(default_hub("http://127.0.0.1:9120/"), "http://127.0.0.1:8788");
+        assert_eq!(default_hub("http://user@10.0.0.5:9120/x"), "http://10.0.0.5:8788");
+        assert_eq!(default_hub("http://[::1]:9120"), "http://[::1]:8788");
+        assert_eq!(default_hub(""), "http://127.0.0.1:8788");
+    }
+
+    #[test]
+    fn mutating_actions_need_confirm_and_reads_do_not() {
+        for id in ["knowledge", "consolidate", "packs", "sync-souls", "organize-skills", "free-council"] {
+            assert!(change_note(id).is_some(), "{id}");
+        }
+        for id in ["usage", "doctor", "verify-models", "tiny-status", "council-seats", "small-models-report"] {
+            assert!(change_note(id).is_none(), "{id}");
+        }
+    }
+
+    #[test]
+    fn tiny_summary_uses_real_fields() {
+        let v: Value = serde_json::json!({"littlebit":true,"compounds":[{"pack_id":"p1","skill_count":87,"example_count":20,"review_status":"needs_review"}],"count":0,"up_count":0,"errors":[]});
+        let l = tiny_lines(&v);
+        assert_eq!(l[0], "Pack p1: 87 skills, 20 examples, review: needs_review");
+        assert_eq!(l[1], "Seats up: 0 of 0");
+    }
+}
