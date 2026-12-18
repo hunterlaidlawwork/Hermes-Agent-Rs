@@ -4,8 +4,8 @@
 
 [![Rust](https://img.shields.io/badge/rust-2021-orange?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square)](#license)
-[![CI](https://img.shields.io/github/actions/workflow/status/hunterlaidlawwork/Hermes-Agent-Rs/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/actions/workflows/ci.yml)
-[![release](https://img.shields.io/github/v/release/hunterlaidlawwork/Hermes-Agent-Rs?style=flat-square&label=release)](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/Hermes-cli-rs/Hermes-Agent-Rs/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Hermes-cli-rs/Hermes-Agent-Rs/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/Hermes-cli-rs/Hermes-Agent-Rs?style=flat-square&label=release)](https://github.com/Hermes-cli-rs/Hermes-Agent-Rs/releases)
 
 Hermes in Rust: one egui/eframe codebase for the desktop app and the Android app, talking to the
 Hermes gateway over the same WebSocket JSON-RPC and REST API the official apps use.
@@ -62,19 +62,19 @@ Prebuilt binaries are attached to each tag's GitHub Release. The `v0.1.2` artifa
 
 | Platform | Architecture | Artifact |
 |---|---|---|
-| Linux | x86_64 | [`Hermes-Agent-Rs-v0.1.2-linux-x86_64.tar.gz`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-linux-x86_64.tar.gz) |
-| Linux | aarch64 | [`Hermes-Agent-Rs-v0.1.2-linux-aarch64.tar.gz`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-linux-aarch64.tar.gz) |
-| Windows | x86_64 | [`Hermes-Agent-Rs-v0.1.2-x86_64-windows.exe`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-x86_64-windows.exe) |
-| Windows | arm64 | [`Hermes-Agent-Rs-v0.1.2-aarch64-windows.exe`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-aarch64-windows.exe) |
-| macOS | arm64 | [`Hermes-Agent-Rs-v0.1.2-macos-arm64.tar.gz`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-macos-arm64.tar.gz) |
-| macOS | x86_64 | [`Hermes-Agent-Rs-v0.1.2-macos-x86_64.tar.gz`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-macos-x86_64.tar.gz) |
-| Android | arm64-v8a | [`Hermes-Agent-Rs-v0.1.2-android-arm64-v8a.apk`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-android-arm64-v8a.apk) |
-| Android | x86_64 (emulator) | [`Hermes-Agent-Rs-v0.1.2-android-x86_64.apk`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-android-x86_64.apk) |
-| Android | armeabi-v7a | [`Hermes-Agent-Rs-v0.1.2-android-armeabi-v7a.apk`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-android-armeabi-v7a.apk) |
-| iOS (experimental, unsigned) | arm64 device | [`Hermes-Agent-Rs-v0.1.2-ios-arm64-unsigned.ipa`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-ios-arm64-unsigned.ipa) |
-| iOS simulator (experimental) | arm64 simulator | [`Hermes-Agent-Rs-v0.1.2-iossim-arm64.tar.gz`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-iossim-arm64.tar.gz) |
+| Linux | x86_64 | [`Hermes-Agent-Rs-v0.1.2-linux-x86_64.tar.gz`](https://github.com/Hermes-cli-rs/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-linux-x86_64.tar.gz) |
+| Linux | aarch64 | [`Hermes-Agent-Rs-v0.1.2-linux-aarch64.tar.gz`](https://github.com/Hermes-cli-rs/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-linux-aarch64.tar.gz) |
+| Windows | x86_64 | [`Hermes-Agent-Rs-v0.1.2-x86_64-windows.exe`](https://github.com/Hermes-cli-rs/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-x86_64-windows.exe) |
+| Windows | arm64 | [`Hermes-Agent-Rs-v0.1.2-aarch64-windows.exe`](https://github.com/Hermes-cli-rs/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-aarch64-windows.exe) |
+| macOS | arm64 | [`Hermes-Agent-Rs-v0.1.2-macos-arm64.tar.gz`](https://github.com/Hermes-cli-rs/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-macos-arm64.tar.gz) |
+| macOS | x86_64 | [`Hermes-Agent-Rs-v0.1.2-macos-x86_64.tar.gz`](https://github.com/Hermes-cli-rs/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-macos-x86_64.tar.gz) |
+| Android | arm64-v8a | [`Hermes-Agent-Rs-v0.1.2-android-arm64-v8a.apk`](https://github.com/Hermes-cli-rs/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-android-arm64-v8a.apk) |
+| Android | x86_64 (emulator) | [`Hermes-Agent-Rs-v0.1.2-android-x86_64.apk`](https://github.com/Hermes-cli-rs/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-android-x86_64.apk) |
+| Android | armeabi-v7a | [`Hermes-Agent-Rs-v0.1.2-android-armeabi-v7a.apk`](https://github.com/Hermes-cli-rs/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-android-armeabi-v7a.apk) |
+| iOS (experimental, unsigned) | arm64 device | [`Hermes-Agent-Rs-v0.1.2-ios-arm64-unsigned.ipa`](https://github.com/Hermes-cli-rs/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-ios-arm64-unsigned.ipa) |
+| iOS simulator (experimental) | arm64 simulator | [`Hermes-Agent-Rs-v0.1.2-iossim-arm64.tar.gz`](https://github.com/Hermes-cli-rs/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-iossim-arm64.tar.gz) |
 
-Verify with [`SHA256SUMS.txt`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/SHA256SUMS.txt).
+Verify with [`SHA256SUMS.txt`](https://github.com/Hermes-cli-rs/Hermes-Agent-Rs/releases/download/v0.1.2/SHA256SUMS.txt).
 macOS builds are ad-hoc signed; iOS artifacts are unsigned and experimental.
 
 ## Install
@@ -82,7 +82,7 @@ macOS builds are ad-hoc signed; iOS artifacts are unsigned and experimental.
 From source:
 
 ```bash
-git clone --recursive https://github.com/hunterlaidlawwork/Hermes-Agent-Rs.git
+git clone --recursive https://github.com/Hermes-cli-rs/Hermes-Agent-Rs.git
 cd Hermes-Agent-Rs
 cargo build --release          # desktop binary: target/release/hermes-mobile-desktop
 cargo install --path . --locked --bin hermes-mobile-desktop   # optional: put it on PATH
@@ -103,20 +103,20 @@ CI (`.github/workflows/ci.yml`) runs the same tests on Linux; the Android build 
 ## Stack
 
 This app is the front end of the companion Rust stack documented in
-[hermes-stack](https://github.com/hunterlaidlawwork/hermes-stack):
+[hermes-stack](https://github.com/Hermes-cli-rs/hermes-stack):
 
 | Part | Role |
 |---|---|
-| [hermes-stack](https://github.com/hunterlaidlawwork/hermes-stack) | umbrella manifest, install order and stack contract |
-| [hermes-powerkit](https://github.com/hunterlaidlawwork/hermes-powerkit) | setup, rules, profiles and doctor |
-| [littlebit-hermes-rs](https://github.com/hunterlaidlawwork/littlebit-hermes-rs) | local skill runtime |
-| [lobby-multiplayer-rs](https://github.com/hunterlaidlawwork/lobby-multiplayer-rs), [lobby-hub-rs](https://github.com/hunterlaidlawwork/lobby-hub-rs) | multi-agent build board and group-question hub |
-| [free-council-rs](https://github.com/hunterlaidlawwork/free-council-rs) | free-model councils |
-| [hermes-tui-rs](https://github.com/hunterlaidlawwork/hermes-tui-rs) | terminal front end |
-| [researcher-loop-rs](https://github.com/hunterlaidlawwork/researcher-loop-rs) | research worker feeding LittleBit |
-| [audit-agent-rs](https://github.com/hunterlaidlawwork/audit-agent-rs) | repo and stack audit CLI |
-| [bot-avatars-rs](https://github.com/hunterlaidlawwork/bot-avatars-rs) | procedural avatar generator |
-| [powerkit-android](https://github.com/hunterlaidlawwork/powerkit-android) | one-click hub and Android app |
+| [hermes-stack](https://github.com/Hermes-cli-rs/hermes-stack) | umbrella manifest, install order and stack contract |
+| [hermes-powerkit](https://github.com/Hermes-cli-rs/hermes-powerkit) | setup, rules, profiles and doctor |
+| [littlebit-hermes-rs](https://github.com/Hermes-cli-rs/littlebit-hermes-rs) | local skill runtime |
+| [lobby-multiplayer-rs](https://github.com/Hermes-cli-rs/lobby-multiplayer-rs), [lobby-hub-rs](https://github.com/Hermes-cli-rs/lobby-hub-rs) | multi-agent build board and group-question hub |
+| [free-council-rs](https://github.com/Hermes-cli-rs/free-council-rs) | free-model councils |
+| [hermes-tui-rs](https://github.com/Hermes-cli-rs/hermes-tui-rs) | terminal front end |
+| [researcher-loop-rs](https://github.com/Hermes-cli-rs/researcher-loop-rs) | research worker feeding LittleBit |
+| [audit-agent-rs](https://github.com/Hermes-cli-rs/audit-agent-rs) | repo and stack audit CLI |
+| [bot-avatars-rs](https://github.com/Hermes-cli-rs/bot-avatars-rs) | procedural avatar generator |
+| [powerkit-android](https://github.com/Hermes-cli-rs/powerkit-android) | one-click hub and Android app |
 
 The app embeds the parts it needs from `deps/` (submodules: `bot-avatars-rs`,
 `audit-agent-rs`, `researcher-loop-rs`).

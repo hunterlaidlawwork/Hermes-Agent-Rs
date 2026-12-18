@@ -1,12 +1,12 @@
 [submodule "deps/bot-avatars-rs"]
 	path = deps/bot-avatars-rs
-	url = git@github.com:hunterlaidlawwork/bot-avatars-rs.git
+	url = git@github.com:Hermes-cli-rs/bot-avatars-rs.git
 	branch = main
 [submodule "deps/audit-agent-rs"]
 	path = deps/audit-agent-rs
-	url = git@github.com:hunterlaidlawwork/audit-agent-rs.git
+	url = git@github.com:Hermes-cli-rs/audit-agent-rs.git
 	branch = main
 [submodule "deps/researcher-loop-rs"]
 	path = deps/researcher-loop-rs
-	url = git@github.com:hunterlaidlawwork/researcher-loop-rs.git
+	url = git@github.com:Hermes-cli-rs/researcher-loop-rs.git
 	branch = main

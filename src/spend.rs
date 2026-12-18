@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 const BIN: &str = "spend";
 const PHONE_NOTE: &str =
     "Runs `spend …` on the PC through gateway cli.exec (install token-spend-rs on the host).";
-const INSTALL_HINT: &str = "install token-spend-rs: sh ~/projects/token-spend-rs/install.sh  (or curl -fsSL https://raw.githubusercontent.com/hunterlaidlawwork/token-spend-rs/main/install.sh | sh)";
+const INSTALL_HINT: &str = "install token-spend-rs: sh ~/projects/token-spend-rs/install.sh  (or curl -fsSL https://raw.githubusercontent.com/Hermes-cli-rs/token-spend-rs/main/install.sh | sh)";
 
 const S_CARD: Color32 = Color32::from_rgb(26, 23, 38);
 const S_BORDER: Color32 = Color32::from_rgb(48, 43, 68);
