@@ -2303,7 +2303,7 @@ mod tests {
 
     const WIN_NOT_READY: &str = r#"{"host":"linux x86_64","rustup":"~/.cargo/bin/rustup","rust_target":"x86_64-pc-windows-gnu","rust_target_installed":false,"mingw_gcc":null,"mingw_ld":null,"wine":null,"qemu":null,"ready":false,"notes":["install mingw: sudo apt install gcc-mingw-w64"]}"#;
 
-    const DEVICES: &str = r#"{"adb":"~/Android/Sdk/platform-tools/adb","devices":[{"serial":"R5CY425BGGX","state":"device","model":"SM_S938W","product":"pa3qcsx","device":"pa3q","transport_id":"5"}]}"#;
+    const DEVICES: &str = r#"{"adb":"~/Android/Sdk/platform-tools/adb","devices":[{"serial":"TESTDEVICE01","state":"device","model":"MODEL_X","product":"product_x","device":"device_x","transport_id":"5"}]}"#;
 
     const NDK: &str = r#"{"sdk":"/home/u/Android/Sdk","ndk":"/home/u/Android/Sdk/ndk/27.0.12077973","target":"aarch64-linux-android","api":26,"clang":"/x/clang","ar":"/x/ar","ranlib":"/x/ranlib","exports":{"ANDROID_HOME":"/home/u/Android/Sdk"}}"#;
 
@@ -2413,16 +2413,16 @@ mod tests {
             vec!["android", "logcat", "--lines", "80"]
         );
         assert_eq!(
-            android_logcat_argv("R5CY"),
-            vec!["android", "logcat", "--lines", "80", "--serial", "R5CY"]
+            android_logcat_argv("DEV1"),
+            vec!["android", "logcat", "--lines", "80", "--serial", "DEV1"]
         );
         assert_eq!(
             android_shot_argv("/tmp/s.png", ""),
             vec!["android", "shot", "--out", "/tmp/s.png"]
         );
         assert_eq!(
-            android_shot_argv("/tmp/s.png", "R5CY"),
-            vec!["android", "shot", "--out", "/tmp/s.png", "--serial", "R5CY"]
+            android_shot_argv("/tmp/s.png", "DEV1"),
+            vec!["android", "shot", "--out", "/tmp/s.png", "--serial", "DEV1"]
         );
         assert_eq!(apple_check_argv(), vec!["apple", "check", "--json"]);
         assert_eq!(

@@ -2153,9 +2153,9 @@ mod tests {
     fn parse_profiles_reads_real_shape() {
         let v = json!({"profiles": [
             {"name": "default", "display_name": "", "description": "", "model": "deepseek/deepseek-v4.1-flash-1214",
-             "provider": "openrouter", "skill_count": 0, "is_default": true, "path": "/home/hunter/.hermes"},
+             "provider": "openrouter", "skill_count": 0, "is_default": true, "path": "/home/user/.hermes"},
             {"name": "writer", "display_name": "Novelist", "description": "Writes copy", "model": "", "provider": "",
-             "skill_count": 12, "is_default": false, "path": "/home/hunter/.hermes/profiles/writer"}
+             "skill_count": 12, "is_default": false, "path": "/home/user/.hermes/profiles/writer"}
         ]});
         let rows = parse_profiles(&v);
         assert_eq!(rows.len(), 2);
@@ -2172,7 +2172,7 @@ mod tests {
     #[test]
     fn parse_describe_defaults_and_sections() {
         let v = json!({
-            "name": "eni", "description": "desc", "soul": "You are ENI",
+            "name": "alpha", "description": "desc", "soul": "You are Alpha",
             "model": {"provider": "openrouter", "default": "deepseek/x"},
             "skills": [{"name": "a", "enabled": true}, {"name": "b", "enabled": false}, {"name": "c"}],
             "toolsets": [{"name": "web", "label": "Web", "description": "x", "tool_count": 3, "enabled": true},
@@ -2180,7 +2180,7 @@ mod tests {
             "mcp_servers": [{"name": "context7", "enabled": true, "transport": "http"}]
         });
         let d = parse_describe(&v);
-        assert_eq!(d.soul, "You are ENI");
+        assert_eq!(d.soul, "You are Alpha");
         assert_eq!(d.description, "desc");
         assert_eq!(
             (d.provider.as_str(), d.model.as_str()),
@@ -2200,9 +2200,9 @@ mod tests {
 
     #[test]
     fn parse_totals_maps_profiles_to_chat_counts() {
-        let m = parse_totals(&json!({"profile_totals": {"default": 46, "eni": 1, "writer": 0}}));
+        let m = parse_totals(&json!({"profile_totals": {"default": 46, "alpha": 1, "writer": 0}}));
         assert_eq!(m.get("default"), Some(&46));
-        assert_eq!(m.get("eni"), Some(&1));
+        assert_eq!(m.get("alpha"), Some(&1));
         assert_eq!(m.get("writer"), Some(&0));
         assert!(parse_totals(&json!({})).is_empty());
     }
@@ -2223,8 +2223,8 @@ mod tests {
     #[test]
     fn rename_rules_allow_unicode_only_for_default() {
         assert_eq!(
-            validate_rename("default", true, "  My ENI ⚡ "),
-            Ok("My ENI ⚡".into())
+            validate_rename("default", true, "  My Alpha ⚡ "),
+            Ok("My Alpha ⚡".into())
         );
         assert_eq!(
             validate_rename("writer", false, "author"),
@@ -2235,12 +2235,12 @@ mod tests {
         assert!(validate_rename("writer", false, "   ").is_err());
         assert!(can_delete("default").is_err());
         assert!(can_delete("DEFAULT").is_err());
-        assert!(can_delete("eni").is_ok());
+        assert!(can_delete("alpha").is_ok());
     }
 
     #[test]
     fn url_seg_escapes_like_encode_uri_component() {
-        assert_eq!(url_seg("eni"), "eni");
+        assert_eq!(url_seg("alpha"), "alpha");
         assert_eq!(url_seg("a b/c"), "a%20b%2Fc");
     }
 
@@ -2277,33 +2277,33 @@ mod tests {
     fn configure_payload_is_dirty_sections_only() {
         let (loaded, edit) = base();
         assert!(
-            build_configure("eni", &loaded, &edit).is_none(),
+            build_configure("alpha", &loaded, &edit).is_none(),
             "no change => no call"
         );
 
         let mut e = edit.clone();
         e.soul = "new soul".into();
-        let p = build_configure("eni", &loaded, &e).unwrap();
-        assert_eq!(p, json!({"name": "eni", "soul": "new soul"}));
+        let p = build_configure("alpha", &loaded, &e).unwrap();
+        assert_eq!(p, json!({"name": "alpha", "soul": "new soul"}));
 
         let mut e = edit.clone();
         e.description = "  new desc  ".into();
-        let p = build_configure("eni", &loaded, &e).unwrap();
-        assert_eq!(p, json!({"name": "eni", "description": "new desc"}));
+        let p = build_configure("alpha", &loaded, &e).unwrap();
+        assert_eq!(p, json!({"name": "alpha", "description": "new desc"}));
 
         let mut e = edit.clone();
         e.model = "m2".into();
-        let p = build_configure("eni", &loaded, &e).unwrap();
+        let p = build_configure("alpha", &loaded, &e).unwrap();
         assert_eq!(
             p,
-            json!({"name": "eni", "model": "m2", "provider": "openrouter"})
+            json!({"name": "alpha", "model": "m2", "provider": "openrouter"})
         );
 
         // Clearing model+provider sends no model key (RPC cannot unset a pin).
         let mut e = edit.clone();
         e.model.clear();
         e.provider.clear();
-        assert!(build_configure("eni", &loaded, &e).is_none());
+        assert!(build_configure("alpha", &loaded, &e).is_none());
     }
 
     #[test]
@@ -2312,30 +2312,30 @@ mod tests {
 
         let mut e = edit.clone();
         e.skills[1].1 = false;
-        let p = build_configure("eni", &loaded, &e).unwrap();
-        assert_eq!(p, json!({"name": "eni", "disabled_skills": ["b"]}));
+        let p = build_configure("alpha", &loaded, &e).unwrap();
+        assert_eq!(p, json!({"name": "alpha", "disabled_skills": ["b"]}));
         assert!(!describe_dirty(&edit, &edit));
 
         // All toolsets on clears the pin ([]) like the desktop editor.
         let mut e = edit.clone();
         e.toolsets[1].enabled = true;
-        let p = build_configure("eni", &loaded, &e).unwrap();
-        assert_eq!(p, json!({"name": "eni", "enabled_toolsets": []}));
+        let p = build_configure("alpha", &loaded, &e).unwrap();
+        assert_eq!(p, json!({"name": "alpha", "enabled_toolsets": []}));
 
         // Partial selection pins the enabled names.
         let mut e = edit.clone();
         e.toolsets[0].enabled = false;
         e.toolsets[1].enabled = true;
-        let p = build_configure("eni", &loaded, &e).unwrap();
-        assert_eq!(p, json!({"name": "eni", "enabled_toolsets": ["code"]}));
+        let p = build_configure("alpha", &loaded, &e).unwrap();
+        assert_eq!(p, json!({"name": "alpha", "enabled_toolsets": ["code"]}));
 
         // MCP sends the enabled server names only.
         let mut e = edit.clone();
         e.mcp[1].2 = true;
-        let p = build_configure("eni", &loaded, &e).unwrap();
+        let p = build_configure("alpha", &loaded, &e).unwrap();
         assert_eq!(
             p,
-            json!({"name": "eni", "enabled_mcp_servers": ["context7", "local"]})
+            json!({"name": "alpha", "enabled_mcp_servers": ["context7", "local"]})
         );
     }
 

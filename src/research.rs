@@ -792,7 +792,8 @@ mod tests {
     /// End to end against the crate's own recorded fixtures: no network, writes to a temp dir.
     #[test]
     fn offline_run_writes_digest_notes_and_dataset() {
-        let fx = PathBuf::from("/home/hunter/Projects/researcher-loop-rs/tests/fixtures");
+        let fx = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+            .join("Projects/researcher-loop-rs/tests/fixtures");
         if !fx.is_dir() {
             return;
         }

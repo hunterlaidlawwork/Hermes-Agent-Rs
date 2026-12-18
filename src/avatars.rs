@@ -1,4 +1,4 @@
-//! Ink-style agent avatars from Hunter's `bot-avatars-rs` crate (path dependency).
+//! Ink-style agent avatars from the `bot-avatars-rs` crate crate (path dependency).
 //! The generator is deterministic: the same agent name always draws the same portrait.
 //! Textures are cached process-wide by (seed, px) so a repaint never re-renders.
 use std::collections::HashMap;
@@ -84,8 +84,8 @@ mod tests {
 
     #[test]
     fn png_is_deterministic_per_seed() {
-        let a = png("eni", 64).expect("render eni");
-        let b = png("eni", 64).expect("render eni again");
+        let a = png("alpha", 64).expect("render alpha");
+        let b = png("alpha", 64).expect("render alpha again");
         assert_eq!(a, b, "same seed must produce the same PNG");
         assert_eq!(bot_avatars::hermes::validate_png(&a), Ok((64, 64)));
         let c = png("writer", 64).expect("render writer");
@@ -106,8 +106,8 @@ mod tests {
     #[test]
     fn texture_is_cached_and_reusable() {
         let ctx = egui::Context::default();
-        let a = texture(&ctx, "eni", 64).expect("ink avatar texture");
-        let b = texture(&ctx, "ENI", 64).expect("seeded cache hit");
+        let a = texture(&ctx, "alpha", 64).expect("ink avatar texture");
+        let b = texture(&ctx, "ALPHA", 64).expect("seeded cache hit");
         assert_eq!(a.id(), b.id(), "same seed reuses the cached texture");
         assert_eq!(a.resolution_vec2(), egui::vec2(64.0, 64.0));
         assert!(

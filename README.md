@@ -15,7 +15,7 @@ Hermes gateway over the same WebSocket JSON-RPC and REST API the official apps u
 - **Parity with the official Hermes apps** — chats, agents, market (skills / plugins / connectors /
   messaging / toolsets), library, routines, inbox, settings, kanban, files, terminal, voice —
   screen by screen against the official desktop source and the unpacked official phone APK.
-- **Hunter's stack built in**: powerkit, free-council, lobby (hub + multiplayer), researcher-loop,
+- **Companion Rust stack built in**: powerkit, free-council, lobby (hub + multiplayer), researcher-loop,
   audit-agent, littlebit, hermes-tui, bot-avatars, stack hub.
 
 ## Build

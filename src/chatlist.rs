@@ -1151,12 +1151,12 @@ mod tests {
     fn rest_rows_carry_profile_and_last_active() {
         // Shape measured from GET /api/profiles/sessions on the live gateway.
         let v = json!({"sessions": [
-            {"id": "local-934a", "title": null, "preview": "Reply with only the word pong", "profile": "eni", "last_active": 1797612622.9, "message_count": 2},
+            {"id": "local-934a", "title": null, "preview": "Reply with only the word pong", "profile": "alpha", "last_active": 1797612622.9, "message_count": 2},
             {"id": "local-6483", "title": "Write two-line Rust hello world", "preview": "hi", "profile_name": "default", "last_activity_at": 1797612670.3, "message_count": 6}
         ]});
         let rows = parse_rows(&v["sessions"]);
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].profile, "eni");
+        assert_eq!(rows[0].profile, "alpha");
         assert_eq!(rows[0].title, "");
         assert_eq!(rows[0].last_active, 1797612622.9);
         assert_eq!(rows[0].count, 2);
@@ -1202,22 +1202,22 @@ mod tests {
         let v = json!({"results": [
             {"session_id": "local-e18a", "title": "Write two-line Rust hello world", "preview": "Write a two line Rust hello world", "snippet": "...>>>hermes<<<-powerkit verify-models...", "profile": "default", "last_active": 1797609316.9},
             {"session_id": "local-e18a", "title": "Write two-line Rust hello world", "preview": "", "snippet": "second match", "profile": "default", "last_active": 1797609316.9},
-            {"id": "local-b", "title": "", "preview": "no sid field uses id", "snippet": "s", "profile": "eni", "last_active": 1797600000.0}
+            {"id": "local-b", "title": "", "preview": "no sid field uses id", "snippet": "s", "profile": "alpha", "last_active": 1797600000.0}
         ]});
         let hits = parse_hits(&v);
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].sid, "local-e18a");
         assert!(hits[0].snippet.contains("hermes"));
         assert_eq!(hits[1].sid, "local-b");
-        assert_eq!(hits[1].profile, "eni");
+        assert_eq!(hits[1].profile, "alpha");
     }
 
     #[test]
     fn counts_come_from_profile_totals() {
-        let v = json!({"sessions": [], "profile_totals": {"default": 12, "eni": 3}, "total": 15});
+        let v = json!({"sessions": [], "profile_totals": {"default": 12, "alpha": 3}, "total": 15});
         let c = parse_counts(&v);
         assert_eq!(c.get("default"), Some(&12));
-        assert_eq!(c.get("eni"), Some(&3));
+        assert_eq!(c.get("alpha"), Some(&3));
         assert!(parse_counts(&json!({})).is_empty());
     }
 
@@ -1237,7 +1237,7 @@ mod tests {
                 title: "".into(),
                 preview: "Pong reply".into(),
                 count: 1,
-                profile: "eni".into(),
+                profile: "alpha".into(),
                 last_active: 2.0,
             },
         ];

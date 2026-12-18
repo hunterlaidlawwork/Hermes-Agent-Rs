@@ -8,20 +8,20 @@ maintainer — none of this would exist without you.
 | Repo | What we use from it | Thanks |
 |---|---|---|
 | [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) | The Hermes gateway, its JSON-RPC/REST protocol, and the official desktop/phone apps used as the parity reference | Thank you to Nous Research and every Hermes contributor |
-| [hunterlaidlawwork/hermes-stack](https://github.com/hunterlaidlawwork/hermes-stack) | The umbrella manifest, install order and stack contract | Thank you, Hunter |
-| [hunterlaidlawwork/hermes-powerkit](https://github.com/hunterlaidlawwork/hermes-powerkit) | Powerkit actions, the compressed knowledge base, rules and SOUL tooling | Thank you, Hunter |
-| [hunterlaidlawwork/free-council-rs](https://github.com/hunterlaidlawwork/free-council-rs) | Free-model council: model list, keys, answers and synthesis | Thank you, Hunter |
-| [hunterlaidlawwork/lobby-hub-rs](https://github.com/hunterlaidlawwork/lobby-hub-rs) | Group-question HTTP hub (`:8790`) | Thank you, Hunter |
-| [hunterlaidlawwork/lobby-multiplayer-rs](https://github.com/hunterlaidlawwork/lobby-multiplayer-rs) | Multi-agent board, claims and group router | Thank you, Hunter |
-| [hunterlaidlawwork/researcher-loop-rs](https://github.com/hunterlaidlawwork/researcher-loop-rs) | `research-worker` crate: research loops, sources, notes, datasets | Thank you, Hunter |
-| [hunterlaidlawwork/audit-agent-rs](https://github.com/hunterlaidlawwork/audit-agent-rs) | Repo and stack audit CLI and findings format | Thank you, Hunter |
-| [hunterlaidlawwork/littlebit-hermes-rs](https://github.com/hunterlaidlawwork/littlebit-hermes-rs) | Local skill runtime and tiny-model packs | Thank you, Hunter |
-| [hunterlaidlawwork/bot-avatars-rs](https://github.com/hunterlaidlawwork/bot-avatars-rs) | Procedural ink avatar generator | Thank you, Hunter |
-| [hunterlaidlawwork/hermes-tui-rs](https://github.com/hunterlaidlawwork/hermes-tui-rs) | Terminal front-end and streaming chat model | Thank you, Hunter |
-| [hunterlaidlawwork/powerkit-android](https://github.com/hunterlaidlawwork/powerkit-android) | One-click Powerkit hub (`:8788`) and Android app | Thank you, Hunter |
-| [hunterlaidlawwork/host-exec-rs](https://github.com/hunterlaidlawwork/host-exec-rs) | Host Exec screen: token-gated loopback host-command bridge (`host-exec status|policy|receipts|call`) | Thank you, Hunter |
-| [hunterlaidlawwork/claude-ref-rs](https://github.com/hunterlaidlawwork/claude-ref-rs) | Claude Ref screen: clean-room Claude Code config inspector and importer/exporter | Thank you, Hunter |
-| [hunterlaidlawwork/platform-dev-rs](https://github.com/hunterlaidlawwork/platform-dev-rs) | Platform Dev screen: multi-platform dev and emulation CLI | Thank you, Hunter |
+| [hunterlaidlawwork/hermes-stack](https://github.com/hunterlaidlawwork/hermes-stack) | The umbrella manifest, install order and stack contract | Thank you to the maintainer |
+| [hunterlaidlawwork/hermes-powerkit](https://github.com/hunterlaidlawwork/hermes-powerkit) | Powerkit actions, the compressed knowledge base, rules and SOUL tooling | Thank you to the maintainer |
+| [hunterlaidlawwork/free-council-rs](https://github.com/hunterlaidlawwork/free-council-rs) | Free-model council: model list, keys, answers and synthesis | Thank you to the maintainer |
+| [hunterlaidlawwork/lobby-hub-rs](https://github.com/hunterlaidlawwork/lobby-hub-rs) | Group-question HTTP hub (`:8790`) | Thank you to the maintainer |
+| [hunterlaidlawwork/lobby-multiplayer-rs](https://github.com/hunterlaidlawwork/lobby-multiplayer-rs) | Multi-agent board, claims and group router | Thank you to the maintainer |
+| [hunterlaidlawwork/researcher-loop-rs](https://github.com/hunterlaidlawwork/researcher-loop-rs) | `research-worker` crate: research loops, sources, notes, datasets | Thank you to the maintainer |
+| [hunterlaidlawwork/audit-agent-rs](https://github.com/hunterlaidlawwork/audit-agent-rs) | Repo and stack audit CLI and findings format | Thank you to the maintainer |
+| [hunterlaidlawwork/littlebit-hermes-rs](https://github.com/hunterlaidlawwork/littlebit-hermes-rs) | Local skill runtime and tiny-model packs | Thank you to the maintainer |
+| [hunterlaidlawwork/bot-avatars-rs](https://github.com/hunterlaidlawwork/bot-avatars-rs) | Procedural ink avatar generator | Thank you to the maintainer |
+| [hunterlaidlawwork/hermes-tui-rs](https://github.com/hunterlaidlawwork/hermes-tui-rs) | Terminal front-end and streaming chat model | Thank you to the maintainer |
+| [hunterlaidlawwork/powerkit-android](https://github.com/hunterlaidlawwork/powerkit-android) | One-click Powerkit hub (`:8788`) and Android app | Thank you to the maintainer |
+| [hunterlaidlawwork/host-exec-rs](https://github.com/hunterlaidlawwork/host-exec-rs) | Host Exec screen: token-gated loopback host-command bridge (`host-exec status|policy|receipts|call`) | Thank you to the maintainer |
+| [hunterlaidlawwork/claude-ref-rs](https://github.com/hunterlaidlawwork/claude-ref-rs) | Claude Ref screen: clean-room Claude Code config inspector and importer/exporter | Thank you to the maintainer |
+| [hunterlaidlawwork/platform-dev-rs](https://github.com/hunterlaidlawwork/platform-dev-rs) | Platform Dev screen: multi-platform dev and emulation CLI | Thank you to the maintainer |
 | [rtk-ai/rtk](https://github.com/rtk-ai/rtk) | Command-output proxy (`rtk`, Apache-2.0, pinned release v0.49.0) that compresses terminal output before it reaches the model | Thank you to the RTK project and contributors |
 | [kerrz2020/hermes-rtk-rewrite](https://github.com/kerrz2020/hermes-rtk-rewrite) | Community Hermes plugin (Apache-2.0) whose fail-open `pre_tool_call` hook rewrites terminal commands through `rtk rewrite`; mirrors RTK's own `hooks/hermes/rtk-rewrite`; not affiliated with rtk-ai | Thank you to kerrz2020 and contributors |
 
@@ -50,8 +50,8 @@ maintainer — none of this would exist without you.
 ## AI assistance
 
 **AI-assisted:** Anthropic Claude via the Claude Code CLI (`claude -p`), OpenAI Codex CLI (`codex exec`), and
-DeepSeek (`deepseek/deepseek-v4.1-flash-1214` via OpenRouter) for delegated parts — run under the ENI/Hermes
-Agent profile and Hermes Powerkit tooling. Thank you to Anthropic, OpenAI, DeepSeek and Nous Research.
+DeepSeek (`deepseek/deepseek-v4.1-flash-1214` via OpenRouter) for delegated parts — run with Hermes Powerkit
+tooling. Thank you to Anthropic, OpenAI, DeepSeek and Nous Research.
 
 People and roles: [CONTRIBUTORS.md](CONTRIBUTORS.md).
 

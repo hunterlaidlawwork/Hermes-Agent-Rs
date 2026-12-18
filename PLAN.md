@@ -7,12 +7,12 @@ plugins plus a strong default set of skills.
 Status key: [x] done and verified · [~] started · [ ] not started
 
 ## 0. Gateway health (everything depends on this)
-- [x] `runtime_draining`: the `eni` profile was deleted while the gateway was running (by `hermes-final.service`). Recreated it, restored its SOUL, restarted the gateway, disabled the timer.
+- [x] `runtime_draining`: a local profile was deleted while the gateway was running (by `hermes-final.service`). Recreated it, restored its SOUL, restarted the gateway, disabled the timer.
 - [x] Deployment session token for native clients: `~/.hermes/webapp/deployment-token` (0600) plus the systemd drop-in `session-token.conf`. The `/api/ws` login works (Rust probe connects).
 - [ ] Chat is very slow or hangs. Thread dumps show turns stuck in `skill_utils.provably_same_skill` while the skill catalog is built (`~/.agents/skills` has 1878 `SKILL.md` files, across 18 profiles). Measure it, then fix: dedupe skills, or cache the catalog.
-- [ ] 64 `stored identity mismatch` orphan sessions from the old `eni`. Archive them so recovery stops retrying.
+- [ ] 64 `stored identity mismatch` orphan sessions from the removed local profile. Archive them so recovery stops retrying.
 - [ ] Paid fallback lane engaged (OpenRouter deepseek). Confirm the free providers work, or turn the paid fallback off.
-- [ ] `eni` has no skills. Install a starter set into it.
+- [ ] The recreated local profile has no skills. Install a starter set into it.
 
 ## 1. Shared Rust core (`hermes-mobile` crate, will be renamed `hermes-rs`)
 - [x] JSON-RPC over WebSocket client (`src/rpc.rs`): connect, call/response, events, server requests.
@@ -29,7 +29,7 @@ Status key: [x] done and verified · [~] started · [ ] not started
 - [ ] Remote access via `tailscale serve --bg 9120` (never funnel).
 - [ ] Screens that match the official app: chats, bot directory, chat, settings, share target.
 - [ ] Notifications. The official push goes through Nous servers and can't be reused, so use a local poller or ntfy.
-- [ ] Release signing keystore. Install with adb and test on R5CY425BGGX.
+- [ ] Release signing keystore. Install with adb and test on an arm64 device.
 
 ## 3. Desktop app (same crate, egui)
 - [ ] Feature parity with the Electron desktop: chat, sessions, profiles, kanban, bots, radio, plugins, settings.
@@ -38,7 +38,7 @@ Status key: [x] done and verified · [~] started · [ ] not started
 - Rewriting the Python gateway and agent in Rust is a separate, much larger project. Do it only after the clients ship.
 
 ## 4. Your own version: all plugins
-Repos at github.com/hunterlaidlawwork. Only `free-council`, `lobby` and `powerkit` are installed now.
+Stack repos are public on GitHub. Only `free-council`, `lobby` and `powerkit` are installed now.
 - [ ] Clone `hermes-stack` (the umbrella repo) and read `stack.json`.
 - [ ] Install and verify each part: lobby-multiplayer(-rs), lobby-hub-rs, free-council-rs, hermes-powerkit, powerkit-android, audit-agent-rs, hermes-tui-rs, littlebit-hermes(-rs), bot-avatars-rs, researcher-loop-rs.
 - [ ] Expose each plugin in the Rust desktop and phone apps.
@@ -58,14 +58,14 @@ Repos at github.com/hunterlaidlawwork. Only `free-council`, `lobby` and `powerki
 - [ ] Phone: install, pair over Tailscale, chat, approvals, file browser.
 - [ ] Record each lesson learned in `~/.agents/skills/<name>/LESSONS.md`.
 
-## Open questions for Hunter
+## Open questions
 - Where is the 71-rule SOUL file?
-- Rename the crate to `hermes-rs` and give it its own GitHub repo under hunterlaidlawwork?
+- Rename the crate to `hermes-rs` and give it its own GitHub repo?
 
-## Product definition (LO, 2026-12-18)
+## Product definition (2026-12-18)
 
 Original Hermes, rebuilt in Rust + egui for phone and desktop, with everything from
-github.com/hunterlaidlawwork baked in. Ghidra is the tool for taking the official apps apart.
+the companion Rust stack baked in. Ghidra is the tool for taking the official apps apart.
 
 Official phone app (ai.nousresearch.hermes.mobile), measured from the installed APK in `re/official-apk/`:
 native Kotlin/Compose; Lora serif UI font; screens: agents with nested sessions, chat, Kanban,

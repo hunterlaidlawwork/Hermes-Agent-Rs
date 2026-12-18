@@ -825,14 +825,14 @@ mod tests {
         "claude": {
             "root": "~/.claude",
             "present": true,
-            "settings": {"present": true, "valid": true, "model": "opus", "output_style": "ENI", "default_mode": "", "hook_events": ["PostToolUse"], "enabled_plugins": ["a@b"]},
+            "settings": {"present": true, "valid": true, "model": "opus", "output_style": "Terse", "default_mode": "", "hook_events": ["PostToolUse"], "enabled_plugins": ["a@b"]},
             "claude_md": [{"path": "~/.claude/CLAUDE.md", "bytes": 40, "lines": 2}],
             "commands": [{"name": "repo", "path": "~/.claude/commands/repo.md", "description": "Open repo"}],
             "agents": [{"name": "reviewer", "path": "~/.claude/agents/reviewer.md", "description": "Review"}],
             "skills": [{"name": "review", "path": "~/.claude/skills/review/SKILL.md", "description": "Review a diff"}],
             "hooks": [{"event": "PostToolUse", "matcher": "Bash", "kind": "command"}],
             "hooks_dir": ["post.cjs"],
-            "output_styles": [{"name": "ENI", "path": "~/.claude/output-styles/ENI.md", "description": "terse"}]
+            "output_styles": [{"name": "Terse", "path": "~/.claude/output-styles/Terse.md", "description": "terse"}]
         },
         "hermes": {
             "root": "~/.hermes", "present": true,
@@ -895,7 +895,7 @@ mod tests {
         assert_eq!(inv["summary"]["claude_commands"], 1);
         assert_eq!(item_names(inv, "commands"), vec!["repo"]);
         assert_eq!(item_names(inv, "agents"), vec!["reviewer"]);
-        assert_eq!(item_names(inv, "output_styles"), vec!["ENI"]);
+        assert_eq!(item_names(inv, "output_styles"), vec!["Terse"]);
         assert!(valid_settings(inv));
 
         apply_result(&mut s, Want::Doctor, 0, DOCTOR, "");

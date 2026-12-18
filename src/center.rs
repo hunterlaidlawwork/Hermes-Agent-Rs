@@ -1859,7 +1859,7 @@ fn ct_preview_ui(
         egui::Frame::new().fill(p.bg).corner_radius(8).inner_margin(8).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let note = if !pv.already.is_empty() {
-                format!("Already imported as {} — opening continues that snapshot; the source file is left untouched.", pv.already)
+                format!("Already imported as {} — opalphang continues that snapshot; the source file is left untouched.", pv.already)
             } else {
                 "Copies this conversation into Hermes. The source tool's history is left untouched.".to_string()
             };
@@ -4093,8 +4093,8 @@ mod tests {
     #[test]
     fn foreign_list_and_preview() {
         // measured live: session.foreign.list {"source":null,"offset":0,"limit":5}
-        let v = json!({"host": "hunter", "next_offset": 5, "unreadable": 1, "sessions": [
-            {"cwd": "/home/hunter/.config/Claude/scratch", "excerpt": "(imported conversation begins with an assistant reply)", "id": "ed9b55fe", "label": "Claude Code", "mtime": 1797612884.9428537, "source": "claude", "title": "Yes, restart", "turn_count": 39},
+        let v = json!({"host": "dev", "next_offset": 5, "unreadable": 1, "sessions": [
+            {"cwd": "/home/user/.config/Claude/scratch", "excerpt": "(imported conversation begins with an assistant reply)", "id": "ed9b55fe", "label": "Claude Code", "mtime": 1797612884.9428537, "source": "claude", "title": "Yes, restart", "turn_count": 39},
             {"cwd": null, "excerpt": "hi", "id": "81c4bb9e", "label": "Codex CLI", "mtime": 1797611127.211, "source": "codex", "title": "", "turn_count": 2},
             {"title": "no id"}
         ]});
@@ -4103,14 +4103,14 @@ mod tests {
         assert_eq!(rows[0].id, "ed9b55fe");
         assert_eq!(rows[0].label, "Claude Code");
         assert_eq!(rows[0].turns, 39);
-        assert_eq!(rows[0].cwd, "/home/hunter/.config/Claude/scratch");
+        assert_eq!(rows[0].cwd, "/home/user/.config/Claude/scratch");
         assert_eq!(rows[1].cwd, "");
         assert_eq!(rows[1].title, "Untitled");
         assert_eq!(ct_day(rows[0].mtime), "2026-12-18");
 
         // measured live: session.foreign.preview {"id":"81c4..."}
         let p = ct_parse_preview(&json!({
-            "already_imported": null, "cwd": "/home/hunter/Desktop/x",
+            "already_imported": null, "cwd": "/home/user/Desktop/x",
             "messages": [{"content": "(imported conversation begins with an assistant reply)", "role": "user"}, {"content": "[ran tool: Bash]", "role": "assistant"}],
             "total": 2, "truncated": false
         }));
@@ -4119,7 +4119,7 @@ mod tests {
         assert_eq!(p.total, 2);
         assert!(!p.truncated);
         assert!(p.already.is_empty());
-        assert_eq!(p.cwd, "/home/hunter/Desktop/x");
+        assert_eq!(p.cwd, "/home/user/Desktop/x");
         let already =
             ct_parse_preview(&json!({"already_imported": "sess-1", "messages": [], "total": 0}));
         assert_eq!(already.already, "sess-1");
@@ -4188,8 +4188,8 @@ mod tests {
                 description: "Main agent".into(),
             },
             AgentRow {
-                name: "eni".into(),
-                display: "Eni".into(),
+                name: "alpha".into(),
+                display: "Alpha".into(),
                 model: String::new(),
                 provider: String::new(),
                 skill_count: 0,
@@ -4209,7 +4209,7 @@ mod tests {
         assert_eq!(g.nodes[2].kind, Kind::Agent);
         assert_eq!(g.nodes[2].label, "default");
         assert_eq!(g.nodes[2].sub, "deepseek/v4 · openrouter");
-        assert_eq!(g.nodes[3].label, "Eni");
+        assert_eq!(g.nodes[3].label, "Alpha");
         assert_eq!(g.nodes[3].sub, "");
         assert_eq!(g.edges, vec![(1, 0)]); // ghost edge dropped
         assert_eq!(g.clusters.len(), 2);

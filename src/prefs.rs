@@ -2751,13 +2751,13 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn model_options_lists_every_provider_including_cli_and_sable() {
+    fn model_options_lists_every_provider_including_cli_and_acme() {
         let sample = json!({
             "model": "deepseek/deepseek-v4.1-flash-1214",
             "provider": "openrouter",
             "providers": [
                 {"slug": "openrouter", "name": "OpenRouter", "models": ["anthropic/claude-sonnet-5.5", "openai/gpt-6.3-astra"], "total_models": 45, "authenticated": true, "is_current": true, "auth_type": "api_key"},
-                {"slug": "sable", "name": "Sable", "models": [], "total_models": 0, "authenticated": false, "is_current": false, "auth_type": "api_key", "warning": "paste SABLE_API_KEY to activate"},
+                {"slug": "acme", "name": "Acme", "models": [], "total_models": 0, "authenticated": false, "is_current": false, "auth_type": "api_key", "warning": "paste ACME_API_KEY to activate"},
                 {"slug": "claude-code-cli", "name": "Claude Code CLI", "models": ["sonnet", "opus", "haiku", "fable", "default"], "total_models": 5, "authenticated": true, "is_current": false, "auth_type": "external_process"},
                 {"slug": "codex-cli", "name": "Codex CLI", "models": ["gpt-5.4"], "total_models": 10, "authenticated": true, "is_current": false, "auth_type": "external_process"},
                 {"slug": "opencode-cli", "name": "OpenCode CLI", "models": ["opencode/big-pickle"], "total_models": 348, "authenticated": true, "is_current": false, "auth_type": "external_process"}
@@ -2774,17 +2774,17 @@ mod tests {
         let slugs: Vec<&str> = providers.iter().map(|p| p.slug.as_str()).collect();
         for want in [
             "openrouter",
-            "sable",
+            "acme",
             "claude-code-cli",
             "codex-cli",
             "opencode-cli",
         ] {
             assert!(slugs.contains(&want), "missing provider {want}");
         }
-        let sable = providers.iter().find(|p| p.slug == "sable").unwrap();
-        assert!(sable.models.is_empty());
-        assert!(!sable.authenticated);
-        assert_eq!(sable.warning, "paste SABLE_API_KEY to activate");
+        let acme = providers.iter().find(|p| p.slug == "acme").unwrap();
+        assert!(acme.models.is_empty());
+        assert!(!acme.authenticated);
+        assert_eq!(acme.warning, "paste ACME_API_KEY to activate");
         let oc = providers.iter().find(|p| p.slug == "opencode-cli").unwrap();
         assert!(oc.cli);
         assert_eq!(oc.total, 348);

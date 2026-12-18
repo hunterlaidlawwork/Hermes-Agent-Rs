@@ -10,7 +10,7 @@ Android arm64-v8a artifacts are built and published by the tag-triggered release
 - **Android APK** (arm64-v8a, API 26+): the same codebase with the native Android activity backend.
 - Screens: chats, agents, market (skills/plugins/connectors/messaging/toolsets), library, routines,
   inbox, settings, kanban, files, terminal, voice.
-- Hunter's stack built in: powerkit, free-council, lobby, researcher-loop, audit-agent, littlebit,
+- Companion Rust stack built in: powerkit, free-council, lobby, researcher-loop, audit-agent, littlebit,
   hermes-tui, bot-avatars, stack hub.
 - Gateway token and provider keys in the OS keychain with a 0600 file fallback.
 

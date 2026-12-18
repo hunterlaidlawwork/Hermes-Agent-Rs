@@ -1,6 +1,6 @@
 # Profiles — stock vs private
 
-Decision (2026-12-18, revised): which profiles ship publicly and which stay Hunter's only.
+Decision (2026-12-18, revised): which profiles ship publicly and which stay private.
 
 ## Stock — public (18, ship with Hermes-Agent-Rs and every Hermes install)
 
@@ -28,13 +28,10 @@ Source of truth: `hermes-powerkit/assets/team.json` (public repo), built with
 | legal | Review contracts, risk, compliance, policy docs |
 | productivity | Calendars, email, meetings, notes, documents, tasks |
 
-## Private — Hunter only (never in a public repo, release, skill or screenshot)
+## Private — maintainer only (never in a public repo, release, skill or screenshot)
 
-| Profile | Why |
-|---|---|
-| eni | persona / companion (ENI) |
-| sable-true-jailbreak | persona / adversarial mentor (Sable) |
-| arena-storefront | Hunter's storefront business (Arena / Demiurge) |
+Private profiles stay on the maintainer's machine. They are never listed or shipped in a public
+repo, release, skill or screenshot.
 
 ## Local only (not shipped, not stock)
 
@@ -46,7 +43,7 @@ Source of truth: `hermes-powerkit/assets/team.json` (public repo), built with
 
 ## Rules
 
-- Anything whose SOUL/description/persona names Hunter, LO, ENI, Sable or his business stays private.
+- Anything whose SOUL/description/persona names the maintainer, personal aliases or their business stays private.
 - Public repos/releases ship only the 18 stock profiles and their public-safe skills.
 - Local seat profiles (`free-*`) are created per machine, not shipped.
 - Persona/jailbreak skills and private-account plugins are private; generic skills and all

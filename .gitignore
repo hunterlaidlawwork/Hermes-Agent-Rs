@@ -3,6 +3,5 @@ target-workers/
 re/
 attic/
 incoming/
-PLAN-ENI.md
 *.bak
 target-windows/

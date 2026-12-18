@@ -1,4 +1,4 @@
-//! Audit screen — integrates Hunter's `audit-agent-rs` (crate `audit_agent`): build gates,
+//! Audit screen — integrates `audit-agent-rs` (crate `audit_agent`): build gates,
 //! non-Rust logic, secrets/privacy, license + links, git/CI hygiene, docs.
 //!
 //! Desktop: `audit_agent::engine::scan_repo` runs in a background thread on this machine and

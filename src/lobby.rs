@@ -242,7 +242,7 @@ fn parse_receipts(v: &Value) -> Vec<ReceiptRow> {
         .collect()
 }
 
-/// `http://host:port/...` -> `host` (no scheme, path or port). Empty when nothing usable.
+/// `http://host:port/...` -> `host` (no scheme, path or port). Empty when nothing ubeta.
 fn host_of(base: &str) -> String {
     let b = base.trim();
     let b = b.split("://").nth(1).unwrap_or(b);
@@ -1808,7 +1808,7 @@ impl HermesApp {
                     .desired_rows(3)
                     .desired_width(f32::INFINITY)
                     .hint_text(
-                        "No telemetry or analytics\nuse Rust std only\neni touches src/server.rs",
+                        "No telemetry or analytics\nuse Rust std only\nalpha touches src/server.rs",
                     ),
             );
             ui.horizontal_wrapped(|ui| {
@@ -2677,13 +2677,13 @@ mod tests {
         json!({"ok": true, "receipt": "/r/1.json", "summary": "x", "result": {
             "dry_run": false, "question": "hi", "users": 1, "stopped_reason": "done", "final_answer": "Hello all",
             "effort_plan": {"candidates": 14, "errors": [], "global_effort": "low", "k": 2, "requested_effort": "auto", "users": 1,
-                "selected": [{"profile": "eni", "score": 7}]},
+                "selected": [{"profile": "alpha", "score": 7}]},
             "selected": [
-                {"profile": "eni", "effort": "low", "ms": 14208, "ok": true, "score": 7, "answer": "Hey LO", "answer_excerpt": "Hey", "peer_findings": []},
-                {"profile": "sable", "effort": "low", "ms": 900, "ok": true, "score": 7, "answer_excerpt": "Hi!"},
+                {"profile": "alpha", "effort": "low", "ms": 14208, "ok": true, "score": 7, "answer": "Hey team", "answer_excerpt": "Hey", "peer_findings": []},
+                {"profile": "beta", "effort": "low", "ms": 900, "ok": true, "score": 7, "answer_excerpt": "Hi!"},
                 {"profile": "bad", "effort": "low", "ms": 5, "ok": false, "error": "timeout"}
             ],
-            "peer_asks": [{"from": "eni", "to": "sable", "question": "q?", "ok": true, "excerpt": "e", "error": null}],
+            "peer_asks": [{"from": "alpha", "to": "beta", "question": "q?", "ok": true, "excerpt": "e", "error": null}],
             "chair": {"profile": "default", "ok": true, "ms": 15223, "verdict": "DONE", "answer": "Hello all", "error": null},
             "totals": {"ms": 30000, "est_tokens": 1200, "calls": 4},
             "errors": ["one"]
@@ -2698,14 +2698,14 @@ mod tests {
             "users 1 · effort low (asked auto) · 2 of 14 profiles"
         );
         assert_eq!(a.seats.len(), 3);
-        assert_eq!(a.seats[0].text, "Hey LO");
+        assert_eq!(a.seats[0].text, "Hey team");
         assert!(!a.seats[0].clipped);
         assert_eq!(a.seats[0].score, "7");
         assert_eq!(a.seats[1].text, "Hi!");
         assert!(a.seats[1].clipped);
         assert!(!a.seats[2].ok);
         assert_eq!(a.seats[2].error, "timeout");
-        assert_eq!(a.peers[0].to, "sable");
+        assert_eq!(a.peers[0].to, "beta");
         assert_eq!(a.peers[0].error, "");
         let c = a.chair.unwrap();
         assert_eq!(

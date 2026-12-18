@@ -26,7 +26,7 @@ All notable changes to Hermes-Agent-Rs.
   official apps.
 - Parity screens: chats, agents, market (skills/plugins/connectors/messaging/toolsets),
   library, routines, inbox, settings, kanban, files, terminal, voice.
-- Hunter's stack built in: powerkit, free-council, lobby (hub + multiplayer),
+- Companion Rust stack built in: powerkit, free-council, lobby (hub + multiplayer),
   researcher-loop, audit-agent, littlebit, hermes-tui, bot-avatars, stack hub.
 - Secrets stored in the OS keychain (0600 file fallback on Linux).
 - Release workflow: Linux/Windows/macOS desktop builds plus the Android APK.

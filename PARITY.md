@@ -10,7 +10,7 @@ Scope facts (measured, not estimated):
 
 Staging:
 1. Client parity: every method above gets a Rust screen or action (this file is the checklist).
-2. Bake-in: link the Rust repos from github.com/hunterlaidlawwork as crates (see PLAN.md map).
+2. Bake-in: link the companion Rust stack repos as crates (see PLAN.md map).
 3. Agent core in Rust: replace the Python gateway module by module behind the same JSON-RPC, so the
    Rust apps never change. Start with session store + prompt loop, then tools, then plugins.
 

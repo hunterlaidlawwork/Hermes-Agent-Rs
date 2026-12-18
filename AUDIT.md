@@ -1,4 +1,4 @@
-# Audit — Hermes Rust app vs official Hermes + Hunter's Rust stack (2026-12-18)
+# Audit — Hermes Rust app vs official Hermes + companion Rust stack (2026-12-18)
 
 Measured, not estimated. Sources: official desktop v1.0.7 screenshot, `re/nous-src/hermes-agent` @ ce0338f, `PARITY.md`, `Cargo.toml`.
 
@@ -26,7 +26,7 @@ Measured, not estimated. Sources: official desktop v1.0.7 screenshot, `re/nous-s
 | Voice, image attach, clarify, push  | none                                        | MISSING  |
 Extra (ours, not official): Kanban, Plugins screen, Files browser.
 
-## 2. Hunter's Rust stack (all pushed 2026-12-18, all cloned in ~/Projects)
+## 2. Companion Rust stack (all pushed 2026-12-18, all cloned locally)
 Baked into this app today: **0 of 11**.
 powerkit-android, hermes-powerkit, lobby-hub-rs, lobby-multiplayer-rs, free-council-rs, researcher-loop-rs,
 littlebit-hermes-rs, audit-agent-rs, bot-avatars-rs, hermes-tui-rs, hermes-stack.

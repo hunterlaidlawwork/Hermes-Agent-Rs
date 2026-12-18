@@ -1214,7 +1214,7 @@ impl HermesApp {
                     }
                 });
                 ui.label(RichText::new("Packs (optional, comma separated)").color(sub).size(13.0));
-                ui.add(egui::TextEdit::singleline(&mut self.littlebit.dist_packs).desired_width(f32::INFINITY).hint_text("e.g. eni,career"));
+                ui.add(egui::TextEdit::singleline(&mut self.littlebit.dist_packs).desired_width(f32::INFINITY).hint_text("e.g. writer,career"));
                 ui.horizontal(|ui| {
                     let go = ui.add_enabled_ui(!busy, |ui| ui.add_sized([140.0, 44.0], egui::Button::new("Build dataset")));
                     if go.inner.clicked() {
@@ -1424,8 +1424,8 @@ mod tests {
             "littlebit --root ~/'.local/share/littlebit' distill build --out '/tmp/out.jsonl' --scope 'all'"
         );
         assert_eq!(
-            distill_cmd("~/.local/share/littlebit", "/tmp/out.jsonl", "parts", &["eni".to_string(), " career ".to_string(), String::new()]),
-            "littlebit --root ~/'.local/share/littlebit' distill build --out '/tmp/out.jsonl' --scope 'parts' --packs 'eni,career'"
+            distill_cmd("~/.local/share/littlebit", "/tmp/out.jsonl", "parts", &["writer".to_string(), " career ".to_string(), String::new()]),
+            "littlebit --root ~/'.local/share/littlebit' distill build --out '/tmp/out.jsonl' --scope 'parts' --packs 'writer,career'"
         );
         assert_eq!(
             traces_cmd("~/.local/share/littlebit", "/tmp/t.jsonl"),

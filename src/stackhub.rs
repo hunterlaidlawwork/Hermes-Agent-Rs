@@ -1,6 +1,6 @@
 //! Stack screen. WORKER-OWNED FILE: edit only this file (see WORKERS.md). Everything in the parent module is reachable via `super::*`.
 //!
-//! Lists every repo in Hunter's ~/Projects/hermes-stack from its stack.json manifest, with the
+//! Lists every repo in the local ~/Projects/hermes-stack stack from its stack.json manifest, with the
 //! local path, git branch, dirty state and last commit, the crate version, and a button that opens
 //! the repo's screen in the app. Desktop reads stack.json +`git` locally with std::process::Command;
 //! phone cannot spawn processes, so it runs one shell command on the gateway host through the real
