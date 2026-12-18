@@ -6,3 +6,12 @@ incoming/
 *.bak
 target-windows/
 .cargo/config.toml
+
+# Secrets — never commit
+.env
+.env.*
+*.key
+*.pem
+credentials*
+secrets*
+!src/secrets.rs

@@ -46,5 +46,5 @@ repo, release, skill or screenshot.
 - Anything whose SOUL/description/persona names the maintainer, personal aliases or their business stays private.
 - Public repos/releases ship only the 18 stock profiles and their public-safe skills.
 - Local seat profiles (`free-*`) are created per machine, not shipped.
-- Persona/jailbreak skills and private-account plugins are private; generic skills and all
+- Persona/personal skills and private-account plugins are private; generic skills and all
   stack-built plugins ship stock.

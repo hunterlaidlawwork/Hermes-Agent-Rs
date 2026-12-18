@@ -10,7 +10,7 @@
 Hermes in Rust: one egui/eframe codebase for the desktop app and the Android app, talking to the
 Hermes gateway over the same WebSocket JSON-RPC and REST API the official apps use.
 
-## What it is
+## About
 
 - **Client, not a rewrite of the gateway.** The Python Hermes gateway stays the brain; this app is
   the native Rust front end for it (desktop + phone, same code).
@@ -19,6 +19,32 @@ Hermes gateway over the same WebSocket JSON-RPC and REST API the official apps u
   screen by screen against the official desktop source and the unpacked official phone APK.
 - **Companion Rust stack built in**: powerkit, free-council, lobby (hub + multiplayer), researcher-loop,
   audit-agent, littlebit, hermes-tui, bot-avatars, stack hub.
+
+## Quick start
+
+```bash
+cargo build --release            # target/release/hermes-mobile-desktop
+./target/release/hermes-mobile-desktop
+```
+
+1. Start a Hermes gateway on the machine that hosts your profiles (the official Hermes install).
+2. Launch the app. Enter the gateway URL the app asks for (for example `http://127.0.0.1:9120`
+   for a gateway on the same machine, or the LAN/Tailscale address) and its token.
+3. Pick a profile; the chats, agents, market, library, routines and stack screens load from the
+   gateway over its WebSocket JSON-RPC and REST API.
+
+Android: build an APK with `cargo apk build --lib` (see [ANDROID-BUILD.md](ANDROID-BUILD.md)).
+
+## Requirements
+
+- Rust stable (edition 2021) with `cargo`.
+- A reachable Hermes gateway and its token (this app is a client; it does not run the gateway).
+- Linux desktop build: a Vulkan/GL driver plus the distro packages the CI installs —
+  `libxkbcommon-dev libx11-dev libxcb1-dev libwayland-dev libxrandr-dev libxi-dev
+  libxcursor-dev libgl1-mesa-dev libgtk-3-dev libayatana-appindicator3-dev`.
+- Android build only: Android SDK (platform 34), NDK `27.0.12077973`, JDK 17+, and
+  `cargo install cargo-apk --locked`. The NDK path is machine-local: copy
+  `.cargo/config.toml.example` to `.cargo/config.toml` (gitignored) or export `ANDROID_NDK_HOME`.
 
 ## Screenshots
 
@@ -51,15 +77,49 @@ Prebuilt binaries are attached to each tag's GitHub Release. The `v0.1.2` artifa
 Verify with [`SHA256SUMS.txt`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/SHA256SUMS.txt).
 macOS builds are ad-hoc signed; iOS artifacts are unsigned and experimental.
 
-## Build
+## Install
+
+From source:
 
 ```bash
-cargo check --lib
-cargo test --lib
-cargo build            # desktop binary: target/debug/hermes-mobile-desktop
+git clone --recursive https://github.com/hunterlaidlawwork/Hermes-Agent-Rs.git
+cd Hermes-Agent-Rs
+cargo build --release          # desktop binary: target/release/hermes-mobile-desktop
+cargo install --path . --locked --bin hermes-mobile-desktop   # optional: put it on PATH
 ```
 
-Android: see `Cargo.toml` `[package.metadata.android]` (cargo-apk, aarch64-linux-android).
+Prebuilt Linux, Windows, macOS, Android and (experimental) iOS artifacts are attached to each
+release — see [Download](#download).
+
+## Tests
+
+```bash
+cargo test --locked --lib      # unit tests, no gateway or network needed
+```
+
+CI (`.github/workflows/ci.yml`) runs the same tests on Linux; the Android build lives in
+`release.yml` and [ANDROID-BUILD.md](ANDROID-BUILD.md).
+
+## Stack
+
+This app is the front end of the companion Rust stack documented in
+[hermes-stack](https://github.com/hunterlaidlawwork/hermes-stack):
+
+| Part | Role |
+|---|---|
+| [hermes-stack](https://github.com/hunterlaidlawwork/hermes-stack) | umbrella manifest, install order and stack contract |
+| [hermes-powerkit](https://github.com/hunterlaidlawwork/hermes-powerkit) | setup, rules, profiles and doctor |
+| [littlebit-hermes-rs](https://github.com/hunterlaidlawwork/littlebit-hermes-rs) | local skill runtime |
+| [lobby-multiplayer-rs](https://github.com/hunterlaidlawwork/lobby-multiplayer-rs), [lobby-hub-rs](https://github.com/hunterlaidlawwork/lobby-hub-rs) | multi-agent build board and group-question hub |
+| [free-council-rs](https://github.com/hunterlaidlawwork/free-council-rs) | free-model councils |
+| [hermes-tui-rs](https://github.com/hunterlaidlawwork/hermes-tui-rs) | terminal front end |
+| [researcher-loop-rs](https://github.com/hunterlaidlawwork/researcher-loop-rs) | research worker feeding LittleBit |
+| [audit-agent-rs](https://github.com/hunterlaidlawwork/audit-agent-rs) | repo and stack audit CLI |
+| [bot-avatars-rs](https://github.com/hunterlaidlawwork/bot-avatars-rs) | procedural avatar generator |
+| [powerkit-android](https://github.com/hunterlaidlawwork/powerkit-android) | one-click hub and Android app |
+
+The app embeds the parts it needs from `deps/` (submodules: `bot-avatars-rs`,
+`audit-agent-rs`, `researcher-loop-rs`).
 
 ## Layout
 
