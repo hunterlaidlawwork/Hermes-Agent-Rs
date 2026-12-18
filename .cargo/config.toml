@@ -1,0 +1,9 @@
+# Android (aarch64) cross build: NDK 27 clang wrappers on this machine.
+[target.aarch64-linux-android]
+linker = "/home/hunter/Android/Sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+
+[env]
+ANDROID_NDK_HOME = "/home/hunter/Android/Sdk/ndk/27.0.12077973"
+ANDROID_NDK_ROOT = "/home/hunter/Android/Sdk/ndk/27.0.12077973"
+CC_aarch64_linux_android = "/home/hunter/Android/Sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+AR_aarch64_linux_android = "/home/hunter/Android/Sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
