@@ -18,6 +18,33 @@ Hermes gateway over the same WebSocket JSON-RPC and REST API the official apps u
 - **Companion Rust stack built in**: powerkit, free-council, lobby (hub + multiplayer), researcher-loop,
   audit-agent, littlebit, hermes-tui, bot-avatars, stack hub.
 
+## Screenshots
+
+| Desktop | Phone: home | Phone: chat | Phone: launcher |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/img/desktop-rs.png" width="220" alt="Hermes desktop app"> | <img src="docs/img/s3-portrait.png" width="220" alt="Hermes Android home screen"> | <img src="docs/img/s5-chat.png" width="220" alt="Hermes Android chat"> | <img src="docs/img/s7-launcher-hermes.png" width="220" alt="Hermes Android launcher icon"> |
+
+## Download
+
+Prebuilt binaries are attached to each tag's GitHub Release. The `v0.1.2` artifacts:
+
+| Platform | Architecture | Artifact |
+|---|---|---|
+| Linux | x86_64 | [`Hermes-Agent-Rs-v0.1.2-linux-x86_64.tar.gz`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-linux-x86_64.tar.gz) |
+| Linux | aarch64 | [`Hermes-Agent-Rs-v0.1.2-linux-aarch64.tar.gz`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-linux-aarch64.tar.gz) |
+| Windows | x86_64 | [`Hermes-Agent-Rs-v0.1.2-x86_64-windows.exe`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-x86_64-windows.exe) |
+| Windows | arm64 | [`Hermes-Agent-Rs-v0.1.2-aarch64-windows.exe`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-aarch64-windows.exe) |
+| macOS | arm64 | [`Hermes-Agent-Rs-v0.1.2-macos-arm64.tar.gz`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-macos-arm64.tar.gz) |
+| macOS | x86_64 | [`Hermes-Agent-Rs-v0.1.2-macos-x86_64.tar.gz`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-macos-x86_64.tar.gz) |
+| Android | arm64-v8a | [`Hermes-Agent-Rs-v0.1.2-android-arm64-v8a.apk`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-android-arm64-v8a.apk) |
+| Android | x86_64 (emulator) | [`Hermes-Agent-Rs-v0.1.2-android-x86_64.apk`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-android-x86_64.apk) |
+| Android | armeabi-v7a | [`Hermes-Agent-Rs-v0.1.2-android-armeabi-v7a.apk`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-android-armeabi-v7a.apk) |
+| iOS (experimental, unsigned) | arm64 device | [`Hermes-Agent-Rs-v0.1.2-ios-arm64-unsigned.ipa`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-ios-arm64-unsigned.ipa) |
+| iOS simulator (experimental) | arm64 simulator | [`Hermes-Agent-Rs-v0.1.2-iossim-arm64.tar.gz`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-iossim-arm64.tar.gz) |
+
+Verify with [`SHA256SUMS.txt`](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases/download/v0.1.2/SHA256SUMS.txt).
+macOS builds are ad-hoc signed; iOS artifacts are unsigned and experimental.
+
 ## Build
 
 ```bash

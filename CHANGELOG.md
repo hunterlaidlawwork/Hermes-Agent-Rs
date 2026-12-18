@@ -4,6 +4,28 @@ All notable changes to Hermes-Agent-Rs.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-18
+
+### Added
+
+- Android portrait safe-area insets, a 5-tab bottom nav that fits phone widths, and a launcher
+  icon (mipmaps plus adaptive-icon XML in `android/res`).
+- Hermes Port (`hermes-port-rs`) and Craft Studio (`craft-bridge`) screens wired into the Tools
+  rail, the phone More sheet and the stack hub.
+- All-hardware release matrix: Linux x86_64 + aarch64, Windows x64 + arm64, macOS arm64 + x86_64,
+  Android arm64-v8a (+ x86_64 emulator and armeabi-v7a APKs), experimental unsigned iOS
+  device/simulator builds.
+- Windows release builds hide the console window (`windows_subsystem = "windows"`).
+
+### Fixed
+
+- rustls CryptoProvider panic on Android: one ring provider per process, no aws-lc-rs.
+- Android connection persists across relaunch.
+
+### Changed
+
+- `cargo clippy -D warnings` clean; 294 library tests.
+
 ## [0.1.1] - 2026-12-18
 
 ### Fixed
