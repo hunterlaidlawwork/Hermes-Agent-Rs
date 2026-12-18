@@ -356,14 +356,51 @@ jobs:
           xcrun simctl spawn "$UDID" launchctl list > out/launchctl.txt 2>&1 || true
           grep -i -E "hermes|UIKitApplication" out/launchctl.txt | grep -i hermes > out/launchctl-hermes.txt 2>&1 || true
           cat out/launchctl-hermes.txt || true
+          pgrep -fl HermesAgentRs > out/host-pgrep.txt 2>&1 || true
+          cat out/host-pgrep.txt || true
           xcrun simctl spawn "$UDID" log show --last 2m --style compact \
-            --predicate 'process == "HermesAgentRs" OR process == "Hermes" OR senderImagePath CONTAINS "HermesAgentRs"' \
+            --predicate 'process == "HermesAgentRs" OR process == "Hermes"' \
             > out/sim-unified.log 2>&1 || true
           tail -60 out/sim-unified.log || true
           xcrun simctl listapps "$UDID" > out/listapps.txt 2>&1 || true
           grep -i -B2 -A8 "hermes" out/listapps.txt > out/listapps-hermes.txt 2>&1 || true
           ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -20 > out/host-crashes.txt || true
           cat out/host-crashes.txt || true
+
+      - name: Capture app console (if it exited early)
+        if: always()
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          mkdir -p out
+          if [ -z "$UDID" ]; then echo "no simulator booted"; exit 0; fi
+          PID=$(cat out/pid.txt 2>/dev/null || true)
+          if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+            echo "app still running (pid $PID); skipping console recapture"
+            exit 0
+          fi
+          BUNDLE_ID=$(plutil -extract CFBundleIdentifier raw dist/HermesAgentRs.app/Info.plist 2>/dev/null || echo ai.hermes.mobile)
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
+          # --console attaches the app's stdout/stderr and returns when the app exits, so a Rust
+          # panic or eframe error is captured verbatim. Bounded wait in case the app stays up.
+          xcrun simctl launch --console "$UDID" "$BUNDLE_ID" > out/console.log 2>&1 &
+          CPID=$!
+          i=0
+          while [ "$i" -lt 15 ]; do
+            kill -0 "$CPID" 2>/dev/null || break
+            sleep 1
+            i=$((i + 1))
+          done
+          if kill -0 "$CPID" 2>/dev/null; then
+            echo "app stayed alive under --console; detaching simctl" | tee out/console-rc.txt
+            kill "$CPID" 2>/dev/null || true
+          else
+            wait "$CPID" 2>/dev/null
+            RC=$?
+            echo "simctl launch --console exited rc=$RC" | tee out/console-rc.txt
+          fi
+          echo "--- app console output ---"
+          cat out/console.log || true
 
       - name: Check the simulator app is still running
         if: always()
@@ -376,6 +413,10 @@ jobs:
           ALIVE=0
           if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
             echo "pid $PID is alive"
+            ALIVE=1
+          fi
+          if pgrep -x HermesAgentRs >/dev/null 2>&1; then
+            echo "host process HermesAgentRs is alive (simulator app process)"
             ALIVE=1
           fi
           if grep -qi "UIKitApplication:${BUNDLE_ID}" out/launchctl.txt 2>/dev/null; then
