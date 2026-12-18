@@ -1,5 +1,7 @@
 # Hermes-Agent-Rs
 
+<img src="docs/hero.svg" width="1200" alt="Hermes-Agent-Rs — Hermes in Rust: desktop and Android client for the Hermes gateway">
+
 [![Rust](https://img.shields.io/badge/rust-2021-orange?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square)](#license)
 [![CI](https://img.shields.io/github/actions/workflow/status/hunterlaidlawwork/Hermes-Agent-Rs/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/actions/workflows/ci.yml)
@@ -20,9 +22,13 @@ Hermes gateway over the same WebSocket JSON-RPC and REST API the official apps u
 
 ## Screenshots
 
-| Desktop | Phone: home | Phone: chat | Phone: launcher |
-|:---:|:---:|:---:|:---:|
-| <img src="docs/img/desktop-rs.png" width="220" alt="Hermes desktop app"> | <img src="docs/img/s3-portrait.png" width="220" alt="Hermes Android home screen"> | <img src="docs/img/s5-chat.png" width="220" alt="Hermes Android chat"> | <img src="docs/img/s7-launcher-hermes.png" width="220" alt="Hermes Android launcher icon"> |
+<img src="docs/img/showcase.png" width="1200" alt="Hermes Agent: egui desktop chats pane, Android chats list and Android launcher icon">
+
+| Desktop | Android: chats | Android: launcher |
+|:---:|:---:|:---:|
+| <img src="docs/img/desktop.png" width="420" alt="Hermes Agent desktop app: chats pane with the gateway connected"> | <img src="docs/img/phone-chats.png" width="150" alt="Hermes Android app: chats list"> | <img src="docs/img/phone-launcher.png" width="150" alt="Hermes Android app icon in the launcher"> |
+
+From real builds of this repo: the desktop release (`v0.1.1`) connected to a local Hermes gateway, and the Android debug APK on a Galaxy S25 (1080×2340).
 
 ## Download
 

@@ -5,3 +5,4 @@ attic/
 incoming/
 *.bak
 target-windows/
+.cargo/config.toml

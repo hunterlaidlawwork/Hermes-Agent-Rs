@@ -15,8 +15,11 @@ Android is built by **cargo-apk** (`0.10.0`), driven by `[package.metadata.andro
 - `cargo-apk`: `cargo install cargo-apk --locked`
 - Debug signing uses `~/.android/debug.keystore` (auto-created by cargo-apk)
 
-`.cargo/config.toml` pins the NDK 27 clang linker plus `CC_aarch64_linux_android` /
-`AR_aarch64_linux_android` and `ANDROID_NDK_HOME`.
+A machine-local cargo config pins the NDK 27 clang linker plus `CC_aarch64_linux_android` /
+`AR_aarch64_linux_android` and `ANDROID_NDK_HOME`. `.cargo/config.toml` is gitignored (it carries
+host paths): copy `.cargo/config.toml.example` to `.cargo/config.toml` and replace `<NDK>` with your
+NDK 27 path, or put the same `[target.aarch64-linux-android]` + `[env]` block in
+`~/.cargo/config.toml`. Cargo does not expand `~` or `$HOME` there, so use an absolute path.
 
 ## Local build commands
 
