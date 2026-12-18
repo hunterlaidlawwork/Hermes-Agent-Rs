@@ -43,6 +43,29 @@ jobs:
           name: Hermes-Agent-Rs-${{ github.ref_name }}-linux-x86_64.tar.gz
           path: Hermes-Agent-Rs-${{ github.ref_name }}-linux-x86_64.tar.gz
 
+  desktop-arm64:
+    name: desktop aarch64-unknown-linux-gnu
+    needs: verify
+    # GitHub-hosted arm64 Linux runner (GA for public repositories). Native build, no cross toolchain.
+    runs-on: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux desktop deps
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libx11-dev libxcb1-dev libwayland-dev libxrandr-dev libxi-dev libxcursor-dev libgl1-mesa-dev libgtk-3-dev libayatana-appindicator3-dev
+      - name: Test
+        run: cargo test --locked --lib
+      - name: Build
+        run: cargo build --release --locked --bin hermes-mobile-desktop
+      - name: Package
+        run: tar -czf "Hermes-Agent-Rs-${{ github.ref_name }}-linux-aarch64.tar.gz" -C target/release hermes-mobile-desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hermes-Agent-Rs-${{ github.ref_name }}-linux-aarch64.tar.gz
+          path: Hermes-Agent-Rs-${{ github.ref_name }}-linux-aarch64.tar.gz
+
   android:
     name: android apk
     needs: verify
@@ -57,7 +80,7 @@ jobs:
           java-version: "17"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,x86_64-linux-android,armv7-linux-androideabi
       - name: Android SDK + NDK
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
@@ -82,6 +105,23 @@ jobs:
           mkdir dist
           APK=$(ls target/release/apk/*.apk | head -n 1)
           cp "$APK" "dist/Hermes-Agent-Rs-${{ github.ref_name }}-android-arm64-v8a.apk"
+      # Extra ABIs: emulator (x86_64) and 32-bit ARM devices (armeabi-v7a). Each is a separate
+      # cargo-apk invocation with --target; continue-on-error so a failure here can never block
+      # the arm64-v8a APK. Successful ones land in the same android-apk artifact.
+      - name: Build extra APK x86_64-linux-android
+        continue-on-error: true
+        run: |
+          cargo apk build --lib --release --target x86_64-linux-android
+          APK=$(find target -path '*release/apk/*.apk' -printf '%T@ %p\n' | sort -n | tail -n 1 | cut -d' ' -f2-)
+          test -n "$APK"
+          cp "$APK" "dist/Hermes-Agent-Rs-${{ github.ref_name }}-android-x86_64.apk"
+      - name: Build extra APK armv7-linux-androideabi
+        continue-on-error: true
+        run: |
+          cargo apk build --lib --release --target armv7-linux-androideabi
+          APK=$(find target -path '*release/apk/*.apk' -printf '%T@ %p\n' | sort -n | tail -n 1 | cut -d' ' -f2-)
+          test -n "$APK"
+          cp "$APK" "dist/Hermes-Agent-Rs-${{ github.ref_name }}-android-armeabi-v7a.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
@@ -114,6 +154,35 @@ jobs:
           path: |
             Hermes-Agent-Rs-${{ github.ref_name }}-x86_64-windows.exe
             SHA256SUMS-windows.txt
+
+  windows-arm64:
+    name: windows aarch64-pc-windows-msvc
+    needs: verify
+    # Native Windows on Arm runner (GA for public repositories), so no ARM64 MSVC cross-link setup.
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+      - name: Build
+        run: cargo build --release --locked --bin hermes-mobile-desktop
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "Hermes-Agent-Rs-${{ github.ref_name }}-aarch64-windows.exe"
+          Copy-Item "target/release/hermes-mobile-desktop.exe" $name
+          $hash = (Get-FileHash $name -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name" | Set-Content -Encoding ascii "SHA256SUMS-windows-arm64.txt"
+          Get-Content "SHA256SUMS-windows-arm64.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-arm64-exe
+          path: |
+            Hermes-Agent-Rs-${{ github.ref_name }}-aarch64-windows.exe
+            SHA256SUMS-windows-arm64.txt
 
   macos:
     name: macos ${{ matrix.target }}
@@ -260,7 +329,7 @@ jobs:
 
   release:
     name: release
-    needs: [desktop, android, windows, macos]
+    needs: [desktop, desktop-arm64, android, windows, windows-arm64, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
