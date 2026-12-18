@@ -24,6 +24,7 @@ pub mod powerkit;
 pub mod terminal;
 pub mod stackhub;
 pub mod onestack;
+pub mod claude_ref;
 pub mod privacy;
 pub mod prefs;
 pub mod markdown;
@@ -667,6 +668,7 @@ enum Screen {
     Terminal,
     StackHub,
     OneStack,
+    ClaudeRef,
     Privacy,
 }
 
@@ -756,6 +758,7 @@ pub struct HermesApp {
     terminal: terminal::State,
     stackhub: stackhub::State,
     onestack: onestack::State,
+    claude_ref: claude_ref::State,
     privacy: privacy::State,
     prefs: prefs::State,
     tr: transcript::State,
@@ -972,6 +975,7 @@ impl HermesApp {
             terminal: Default::default(),
             stackhub: Default::default(),
             onestack: Default::default(),
+            claude_ref: Default::default(),
             privacy: Default::default(),
             prefs: Default::default(),
             tr: Default::default(),
@@ -1869,6 +1873,7 @@ impl HermesApp {
             Screen::Terminal => self.terminal_open(),
             Screen::StackHub => self.stackhub_open(),
             Screen::OneStack => self.onestack_open(),
+            Screen::ClaudeRef => self.claude_ref_open(),
             Screen::Privacy => self.privacy_open(),
             Screen::Settings => {
                 self.load_about();
@@ -2438,6 +2443,7 @@ impl eframe::App for HermesApp {
                 Screen::Terminal => self.terminal_ui(ui),
                 Screen::StackHub => self.stackhub_ui(ui),
                 Screen::OneStack => self.onestack_ui(ui),
+                Screen::ClaudeRef => self.claude_ref_ui(ui),
                 Screen::Privacy => self.privacy_ui(ui),
             }
         });
