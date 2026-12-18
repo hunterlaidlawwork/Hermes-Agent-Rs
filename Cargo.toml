@@ -11,7 +11,7 @@ name = "hermes-mobile-desktop"
 path = "src/main.rs"
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "persistence", "android-native-activity"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "persistence"] }
 egui = "0.38"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -24,14 +24,19 @@ rqrr = { version = "0.10", default-features = false }
 bot-avatars-rs = { path = "/home/hunter/Projects/bot-avatars-rs" }
 audit-agent = { path = "/home/hunter/Projects/audit-agent-rs", default-features = false }
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "persistence", "x11", "wayland"] }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+
+# Windows and macOS: native file dialogs (rfd default backend).
+[target.'cfg(not(any(target_os = "android", target_os = "linux")))'.dependencies]
+rfd = "0.15"
 
 [dependencies.research-worker]
 path = "/home/hunter/Projects/researcher-loop-rs"
 
 [target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["android-native-activity"] }
 android_logger = "0.15"
 winit = { version = "0.30", features = ["android-native-activity"] }
 jni = "0.21"

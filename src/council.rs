@@ -100,7 +100,7 @@ fn data_dir() -> PathBuf {
     {
         let base = std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+            .or_else(|| home_dir().map(|h| h.join(".local/share")))
             .unwrap_or_else(|| PathBuf::from("."));
         base.join("hermes-mobile").join("council")
     }

@@ -87,6 +87,20 @@ const AVATARS: [Color32; 8] = [
     Color32::from_rgb(100, 100, 110),
 ];
 
+/// User home directory: HOME on Unix/Android, USERPROFILE on Windows.
+pub(crate) fn home_dir() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(std::path::PathBuf::from)
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME").map(std::path::PathBuf::from)
+    }
+}
+
 fn bold() -> FontFamily {
     FontFamily::Name("bold".into())
 }

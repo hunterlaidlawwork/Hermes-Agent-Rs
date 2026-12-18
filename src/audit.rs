@@ -105,9 +105,9 @@ fn expand_tilde_with(p: &str, home: &str) -> String {
 }
 
 fn expand_tilde(p: &str) -> String {
-    match std::env::var("HOME") {
-        Ok(h) => expand_tilde_with(p, &h),
-        Err(_) => p.trim().to_string(),
+    match home_dir() {
+        Some(h) => expand_tilde_with(p, &h.to_string_lossy()),
+        None => p.trim().to_string(),
     }
 }
 
@@ -386,8 +386,8 @@ impl HermesApp {
                 }
             } else {
                 self.audit.repos_loaded = true;
-                if let Some(home) = std::env::var_os("HOME") {
-                    let p = std::path::PathBuf::from(home).join(".config/audit-agent/repos.txt");
+                if let Some(home) = home_dir() {
+                    let p = home.join(".config/audit-agent/repos.txt");
                     if let Ok(t) = std::fs::read_to_string(p) {
                         self.audit.repos = parse_repos(&t);
                     }
@@ -663,8 +663,8 @@ impl HermesApp {
             );
             let mut saved = String::new();
             let mut warn = String::new();
-            if let Some(home) = std::env::var_os("HOME") {
-                let dir = std::path::PathBuf::from(home).join(".local/share/hermes-mobile/audits");
+            if let Some(home) = home_dir() {
+                let dir = home.join(".local/share/hermes-mobile/audits");
                 let file = dir.join(format!("{}-{}.md", sanitize_name(&report.name), unix_now()));
                 match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, &md)) {
                     Ok(_) => saved = file.display().to_string(),

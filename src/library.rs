@@ -1198,9 +1198,20 @@ fn open_external(url: &str) -> bool {
     }
     #[cfg(not(target_os = "android"))]
     {
-        std::process::Command::new("xdg-open")
-            .arg(url)
-            .stdout(std::process::Stdio::null())
+        let mut cmd = if cfg!(target_os = "windows") {
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/C", "start", "", url]);
+            c
+        } else if cfg!(target_os = "macos") {
+            let mut c = std::process::Command::new("open");
+            c.arg(url);
+            c
+        } else {
+            let mut c = std::process::Command::new("xdg-open");
+            c.arg(url);
+            c
+        };
+        cmd.stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
             .is_ok()
@@ -1251,7 +1262,7 @@ fn share_text(_text: &str) -> bool {
 
 #[cfg(not(target_os = "android"))]
 fn downloads_dir() -> std::path::PathBuf {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("."));
+    let home = home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
     let dl = home.join("Downloads");
     if dl.is_dir() {
         dl

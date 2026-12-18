@@ -1,0 +1,84 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  desktop:
+    name: desktop ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bin: hermes-mobile-desktop
+            artifact: Hermes-Agent-Rs-linux-x86_64.tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bin: hermes-mobile-desktop.exe
+            artifact: Hermes-Agent-Rs-windows-x86_64.zip
+          - os: macos-14
+            target: aarch64-apple-darwin
+            bin: hermes-mobile-desktop
+            artifact: Hermes-Agent-Rs-macos-aarch64.tar.gz
+          - os: macos-13
+            target: x86_64-apple-darwin
+            bin: hermes-mobile-desktop
+            artifact: Hermes-Agent-Rs-macos-x86_64.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Linux deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxcb1-dev libxkbcommon-dev libgtk-3-dev libayatana-appindicator3-dev
+      - name: Test
+        run: cargo test --locked --lib
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package (unix)
+        if: runner.os != 'Windows'
+        run: |
+          tar -czf ${{ matrix.artifact }} -C target/${{ matrix.target }}/release ${{ matrix.bin }}
+      - name: Package (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path target/${{ matrix.target }}/release/${{ matrix.bin }} -DestinationPath ${{ matrix.artifact }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}
+
+  android:
+    name: android apk
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Android SDK + NDK
+        uses: androidx/android-ndk-action@main
+        with:
+          version: "27.0.12077973"
+      - name: cargo-apk
+        run: cargo install cargo-apk --locked
+      - name: Build APK
+        run: cargo apk build --lib --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hermes-mobile-apk
+          path: target/release/apk/*.apk
