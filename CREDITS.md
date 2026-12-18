@@ -19,6 +19,8 @@ maintainer — none of this would exist without you.
 | [hunterlaidlawwork/bot-avatars-rs](https://github.com/hunterlaidlawwork/bot-avatars-rs) | Procedural ink avatar generator | Thank you, Hunter |
 | [hunterlaidlawwork/hermes-tui-rs](https://github.com/hunterlaidlawwork/hermes-tui-rs) | Terminal front-end and streaming chat model | Thank you, Hunter |
 | [hunterlaidlawwork/powerkit-android](https://github.com/hunterlaidlawwork/powerkit-android) | One-click Powerkit hub (`:8788`) and Android app | Thank you, Hunter |
+| [rtk-ai/rtk](https://github.com/rtk-ai/rtk) | Command-output proxy (`rtk`, Apache-2.0, pinned release v0.49.0) that compresses terminal output before it reaches the model | Thank you to the RTK project and contributors |
+| [kerrz2020/hermes-rtk-rewrite](https://github.com/kerrz2020/hermes-rtk-rewrite) | Community Hermes plugin (Apache-2.0) whose fail-open `pre_tool_call` hook rewrites terminal commands through `rtk rewrite`; mirrors RTK's own `hooks/hermes/rtk-rewrite`; not affiliated with rtk-ai | Thank you to kerrz2020 and contributors |
 
 ## Crates
 
