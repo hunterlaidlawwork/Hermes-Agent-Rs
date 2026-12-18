@@ -60,12 +60,12 @@ fn repo_screen(name: &str) -> Option<Screen> {
         "audit-agent-rs" => Some(Screen::Audit),
         "platform-dev-rs" => Some(Screen::PlatformDev),
         "bot-avatars-rs" => Some(Screen::Agents),
-        "claude-ref-rs" => Some(Screen::ClaudeRef),
+        "config-ref-rs" | "claude-ref-rs" => Some(Screen::ClaudeRef),
         "host-exec-rs" => Some(Screen::HostExec),
         "jarvis-vr-rs" => Some(Screen::Jarvis),
         "privacy-shield" | "privacy-shield-rs" => Some(Screen::Privacy),
         "hermes-port-rs" => Some(Screen::Port),
-        "craft-bridge-rs" => Some(Screen::Craft),
+        "artbridge-rs" | "craft-bridge-rs" => Some(Screen::Craft),
         _ => None,
     }
 }
@@ -644,7 +644,7 @@ mod tests {
             Some(Screen::PlatformDev)
         ));
         assert!(matches!(
-            repo_screen("claude-ref-rs"),
+            repo_screen("config-ref-rs"),
             Some(Screen::ClaudeRef)
         ));
         assert!(matches!(

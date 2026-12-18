@@ -1,5 +1,5 @@
 //! Craft Studio screen — the RUST ADOBE control surface, driven by the `craft-bridge`
-//! (craft-bridge-rs) CLI over the 19 ArtCraft apps' localhost control ports.
+//! (craft bridge CLI, repo artbridge-rs) over the 19 installed design apps' localhost control ports.
 //!
 //! Desktop runs `craft-bridge apps|open|methods|call|shot` on a background thread with
 //! fixed argv (std::process::Command, never a shell). The CLI is the only writer to the
@@ -11,7 +11,7 @@ use super::*;
 const BIN: &str = "craft-bridge";
 const PHONE_NOTE: &str = "Desktop only: the bridge and the ArtCraft apps run on this machine.";
 const MISSING_MSG: &str =
-    "craft-bridge is not installed on this machine (looked on PATH and in ~/.local/bin). Build craft-bridge-rs (cargo build --release) and install the binary to ~/.local/bin/craft-bridge, then press Refresh apps.";
+    "craft-bridge is not installed on this machine (looked on PATH and in ~/.local/bin). Build artbridge-rs (cargo build --release) and install the binary to ~/.local/bin/craft-bridge, then press Refresh apps.";
 
 const RED: Color32 = Color32::from_rgb(248, 81, 73);
 const GREEN: Color32 = Color32::from_rgb(63, 185, 80);

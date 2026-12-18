@@ -20,7 +20,7 @@ maintainer — none of this would exist without you.
 | [hunterlaidlawwork/hermes-tui-rs](https://github.com/hunterlaidlawwork/hermes-tui-rs) | Terminal front-end and streaming chat model | Thank you to the maintainer |
 | [hunterlaidlawwork/powerkit-android](https://github.com/hunterlaidlawwork/powerkit-android) | One-click Powerkit hub (`:8788`) and Android app | Thank you to the maintainer |
 | [hunterlaidlawwork/host-exec-rs](https://github.com/hunterlaidlawwork/host-exec-rs) | Host Exec screen: token-gated loopback host-command bridge (`host-exec status|policy|receipts|call`) | Thank you to the maintainer |
-| [hunterlaidlawwork/claude-ref-rs](https://github.com/hunterlaidlawwork/claude-ref-rs) | Claude Ref screen: clean-room Claude Code config inspector and importer/exporter | Thank you to the maintainer |
+| [hunterlaidlawwork/config-ref-rs](https://github.com/hunterlaidlawwork/config-ref-rs) | Claude Ref screen: clean-room Claude Code config inspector and importer/exporter | Thank you to the maintainer |
 | [hunterlaidlawwork/platform-dev-rs](https://github.com/hunterlaidlawwork/platform-dev-rs) | Platform Dev screen: multi-platform dev and emulation CLI | Thank you to the maintainer |
 | [rtk-ai/rtk](https://github.com/rtk-ai/rtk) | Command-output proxy (`rtk`, Apache-2.0, pinned release v0.49.0) that compresses terminal output before it reaches the model | Thank you to the RTK project and contributors |
 | [kerrz2020/hermes-rtk-rewrite](https://github.com/kerrz2020/hermes-rtk-rewrite) | Community Hermes plugin (Apache-2.0) whose fail-open `pre_tool_call` hook rewrites terminal commands through `rtk rewrite`; mirrors RTK's own `hooks/hermes/rtk-rewrite`; not affiliated with rtk-ai | Thank you to kerrz2020 and contributors |

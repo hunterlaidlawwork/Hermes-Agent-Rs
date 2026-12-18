@@ -1,4 +1,4 @@
-//! Claude Ref screen — integrates `claude-ref-rs` (binary `claude-ref`), the clean-room
+//! Claude Ref screen — integrates `config-ref-rs` (binary `claude-ref`), the clean-room
 //! Claude Code <-> Hermes interop CLI.
 //!
 //! Desktop: runs `claude-ref ... --json` locally on a background thread (std::process::Command,
@@ -712,11 +712,11 @@ fn run_local_cli(argv: &[String]) -> Result<(i32, String, String), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let alt = home_dir()
                 .map(|h| h.join(".local/bin").join(BIN))
-                .ok_or_else(|| format!("{BIN} is not installed on this machine ({e}) — run claude-ref-rs/install.sh"))?;
+                .ok_or_else(|| format!("{BIN} is not installed on this machine ({e}) — run config-ref-rs/install.sh"))?;
             std::process::Command::new(&alt)
                 .args(argv)
                 .output()
-                .map_err(|e2| format!("{BIN} is not installed on this machine ({e2}) — run claude-ref-rs/install.sh"))?
+                .map_err(|e2| format!("{BIN} is not installed on this machine ({e2}) — run config-ref-rs/install.sh"))?
         }
         Err(e) => return Err(format!("{BIN}: {e}")),
     };
