@@ -1,5 +1,10 @@
 # Hermes-Agent-Rs
 
+[![Rust](https://img.shields.io/badge/rust-2021-orange?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org)
+[![license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/hunterlaidlawwork/Hermes-Agent-Rs/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/hunterlaidlawwork/Hermes-Agent-Rs?style=flat-square&label=release)](https://github.com/hunterlaidlawwork/Hermes-Agent-Rs/releases)
+
 Hermes in Rust: one egui/eframe codebase for the desktop app and the Android app, talking to the
 Hermes gateway over the same WebSocket JSON-RPC and REST API the official apps use.
 

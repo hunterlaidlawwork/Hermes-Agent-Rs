@@ -2,6 +2,10 @@
 name = "hermes-mobile"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
+description = "Hermes in Rust: one egui/eframe desktop and Android client for the Hermes gateway"
+repository = "https://github.com/hunterlaidlawwork/Hermes-Agent-Rs"
+readme = "README.md"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -21,8 +25,8 @@ tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 base64 = "0.23"
 rqrr = { version = "0.10", default-features = false }
-bot-avatars-rs = { path = "/home/hunter/Projects/bot-avatars-rs" }
-audit-agent = { path = "/home/hunter/Projects/audit-agent-rs", default-features = false }
+bot-avatars-rs = { path = "deps/bot-avatars-rs" }
+audit-agent = { path = "deps/audit-agent-rs", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "persistence", "x11", "wayland"] }
@@ -41,7 +45,7 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "ap
 rfd = "0.15"
 
 [dependencies.research-worker]
-path = "/home/hunter/Projects/researcher-loop-rs"
+path = "deps/researcher-loop-rs"
 
 [target.'cfg(target_os = "android")'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["android-native-activity"] }
