@@ -14,6 +14,7 @@ pub mod composer;
 pub mod council;
 pub mod host_exec;
 pub mod inbox;
+pub mod jarvis;
 pub mod library;
 pub mod littlebit;
 pub mod lobby;
@@ -296,6 +297,7 @@ enum Icon {
     Menu,
     Filter,
     Dots,
+    Play,
 }
 
 /// Icons are drawn as vector strokes: no icon font to ship, and they stay sharp at any DPI.
@@ -580,6 +582,15 @@ fn paint_icon_sized(p: &egui::Painter, c: egui::Pos2, icon: Icon, color: Color32
             for dx in [-7.0, 0.0, 7.0] {
                 p.circle_filled(pt(dx, 0.0), 2.2 * s, color);
             }
+        }
+        // Jarvis Game: play triangle inside a ring.
+        Icon::Play => {
+            p.circle_stroke(c, 8.5 * s, st);
+            p.add(egui::Shape::convex_polygon(
+                vec![pt(-2.5, -4.5), pt(4.5, 0.0), pt(-2.5, 4.5)],
+                color,
+                Stroke::NONE,
+            ));
         }
     }
 }
@@ -996,6 +1007,7 @@ enum Screen {
     OneStack,
     ClaudeRef,
     HostExec,
+    Jarvis,
     Privacy,
 }
 
@@ -1003,7 +1015,7 @@ impl Screen {
     /// Every screen variant, for nav coverage tests. The compiler cannot enumerate variants, so
     /// keep this list in sync with the enum (the exhaustive matches in shell.rs catch additions).
     #[allow(dead_code)]
-    pub(crate) const ALL: [Screen; 29] = [
+    pub(crate) const ALL: [Screen; 30] = [
         Screen::Home,
         Screen::Chat,
         Screen::Settings,
@@ -1032,6 +1044,7 @@ impl Screen {
         Screen::OneStack,
         Screen::ClaudeRef,
         Screen::HostExec,
+        Screen::Jarvis,
         Screen::Privacy,
     ];
 }
@@ -1124,6 +1137,7 @@ pub struct HermesApp {
     onestack: onestack::State,
     claude_ref: claude_ref::State,
     host_exec: host_exec::State,
+    jarvis: jarvis::State,
     privacy: privacy::State,
     prefs: prefs::State,
     tr: transcript::State,
@@ -1377,6 +1391,7 @@ impl HermesApp {
             onestack: Default::default(),
             claude_ref: Default::default(),
             host_exec: Default::default(),
+            jarvis: Default::default(),
             privacy: Default::default(),
             prefs: Default::default(),
             tr: Default::default(),
@@ -2498,6 +2513,7 @@ impl HermesApp {
             Screen::OneStack => self.onestack_open(),
             Screen::ClaudeRef => self.claude_ref_open(),
             Screen::HostExec => self.host_exec_open(),
+            Screen::Jarvis => self.jarvis_open(),
             Screen::Privacy => self.privacy_open(),
             Screen::Settings => {
                 self.load_about();
@@ -3377,6 +3393,7 @@ impl eframe::App for HermesApp {
                     Screen::OneStack => self.onestack_ui(ui),
                     Screen::ClaudeRef => self.claude_ref_ui(ui),
                     Screen::HostExec => self.host_exec_ui(ui),
+                    Screen::Jarvis => self.jarvis_ui(ui),
                     Screen::Privacy => self.privacy_ui(ui),
                 }
             });
