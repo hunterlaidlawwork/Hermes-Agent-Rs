@@ -18,6 +18,9 @@ const PHONE_NOTE: &str = "Runs `hermes claude-ref …` on the PC through gateway
 const RED: Color32 = Color32::from_rgb(248, 81, 73);
 const GREEN: Color32 = Color32::from_rgb(63, 185, 80);
 
+/// Background result of a local `claude-ref` run: exit code, stdout, stderr.
+type LocalRx = Option<(Want, Receiver<Result<(i32, String, String), String>>)>;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Want {
     Inventory,
@@ -196,7 +199,7 @@ pub(crate) struct State {
     doctor: Option<Value>,
     loading: bool,
     started: Option<Instant>,
-    local_rx: Option<(Want, Receiver<Result<(i32, String, String), String>>)>,
+    local_rx: LocalRx,
     sh_rx: Option<(Want, Answer)>,
     error: String,
     output: String,

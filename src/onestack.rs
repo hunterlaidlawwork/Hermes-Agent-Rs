@@ -49,7 +49,9 @@ fn u64_of(v: &Value) -> u64 {
 }
 
 fn f64_of(v: &Value) -> f64 {
-    v.as_f64().or_else(|| v.as_i64().map(|n| n as f64)).unwrap_or(0.0)
+    v.as_f64()
+        .or_else(|| v.as_i64().map(|n| n as f64))
+        .unwrap_or(0.0)
 }
 
 /// Parse the `GET /api/plugins/one-stack/status` JSON payload.
@@ -72,7 +74,7 @@ fn parse_status(v: &Value) -> Status {
     };
     let config_errors = v["config_errors"]
         .as_array()
-        .map(|a| a.iter().map(|e| text_of(e)).filter(|s| !s.is_empty()).collect())
+        .map(|a| a.iter().map(text_of).filter(|s| !s.is_empty()).collect())
         .unwrap_or_default();
     Status {
         ok: v["ok"].as_bool().unwrap_or(false),
@@ -109,7 +111,7 @@ fn fmt_int(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, ch) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -461,14 +463,16 @@ mod tests {
 
     #[test]
     fn parse_status_tolerates_missing_and_bad_fields() {
-        let st = parse_status(&json!({"route": "direct", "config_errors": ["one_stack.enabled must be bool"]}));
+        let st = parse_status(
+            &json!({"route": "direct", "config_errors": ["one_stack.enabled must be bool"]}),
+        );
         assert_eq!(st.route, "direct");
         assert!(!st.ok);
         assert!(!st.direct_registered);
         assert_eq!(st.estimated_tokens_saved, 0);
         assert!(st.session.is_none());
         assert_eq!(st.config_errors.len(), 1);
-        assert_eq!(st.enabled, true); // absent enabled defaults to true
+        assert!(st.enabled); // absent enabled defaults to true
     }
 
     #[test]

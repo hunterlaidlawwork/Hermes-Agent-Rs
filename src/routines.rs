@@ -93,7 +93,11 @@ fn title_of(j: &Value) -> String {
         }
     }
     let id = s(j, "id");
-    if id.is_empty() { "Routine".into() } else { id.into() }
+    if id.is_empty() {
+        "Routine".into()
+    } else {
+        id.into()
+    }
 }
 
 /// "2026-12-19T07:30:00-06:00" -> "2026-12-19 07:30". Empty or odd input -> "-".
@@ -119,7 +123,11 @@ fn when_epoch(t: f64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", rem / 3600, rem % 3600 / 60)
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}",
+        rem / 3600,
+        rem % 3600 / 60
+    )
 }
 
 fn enc(v: &str) -> String {
@@ -136,7 +144,11 @@ fn enc(v: &str) -> String {
 
 /// `?profile=P` hint the backend verifies; empty profile -> no query.
 fn pq(profile: &str, joiner: char) -> String {
-    if profile.trim().is_empty() { String::new() } else { format!("{joiner}profile={}", enc(profile.trim())) }
+    if profile.trim().is_empty() {
+        String::new()
+    } else {
+        format!("{joiner}profile={}", enc(profile.trim()))
+    }
 }
 
 /// "forever"/"once"/"3"/"" -> repeat JSON value; None = leave unset.
@@ -170,7 +182,9 @@ fn create_body(f: &Form) -> Result<Value, String> {
 
 /// Edit sends only the fields the form owns. Blank repeat leaves it alone (an empty string would not clear it safely).
 fn update_body(f: &Form) -> Result<Value, String> {
-    let Value::Object(mut u) = create_body(f)? else { unreachable!() };
+    let Value::Object(mut u) = create_body(f)? else {
+        unreachable!()
+    };
     if f.repeat.trim().is_empty() {
         u.remove("repeat");
     }
@@ -192,7 +206,11 @@ fn run_text(v: &Value) -> String {
         let role = s(m, "role");
         let text = match &m["content"] {
             Value::String(t) => t.clone(),
-            Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
+            Value::Array(parts) => parts
+                .iter()
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
             _ => String::new(),
         };
         if text.trim().is_empty() || role == "system" {
@@ -200,13 +218,21 @@ fn run_text(v: &Value) -> String {
         }
         o.push_str(&format!("[{role}]\n{}\n\n", text.trim()));
     }
-    if o.is_empty() { "This run has no messages.".into() } else { o }
+    if o.is_empty() {
+        "This run has no messages.".into()
+    } else {
+        o
+    }
 }
 
 impl HermesApp {
     fn rt_req(&self, method: &'static str, path: String, body: Option<Value>, secs: u64) -> Answer {
         let (tx, rx) = channel();
-        let (base, token, ctx) = (self.settings.base_url.clone(), self.settings.token.trim().to_string(), self.ctx.clone());
+        let (base, token, ctx) = (
+            self.settings.base_url.clone(),
+            self.settings.token.trim().to_string(),
+            self.ctx.clone(),
+        );
         std::thread::spawn(move || {
             let _ = tx.send(rt_call(&base, &token, method, &path, body, secs));
             ctx.request_repaint();
@@ -221,7 +247,8 @@ impl HermesApp {
 
     fn rt_load(&mut self) {
         self.routines.list_rx = Some(self.rt_req("GET", "/api/cron/jobs".into(), None, 30));
-        self.routines.targets_rx = Some(self.rt_req("GET", "/api/cron/delivery-targets".into(), None, 30));
+        self.routines.targets_rx =
+            Some(self.rt_req("GET", "/api/cron/delivery-targets".into(), None, 30));
         self.rt_read_estop();
     }
 
@@ -234,7 +261,16 @@ impl HermesApp {
     fn rt_load_runs(&mut self, id: &str, profile: &str) {
         self.routines.runs_loaded = false;
         self.routines.runs = vec![];
-        self.routines.runs_rx = Some(self.rt_req("GET", format!("/api/cron/jobs/{}/runs?limit=20{}", enc(id), pq(profile, '&')), None, 30));
+        self.routines.runs_rx = Some(self.rt_req(
+            "GET",
+            format!(
+                "/api/cron/jobs/{}/runs?limit=20{}",
+                enc(id),
+                pq(profile, '&')
+            ),
+            None,
+            30,
+        ));
     }
 
     fn rt_act(&mut self, method: &'static str, path: String, body: Option<Value>, done: &str) {
@@ -281,7 +317,8 @@ impl HermesApp {
                 match r {
                     Ok(_) => {
                         self.status = done;
-                        self.routines.list_rx = Some(self.rt_req("GET", "/api/cron/jobs".into(), None, 30));
+                        self.routines.list_rx =
+                            Some(self.rt_req("GET", "/api/cron/jobs".into(), None, 30));
                         if let Some(id) = self.routines.sel.clone() {
                             if self.routines.mode == Mode::Detail {
                                 let p = self.rt_sel_profile();
@@ -312,7 +349,13 @@ impl HermesApp {
                             view.1 = run_text(&v);
                         }
                     }
-                    Err(e) => self.routines.view = self.routines.view.take().map(|(t, _)| (t, format!("Failed: {e}"))),
+                    Err(e) => {
+                        self.routines.view = self
+                            .routines
+                            .view
+                            .take()
+                            .map(|(t, _)| (t, format!("Failed: {e}")))
+                    }
                 }
             }
         }
@@ -325,12 +368,19 @@ impl HermesApp {
                         if v["code"].as_i64() == Some(0) {
                             self.routines.estop = estop_from_status(s(&v, "output"));
                         } else {
-                            self.status = format!("Failed: could not read pause state ({})", commands::render_reply(&v));
+                            self.status = format!(
+                                "Failed: could not read pause state ({})",
+                                commands::render_reply(&v)
+                            );
                         }
                     }
                     (Ok(v), _) => {
                         if v["code"].as_i64() == Some(0) {
-                            self.status = commands::render_reply(&v).lines().next().unwrap_or("").to_string();
+                            self.status = commands::render_reply(&v)
+                                .lines()
+                                .next()
+                                .unwrap_or("")
+                                .to_string();
                             self.rt_read_estop();
                         } else {
                             self.status = format!("Failed: {}", commands::render_reply(&v));
@@ -348,12 +398,18 @@ impl HermesApp {
     }
 
     fn rt_sel_profile(&self) -> String {
-        self.rt_sel_job().map(|j| s(j, "profile").to_string()).unwrap_or_default()
+        self.rt_sel_job()
+            .map(|j| s(j, "profile").to_string())
+            .unwrap_or_default()
     }
 
     fn rt_colors(&self) -> (Color32, Color32, Color32) {
         // (card, muted text, accent)
-        if self.wide { (D_CARD, D_SUB, D_PRIMARY) } else { (CARD, MUTED, ACCENT) }
+        if self.wide {
+            (D_CARD, D_SUB, D_PRIMARY)
+        } else {
+            (CARD, MUTED, ACCENT)
+        }
     }
 
     fn rt_title_bar(&mut self, ui: &mut egui::Ui, title: &str) -> bool {
@@ -361,7 +417,9 @@ impl HermesApp {
         let wide = self.wide;
         ui.horizontal(|ui| {
             if wide {
-                back = ui.add(egui::Button::new("‹ Routines").min_size(egui::vec2(0.0, 32.0))).clicked();
+                back = ui
+                    .add(egui::Button::new("‹ Routines").min_size(egui::vec2(0.0, 32.0)))
+                    .clicked();
             } else {
                 back = round_btn(ui, Icon::Back).clicked();
             }
@@ -372,55 +430,99 @@ impl HermesApp {
 
     pub(crate) fn routines_ui(&mut self, ui: &mut egui::Ui) {
         self.rt_poll();
-        if self.routines.mode == Mode::List {
-            if self.header(ui, "Routines") {
-                return;
-            }
+        if self.routines.mode == Mode::List && self.header(ui, "Routines") {
+            return;
         }
-        if !self.routines.loaded && self.routines.list_rx.is_none() && self.client.is_some() && self.status.is_empty() {
+        if !self.routines.loaded
+            && self.routines.list_rx.is_none()
+            && self.client.is_some()
+            && self.status.is_empty()
+        {
             self.rt_load();
         }
         self.status_line(ui);
-        let width = if self.wide { ui.available_width().min(820.0) } else { ui.available_width() };
-        ui.allocate_ui_with_layout(egui::vec2(width, ui.available_height()), Layout::top_down(Align::Min), |ui| match self.routines.mode {
-            Mode::List => self.rt_list_ui(ui),
-            Mode::Detail => self.rt_detail_ui(ui),
-            Mode::Form => self.rt_form_ui(ui),
-        });
+        let width = if self.wide {
+            ui.available_width().min(820.0)
+        } else {
+            ui.available_width()
+        };
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, ui.available_height()),
+            Layout::top_down(Align::Min),
+            |ui| match self.routines.mode {
+                Mode::List => self.rt_list_ui(ui),
+                Mode::Detail => self.rt_detail_ui(ui),
+                Mode::Form => self.rt_form_ui(ui),
+            },
+        );
     }
 
     fn rt_estop_ui(&mut self, ui: &mut egui::Ui) {
         let (card, muted, _) = self.rt_colors();
         let busy = self.routines.estop_rx.is_some();
         let mut act: Option<u8> = None;
-        egui::Frame::new().fill(card).corner_radius(16).inner_margin(12).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            match &self.routines.estop {
-                Estop::Unknown => {
-                    ui.label(RichText::new("Emergency stop: state unknown").color(muted));
-                }
-                Estop::Running => {
-                    ui.label(RichText::new("Emergency stop: off. New work runs normally.").color(muted));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.routines.pause_reason).hint_text("Reason (optional)").desired_width(200.0));
-                        if ui.add_enabled(!busy, egui::Button::new("Pause everything").min_size(egui::vec2(0.0, 44.0))).clicked() {
-                            act = Some(1);
+        egui::Frame::new()
+            .fill(card)
+            .corner_radius(16)
+            .inner_margin(12)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                match &self.routines.estop {
+                    Estop::Unknown => {
+                        ui.label(RichText::new("Emergency stop: state unknown").color(muted));
+                    }
+                    Estop::Running => {
+                        ui.label(
+                            RichText::new("Emergency stop: off. New work runs normally.")
+                                .color(muted),
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.routines.pause_reason)
+                                    .hint_text("Reason (optional)")
+                                    .desired_width(200.0),
+                            );
+                            if ui
+                                .add_enabled(
+                                    !busy,
+                                    egui::Button::new("Pause everything")
+                                        .min_size(egui::vec2(0.0, 44.0)),
+                                )
+                                .clicked()
+                            {
+                                act = Some(1);
+                            }
+                        });
+                    }
+                    Estop::Paused(line) => {
+                        ui.label(RichText::new(line).color(Color32::from_rgb(240, 180, 60)));
+                        ui.label(
+                            RichText::new(
+                                "Cron, kanban and new chat turns are held. Running work finishes.",
+                            )
+                            .color(muted)
+                            .size(13.0),
+                        );
+                        if ui
+                            .add_enabled(
+                                !busy,
+                                egui::Button::new("Resume").min_size(egui::vec2(0.0, 44.0)),
+                            )
+                            .clicked()
+                        {
+                            act = Some(2);
                         }
-                    });
-                }
-                Estop::Paused(line) => {
-                    ui.label(RichText::new(line).color(Color32::from_rgb(240, 180, 60)));
-                    ui.label(RichText::new("Cron, kanban and new chat turns are held. Running work finishes.").color(muted).size(13.0));
-                    if ui.add_enabled(!busy, egui::Button::new("Resume").min_size(egui::vec2(0.0, 44.0))).clicked() {
-                        act = Some(2);
                     }
                 }
-            }
-        });
+            });
         match act {
             Some(1) => {
                 let r = self.routines.pause_reason.trim().to_string();
-                let rx = if r.is_empty() { self.rt_cli(&["pause"]) } else { self.rt_cli(&["pause", "--reason", &r]) };
+                let rx = if r.is_empty() {
+                    self.rt_cli(&["pause"])
+                } else {
+                    self.rt_cli(&["pause", "--reason", &r])
+                };
                 self.routines.estop_rx = rx.map(|rx| (rx, 1));
             }
             Some(_) => self.routines.estop_rx = self.rt_cli(&["resume"]).map(|rx| (rx, 2)),
@@ -433,54 +535,112 @@ impl HermesApp {
         self.rt_estop_ui(ui);
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.add(egui::Button::new("New routine").min_size(egui::vec2(0.0, 44.0))).clicked() {
-                let profile = self.profiles.first().map(|p| p.name.clone()).unwrap_or_default();
-                self.routines.form = Form { profile, deliver: "local".into(), ..Default::default() };
+            if ui
+                .add(egui::Button::new("New routine").min_size(egui::vec2(0.0, 44.0)))
+                .clicked()
+            {
+                let profile = self
+                    .profiles
+                    .first()
+                    .map(|p| p.name.clone())
+                    .unwrap_or_default();
+                self.routines.form = Form {
+                    profile,
+                    deliver: "local".into(),
+                    ..Default::default()
+                };
                 self.routines.mode = Mode::Form;
             }
-            if ui.add_enabled(self.routines.list_rx.is_none(), egui::Button::new("Refresh").min_size(egui::vec2(0.0, 44.0))).clicked() {
+            if ui
+                .add_enabled(
+                    self.routines.list_rx.is_none(),
+                    egui::Button::new("Refresh").min_size(egui::vec2(0.0, 44.0)),
+                )
+                .clicked()
+            {
                 self.rt_load();
             }
         });
         let mut open: Option<String> = None;
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            if self.routines.list_rx.is_some() && !self.routines.loaded {
-                ui.label(RichText::new("Loading…").color(muted));
-            } else if self.routines.jobs.is_empty() && self.routines.loaded {
-                ui.label(RichText::new("No routines yet").color(muted));
-            }
-            for j in &self.routines.jobs {
-                let st = state_of(j);
-                let dot = match st.as_str() {
-                    "paused" => Color32::from_rgb(240, 180, 60),
-                    "error" => Color32::LIGHT_RED,
-                    "completed" | "disabled" => muted,
-                    _ => accent,
-                };
-                let resp = egui::Frame::new().fill(card).corner_radius(16).inner_margin(12).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.set_min_height(44.0);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("●").color(dot));
-                        ui.add(egui::Label::new(RichText::new(title_of(j)).font(FontId::new(18.0, bold()))).wrap());
-                    });
-                    let sched = s(j, "schedule_display");
-                    ui.label(RichText::new(format!("{st} · {} · {}", if sched.is_empty() { "no schedule" } else { sched }, s(j, "profile"))).color(muted).size(13.0));
-                    let next = if st == "paused" || st == "completed" || st == "disabled" { "-".to_string() } else { when(s(j, "next_run_at")) };
-                    let last = match (s(j, "last_run_at"), s(j, "last_status")) {
-                        ("", _) => "never run".to_string(),
-                        (t, ls) => format!("{} ({})", when(t), if ls.is_empty() { "?" } else { ls }),
-                    };
-                    ui.label(RichText::new(format!("next {next} · last {last}")).color(muted).size(13.0));
-                });
-                if resp.response.interact(Sense::click()).clicked() {
-                    open = Some(s(j, "id").to_string());
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                if self.routines.list_rx.is_some() && !self.routines.loaded {
+                    ui.label(RichText::new("Loading…").color(muted));
+                } else if self.routines.jobs.is_empty() && self.routines.loaded {
+                    ui.label(RichText::new("No routines yet").color(muted));
                 }
-                ui.add_space(6.0);
-            }
-        });
+                for j in &self.routines.jobs {
+                    let st = state_of(j);
+                    let dot = match st.as_str() {
+                        "paused" => Color32::from_rgb(240, 180, 60),
+                        "error" => Color32::LIGHT_RED,
+                        "completed" | "disabled" => muted,
+                        _ => accent,
+                    };
+                    let resp = egui::Frame::new()
+                        .fill(card)
+                        .corner_radius(16)
+                        .inner_margin(12)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.set_min_height(44.0);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("●").color(dot));
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(title_of(j)).font(FontId::new(18.0, bold())),
+                                    )
+                                    .wrap(),
+                                );
+                            });
+                            let sched = s(j, "schedule_display");
+                            ui.label(
+                                RichText::new(format!(
+                                    "{st} · {} · {}",
+                                    if sched.is_empty() {
+                                        "no schedule"
+                                    } else {
+                                        sched
+                                    },
+                                    s(j, "profile")
+                                ))
+                                .color(muted)
+                                .size(13.0),
+                            );
+                            let next = if st == "paused" || st == "completed" || st == "disabled" {
+                                "-".to_string()
+                            } else {
+                                when(s(j, "next_run_at"))
+                            };
+                            let last = match (s(j, "last_run_at"), s(j, "last_status")) {
+                                ("", _) => "never run".to_string(),
+                                (t, ls) => format!(
+                                    "{} ({})",
+                                    when(t),
+                                    if ls.is_empty() { "?" } else { ls }
+                                ),
+                            };
+                            ui.label(
+                                RichText::new(format!("next {next} · last {last}"))
+                                    .color(muted)
+                                    .size(13.0),
+                            );
+                        });
+                    if resp.response.interact(Sense::click()).clicked() {
+                        open = Some(s(j, "id").to_string());
+                    }
+                    ui.add_space(6.0);
+                }
+            });
         if let Some(id) = open {
-            let p = self.routines.jobs.iter().find(|j| s(j, "id") == id).map(|j| s(j, "profile").to_string()).unwrap_or_default();
+            let p = self
+                .routines
+                .jobs
+                .iter()
+                .find(|j| s(j, "id") == id)
+                .map(|j| s(j, "profile").to_string())
+                .unwrap_or_default();
             self.routines.sel = Some(id.clone());
             self.routines.mode = Mode::Detail;
             self.routines.confirm_delete = false;
@@ -507,129 +667,230 @@ impl HermesApp {
         let live = !job["live_execution"].is_null();
         let mut act: Option<(&'static str, String, Option<Value>, &'static str)> = None;
         let base = format!("/api/cron/jobs/{}", enc(&id));
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            egui::Frame::new().fill(card).corner_radius(16).inner_margin(12).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let line = |ui: &mut egui::Ui, k: &str, v: String| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(k).color(muted));
-                        ui.add(egui::Label::new(v).wrap().selectable(true));
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                egui::Frame::new()
+                    .fill(card)
+                    .corner_radius(16)
+                    .inner_margin(12)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let line = |ui: &mut egui::Ui, k: &str, v: String| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new(k).color(muted));
+                                ui.add(egui::Label::new(v).wrap().selectable(true));
+                            });
+                        };
+                        line(
+                            ui,
+                            "State",
+                            if live {
+                                format!("{st} (running now)")
+                            } else {
+                                st.clone()
+                            },
+                        );
+                        line(ui, "Schedule", s(&job, "schedule_display").to_string());
+                        line(ui, "Profile", profile.clone());
+                        line(ui, "Deliver", s(&job, "deliver").to_string());
+                        line(ui, "Next run", when(s(&job, "next_run_at")));
+                        line(
+                            ui,
+                            "Last run",
+                            format!(
+                                "{} {}",
+                                when(s(&job, "last_run_at")),
+                                s(&job, "last_status")
+                            ),
+                        );
+                        if let Some(n) = job["repeat"]["times"].as_i64() {
+                            line(
+                                ui,
+                                "Repeat",
+                                format!(
+                                    "{} of {n}",
+                                    job["repeat"]["completed"].as_i64().unwrap_or(0)
+                                ),
+                            );
+                        }
+                        if job["failure_streak"].as_i64().unwrap_or(0) > 0 {
+                            line(ui, "Failures in a row", job["failure_streak"].to_string());
+                        }
+                        for (k, label) in [
+                            ("last_error", "Last error"),
+                            ("last_delivery_error", "Delivery error"),
+                            ("paused_reason", "Paused because"),
+                        ] {
+                            if !s(&job, k).is_empty() {
+                                line(ui, label, s(&job, k).to_string());
+                            }
+                        }
+                        if !s(&job, "script").is_empty() {
+                            line(ui, "Script", s(&job, "script").to_string());
+                        }
+                        if !s(&job, "prompt").is_empty() {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("Prompt").color(muted));
+                            ui.add(egui::Label::new(s(&job, "prompt")).wrap().selectable(true));
+                        }
                     });
-                };
-                line(ui, "State", if live { format!("{st} (running now)") } else { st.clone() });
-                line(ui, "Schedule", s(&job, "schedule_display").to_string());
-                line(ui, "Profile", profile.clone());
-                line(ui, "Deliver", s(&job, "deliver").to_string());
-                line(ui, "Next run", when(s(&job, "next_run_at")));
-                line(ui, "Last run", format!("{} {}", when(s(&job, "last_run_at")), s(&job, "last_status")));
-                if let Some(n) = job["repeat"]["times"].as_i64() {
-                    line(ui, "Repeat", format!("{} of {n}", job["repeat"]["completed"].as_i64().unwrap_or(0)));
-                }
-                if job["failure_streak"].as_i64().unwrap_or(0) > 0 {
-                    line(ui, "Failures in a row", job["failure_streak"].to_string());
-                }
-                for (k, label) in [("last_error", "Last error"), ("last_delivery_error", "Delivery error"), ("paused_reason", "Paused because")] {
-                    if !s(&job, k).is_empty() {
-                        line(ui, label, s(&job, k).to_string());
-                    }
-                }
-                if !s(&job, "script").is_empty() {
-                    line(ui, "Script", s(&job, "script").to_string());
-                }
-                if !s(&job, "prompt").is_empty() {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new("Prompt").color(muted));
-                    ui.add(egui::Label::new(s(&job, "prompt")).wrap().selectable(true));
-                }
-            });
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                let btn = |ui: &mut egui::Ui, t: &str, on: bool| ui.add_enabled(on, egui::Button::new(t).min_size(egui::vec2(0.0, 44.0))).clicked();
-                if st == "paused" || st == "disabled" {
-                    if btn(ui, "Resume", idle) {
-                        act = Some(("POST", format!("{base}/resume{}", pq(&profile, '?')), None, "Resumed"));
-                    }
-                } else if st != "completed" && btn(ui, "Pause", idle) {
-                    act = Some(("POST", format!("{base}/pause{}", pq(&profile, '?')), None, "Paused"));
-                }
-                if btn(ui, "Run now", idle && !live) {
-                    act = Some(("POST", format!("{base}/trigger{}", pq(&profile, '?')), None, "Run finished"));
-                }
-                if live && btn(ui, "Stop run", idle) {
-                    act = Some(("POST", format!("{base}/cancel{}", pq(&profile, '?')), None, "Stop requested"));
-                }
-                if btn(ui, "Edit", idle) {
-                    self.routines.form = Form {
-                        edit: Some(id.clone()),
-                        profile: profile.clone(),
-                        name: s(&job, "name").into(),
-                        prompt: s(&job, "prompt").into(),
-                        schedule: s(&job, "schedule_display").into(),
-                        deliver: s(&job, "deliver").into(),
-                        repeat: String::new(),
-                    };
-                    self.routines.mode = Mode::Form;
-                }
-                if self.routines.confirm_delete {
-                    if btn(ui, "Confirm delete", idle) {
-                        act = Some(("DELETE", format!("{base}{}", pq(&profile, '?')), None, "Deleted"));
-                        self.routines.confirm_delete = false;
-                        self.routines.mode = Mode::List;
-                        self.routines.sel = None;
-                    }
-                    if btn(ui, "Cancel", true) {
-                        self.routines.confirm_delete = false;
-                    }
-                } else if btn(ui, "Delete", idle) {
-                    self.routines.confirm_delete = true;
-                }
-            });
-            if self.routines.act_rx.is_some() {
-                ui.label(RichText::new("Working… (Run now waits for the job to finish)").color(muted));
-            }
-            ui.add_space(10.0);
-            ui.label(RichText::new("Run history").font(FontId::new(18.0, bold())));
-            if !self.routines.runs_loaded {
-                ui.label(RichText::new("Loading…").color(muted));
-            } else if self.routines.runs.is_empty() {
-                ui.label(RichText::new("No runs yet").color(muted));
-            }
-            let mut open_run: Option<Value> = None;
-            for r in &self.routines.runs {
-                let t = r["started_at"].as_f64().map(when_epoch).unwrap_or_else(|| "-".into());
-                let resp = egui::Frame::new().fill(card).corner_radius(12).inner_margin(10).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(RichText::new(format!("{t} UTC · {}", s(r, "source"))).color(muted).size(13.0));
-                    ui.add(egui::Label::new(RichText::new(s(r, "title"))).truncate());
-                });
-                if resp.response.interact(Sense::click()).clicked() {
-                    open_run = Some(r.clone());
-                }
-                ui.add_space(4.0);
-            }
-            if let Some(r) = open_run {
-                let title = format!("{} UTC", r["started_at"].as_f64().map(when_epoch).unwrap_or_default());
-                if s(&r, "source") == "cron" {
-                    self.routines.view = Some((title, "Loading…".into()));
-                    self.routines.view_rx = Some(self.rt_req("GET", format!("/api/sessions/{}/messages?limit=200{}", enc(s(&r, "id")), pq(&profile, '&')), None, 30));
-                } else {
-                    // Script-only fire: the API only exposes a preview of the output doc.
-                    let text = format!("{}\n\n(Only a preview is available for script-only runs.)", s(&r, "preview"));
-                    self.routines.view = Some((title, text));
-                }
-            }
-            if let Some((t, text)) = &self.routines.view {
                 ui.add_space(8.0);
-                egui::Frame::new().fill(card).corner_radius(12).inner_margin(10).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(RichText::new(format!("Output of {t}")).color(muted));
-                    ui.add(egui::Label::new(RichText::new(text).monospace().size(13.0)).wrap().selectable(true));
+                ui.horizontal_wrapped(|ui| {
+                    let btn = |ui: &mut egui::Ui, t: &str, on: bool| {
+                        ui.add_enabled(on, egui::Button::new(t).min_size(egui::vec2(0.0, 44.0)))
+                            .clicked()
+                    };
+                    if st == "paused" || st == "disabled" {
+                        if btn(ui, "Resume", idle) {
+                            act = Some((
+                                "POST",
+                                format!("{base}/resume{}", pq(&profile, '?')),
+                                None,
+                                "Resumed",
+                            ));
+                        }
+                    } else if st != "completed" && btn(ui, "Pause", idle) {
+                        act = Some((
+                            "POST",
+                            format!("{base}/pause{}", pq(&profile, '?')),
+                            None,
+                            "Paused",
+                        ));
+                    }
+                    if btn(ui, "Run now", idle && !live) {
+                        act = Some((
+                            "POST",
+                            format!("{base}/trigger{}", pq(&profile, '?')),
+                            None,
+                            "Run finished",
+                        ));
+                    }
+                    if live && btn(ui, "Stop run", idle) {
+                        act = Some((
+                            "POST",
+                            format!("{base}/cancel{}", pq(&profile, '?')),
+                            None,
+                            "Stop requested",
+                        ));
+                    }
+                    if btn(ui, "Edit", idle) {
+                        self.routines.form = Form {
+                            edit: Some(id.clone()),
+                            profile: profile.clone(),
+                            name: s(&job, "name").into(),
+                            prompt: s(&job, "prompt").into(),
+                            schedule: s(&job, "schedule_display").into(),
+                            deliver: s(&job, "deliver").into(),
+                            repeat: String::new(),
+                        };
+                        self.routines.mode = Mode::Form;
+                    }
+                    if self.routines.confirm_delete {
+                        if btn(ui, "Confirm delete", idle) {
+                            act = Some((
+                                "DELETE",
+                                format!("{base}{}", pq(&profile, '?')),
+                                None,
+                                "Deleted",
+                            ));
+                            self.routines.confirm_delete = false;
+                            self.routines.mode = Mode::List;
+                            self.routines.sel = None;
+                        }
+                        if btn(ui, "Cancel", true) {
+                            self.routines.confirm_delete = false;
+                        }
+                    } else if btn(ui, "Delete", idle) {
+                        self.routines.confirm_delete = true;
+                    }
                 });
-                if ui.add(egui::Button::new("Close output").min_size(egui::vec2(0.0, 44.0))).clicked() {
-                    self.routines.view = None;
+                if self.routines.act_rx.is_some() {
+                    ui.label(
+                        RichText::new("Working… (Run now waits for the job to finish)")
+                            .color(muted),
+                    );
                 }
-            }
-        });
+                ui.add_space(10.0);
+                ui.label(RichText::new("Run history").font(FontId::new(18.0, bold())));
+                if !self.routines.runs_loaded {
+                    ui.label(RichText::new("Loading…").color(muted));
+                } else if self.routines.runs.is_empty() {
+                    ui.label(RichText::new("No runs yet").color(muted));
+                }
+                let mut open_run: Option<Value> = None;
+                for r in &self.routines.runs {
+                    let t = r["started_at"]
+                        .as_f64()
+                        .map(when_epoch)
+                        .unwrap_or_else(|| "-".into());
+                    let resp = egui::Frame::new()
+                        .fill(card)
+                        .corner_radius(12)
+                        .inner_margin(10)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(
+                                RichText::new(format!("{t} UTC · {}", s(r, "source")))
+                                    .color(muted)
+                                    .size(13.0),
+                            );
+                            ui.add(egui::Label::new(RichText::new(s(r, "title"))).truncate());
+                        });
+                    if resp.response.interact(Sense::click()).clicked() {
+                        open_run = Some(r.clone());
+                    }
+                    ui.add_space(4.0);
+                }
+                if let Some(r) = open_run {
+                    let title = format!(
+                        "{} UTC",
+                        r["started_at"].as_f64().map(when_epoch).unwrap_or_default()
+                    );
+                    if s(&r, "source") == "cron" {
+                        self.routines.view = Some((title, "Loading…".into()));
+                        self.routines.view_rx = Some(self.rt_req(
+                            "GET",
+                            format!(
+                                "/api/sessions/{}/messages?limit=200{}",
+                                enc(s(&r, "id")),
+                                pq(&profile, '&')
+                            ),
+                            None,
+                            30,
+                        ));
+                    } else {
+                        // Script-only fire: the API only exposes a preview of the output doc.
+                        let text = format!(
+                            "{}\n\n(Only a preview is available for script-only runs.)",
+                            s(&r, "preview")
+                        );
+                        self.routines.view = Some((title, text));
+                    }
+                }
+                if let Some((t, text)) = &self.routines.view {
+                    ui.add_space(8.0);
+                    egui::Frame::new()
+                        .fill(card)
+                        .corner_radius(12)
+                        .inner_margin(10)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(RichText::new(format!("Output of {t}")).color(muted));
+                            ui.add(
+                                egui::Label::new(RichText::new(text).monospace().size(13.0))
+                                    .wrap()
+                                    .selectable(true),
+                            );
+                        });
+                    if ui
+                        .add(egui::Button::new("Close output").min_size(egui::vec2(0.0, 44.0)))
+                        .clicked()
+                    {
+                        self.routines.view = None;
+                    }
+                }
+            });
         if let Some((m, p, b, done)) = act {
             self.rt_act(m, p, b, done);
         }
@@ -638,60 +899,128 @@ impl HermesApp {
     fn rt_form_ui(&mut self, ui: &mut egui::Ui) {
         let (card, muted, _) = self.rt_colors();
         let editing = self.routines.form.edit.is_some();
-        if self.rt_title_bar(ui, if editing { "Edit routine" } else { "New routine" }) {
+        if self.rt_title_bar(
+            ui,
+            if editing {
+                "Edit routine"
+            } else {
+                "New routine"
+            },
+        ) {
             self.routines.mode = if editing { Mode::Detail } else { Mode::List };
             return;
         }
         let mut submit = false;
         let profiles: Vec<String> = self.profiles.iter().map(|p| p.name.clone()).collect();
         let targets = self.routines.targets.clone();
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            egui::Frame::new().fill(card).corner_radius(16).inner_margin(12).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let f = &mut self.routines.form;
-                ui.label(RichText::new("Name").color(muted));
-                ui.add(egui::TextEdit::singleline(&mut f.name).hint_text("Daily digest").desired_width(f32::INFINITY));
-                ui.label(RichText::new("Prompt").color(muted));
-                ui.add(egui::TextEdit::multiline(&mut f.prompt).hint_text("What should the agent do each run?").desired_rows(4).desired_width(f32::INFINITY));
-                ui.label(RichText::new("Schedule").color(muted));
-                ui.add(egui::TextEdit::singleline(&mut f.schedule).hint_text("every 2h  ·  30m  ·  0 9 * * *").desired_width(f32::INFINITY));
-                ui.label(RichText::new("Deliver to").color(muted));
-                egui::ComboBox::from_id_salt("rt_deliver")
-                    .selected_text(if f.deliver.is_empty() { "local" } else { f.deliver.as_str() })
-                    .width(240.0)
-                    .show_ui(ui, |ui| {
-                        if targets.is_empty() {
-                            ui.selectable_value(&mut f.deliver, "local".to_string(), "Local (save only)");
-                        }
-                        for (id, name) in &targets {
-                            ui.selectable_value(&mut f.deliver, id.clone(), format!("{name} ({id})"));
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                egui::Frame::new()
+                    .fill(card)
+                    .corner_radius(16)
+                    .inner_margin(12)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let f = &mut self.routines.form;
+                        ui.label(RichText::new("Name").color(muted));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut f.name)
+                                .hint_text("Daily digest")
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.label(RichText::new("Prompt").color(muted));
+                        ui.add(
+                            egui::TextEdit::multiline(&mut f.prompt)
+                                .hint_text("What should the agent do each run?")
+                                .desired_rows(4)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.label(RichText::new("Schedule").color(muted));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut f.schedule)
+                                .hint_text("every 2h  ·  30m  ·  0 9 * * *")
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.label(RichText::new("Deliver to").color(muted));
+                        egui::ComboBox::from_id_salt("rt_deliver")
+                            .selected_text(if f.deliver.is_empty() {
+                                "local"
+                            } else {
+                                f.deliver.as_str()
+                            })
+                            .width(240.0)
+                            .show_ui(ui, |ui| {
+                                if targets.is_empty() {
+                                    ui.selectable_value(
+                                        &mut f.deliver,
+                                        "local".to_string(),
+                                        "Local (save only)",
+                                    );
+                                }
+                                for (id, name) in &targets {
+                                    ui.selectable_value(
+                                        &mut f.deliver,
+                                        id.clone(),
+                                        format!("{name} ({id})"),
+                                    );
+                                }
+                            });
+                        if !editing {
+                            ui.label(RichText::new("Profile").color(muted));
+                            if profiles.is_empty() {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut f.profile)
+                                        .hint_text("default")
+                                        .desired_width(200.0),
+                                );
+                            } else {
+                                egui::ComboBox::from_id_salt("rt_profile")
+                                    .selected_text(f.profile.as_str())
+                                    .width(240.0)
+                                    .show_ui(ui, |ui| {
+                                        for p in &profiles {
+                                            ui.selectable_value(&mut f.profile, p.clone(), p);
+                                        }
+                                    });
+                            }
+                            ui.label(
+                                RichText::new("Repeat (blank = forever, \"once\", or a number)")
+                                    .color(muted),
+                            );
+                            ui.add(egui::TextEdit::singleline(&mut f.repeat).desired_width(200.0));
                         }
                     });
-                if !editing {
-                    ui.label(RichText::new("Profile").color(muted));
-                    if profiles.is_empty() {
-                        ui.add(egui::TextEdit::singleline(&mut f.profile).hint_text("default").desired_width(200.0));
-                    } else {
-                        egui::ComboBox::from_id_salt("rt_profile").selected_text(f.profile.as_str()).width(240.0).show_ui(ui, |ui| {
-                            for p in &profiles {
-                                ui.selectable_value(&mut f.profile, p.clone(), p);
-                            }
-                        });
-                    }
-                    ui.label(RichText::new("Repeat (blank = forever, \"once\", or a number)").color(muted));
-                    ui.add(egui::TextEdit::singleline(&mut f.repeat).desired_width(200.0));
-                }
+                ui.add_space(8.0);
+                let idle = self.routines.act_rx.is_none();
+                submit = ui
+                    .add_enabled(
+                        idle,
+                        egui::Button::new(if editing { "Save" } else { "Create" })
+                            .min_size(egui::vec2(120.0, 44.0)),
+                    )
+                    .clicked();
             });
-            ui.add_space(8.0);
-            let idle = self.routines.act_rx.is_none();
-            submit = ui.add_enabled(idle, egui::Button::new(if editing { "Save" } else { "Create" }).min_size(egui::vec2(120.0, 44.0))).clicked();
-        });
         if submit {
             let f = &self.routines.form;
             let built = if let Some(id) = &f.edit {
-                update_body(f).map(|b| ("PUT", format!("/api/cron/jobs/{}{}", enc(id), pq(&f.profile, '?')), b, "Saved"))
+                update_body(f).map(|b| {
+                    (
+                        "PUT",
+                        format!("/api/cron/jobs/{}{}", enc(id), pq(&f.profile, '?')),
+                        b,
+                        "Saved",
+                    )
+                })
             } else {
-                create_body(f).map(|b| ("POST", format!("/api/cron/jobs{}", pq(&f.profile, '?')), b, "Created"))
+                create_body(f).map(|b| {
+                    (
+                        "POST",
+                        format!("/api/cron/jobs{}", pq(&f.profile, '?')),
+                        b,
+                        "Created",
+                    )
+                })
             };
             match built {
                 Ok((m, p, b, done)) => {
@@ -705,8 +1034,19 @@ impl HermesApp {
 }
 
 /// One blocking HTTP call (run on a worker thread). Same auth header as lib.rs `rest_call`.
-fn rt_call(base: &str, token: &str, method: &str, path: &str, body: Option<Value>, secs: u64) -> Result<Value, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(secs))).http_status_as_error(false).build().into();
+fn rt_call(
+    base: &str,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    secs: u64,
+) -> Result<Value, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(secs)))
+        .http_status_as_error(false)
+        .build()
+        .into();
     let url = format!("{}{path}", base.trim().trim_end_matches('/'));
     let tok = ("X-Hermes-Session-Token", token);
     let resp = match (method, body) {
@@ -719,7 +1059,10 @@ fn rt_call(base: &str, token: &str, method: &str, path: &str, body: Option<Value
     };
     let mut resp = resp.map_err(|e| format!("network: {e}"))?;
     let status = resp.status();
-    let v: Value = resp.body_mut().read_json().map_err(|e| format!("HTTP {status}: unreadable body ({e})"))?;
+    let v: Value = resp
+        .body_mut()
+        .read_json()
+        .map_err(|e| format!("HTTP {status}: unreadable body ({e})"))?;
     if status.is_success() {
         Ok(v)
     } else {
@@ -751,7 +1094,11 @@ mod tests {
 
     #[test]
     fn bodies() {
-        let mut f = Form { schedule: "every 2h".into(), prompt: "hi".into(), ..Default::default() };
+        let mut f = Form {
+            schedule: "every 2h".into(),
+            prompt: "hi".into(),
+            ..Default::default()
+        };
         let b = create_body(&f).unwrap();
         assert_eq!(b["deliver"], "local");
         assert!(b.get("repeat").is_none());
@@ -775,7 +1122,10 @@ mod tests {
 
     #[test]
     fn estop() {
-        assert_eq!(estop_from_status("Model: x\nGateway: running"), Estop::Running);
+        assert_eq!(
+            estop_from_status("Model: x\nGateway: running"),
+            Estop::Running
+        );
         let out = "x\n⏸️  PAUSED (global emergency stop — reason: nap; `hermes resume` to lift)\ny";
         match estop_from_status(out) {
             Estop::Paused(l) => assert!(l.starts_with("PAUSED") && l.contains("nap")),
@@ -791,6 +1141,9 @@ mod tests {
             {"role": "assistant", "content": [{"type": "text", "text": "done"}]},
             {"role": "tool", "content": ""}]});
         assert_eq!(run_text(&v), "[user]\ndo it\n\n[assistant]\ndone\n\n");
-        assert_eq!(run_text(&json!({"messages": []})), "This run has no messages.");
+        assert_eq!(
+            run_text(&json!({"messages": []})),
+            "This run has no messages."
+        );
     }
 }

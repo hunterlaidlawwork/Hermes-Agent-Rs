@@ -16,6 +16,9 @@ const PHONE_NOTE: &str = "Runs `hermes host-exec …` on the PC through gateway 
 const RED: Color32 = Color32::from_rgb(248, 81, 73);
 const GREEN: Color32 = Color32::from_rgb(63, 185, 80);
 
+/// Background result of a local `host-exec` run: exit code, stdout, stderr.
+type LocalRx = Option<(Want, Receiver<Result<(i32, String, String), String>>)>;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Want {
     Status,
@@ -88,7 +91,12 @@ fn build_argv(want: Want, confirm: bool, exec_argv: &[String]) -> Vec<String> {
     match want {
         Want::Status => vec!["status".into(), "--json".into()],
         Want::Policy => vec!["policy".into(), "--json".into()],
-        Want::Receipts => vec!["receipts".into(), "--limit".into(), "25".into(), "--json".into()],
+        Want::Receipts => vec![
+            "receipts".into(),
+            "--limit".into(),
+            "25".into(),
+            "--json".into(),
+        ],
         Want::Exec => {
             let mut argv: Vec<String> = vec!["call".into()];
             if confirm {
@@ -142,7 +150,10 @@ fn parse_json_output(out: &str) -> Result<Value, String> {
 /// Decode a gateway `cli.exec` reply: `{blocked, hint, code, output}`.
 fn gateway_parts(v: &Value) -> Result<(i32, String), String> {
     if v["blocked"].as_bool() == Some(true) {
-        return Err(format!("blocked by the gateway: {}", text_of_any(&v["hint"])));
+        return Err(format!(
+            "blocked by the gateway: {}",
+            text_of_any(&v["hint"])
+        ));
     }
     let code = v["code"].as_i64().unwrap_or(-1) as i32;
     Ok((code, text_of_any(&v["output"])))
@@ -156,7 +167,7 @@ pub(crate) struct State {
     receipts: Vec<Value>,
     loading: bool,
     started: Option<Instant>,
-    local_rx: Option<(Want, Receiver<Result<(i32, String, String), String>>)>,
+    local_rx: LocalRx,
     sh_rx: Option<(Want, Answer)>,
     error: String,
     output: String,
@@ -192,7 +203,8 @@ impl HermesApp {
             match split_argv(&self.host_exec.argv_input) {
                 Ok(v) if !v.is_empty() => v,
                 Ok(_) => {
-                    self.host_exec.error = "Failed: enter an argv to run (for example: git status)".into();
+                    self.host_exec.error =
+                        "Failed: enter an argv to run (for example: git status)".into();
                     return;
                 }
                 Err(e) => {
@@ -211,12 +223,16 @@ impl HermesApp {
         if cfg!(target_os = "android") {
             if self.conn != Conn::On || self.client.is_none() {
                 self.host_exec.loading = false;
-                self.host_exec.error = "Failed: not connected — connect to the gateway first.".into();
+                self.host_exec.error =
+                    "Failed: not connected — connect to the gateway first.".into();
                 return;
             }
             if let Some(c) = &self.client {
                 let gw = gateway_argv(&argv);
-                self.host_exec.sh_rx = Some((want, c.call("cli.exec", json!({"argv": gw, "timeout": 120}))));
+                self.host_exec.sh_rx = Some((
+                    want,
+                    c.call("cli.exec", json!({"argv": gw, "timeout": 120})),
+                ));
             }
             return;
         }
@@ -280,15 +296,24 @@ impl HermesApp {
         let wide = self.wide;
         let busy = self.host_exec_busy();
         if busy {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(400));
         }
         self.status_line(ui);
 
         let card_bg = if wide { D_CARD } else { CARD };
-        let fg = if wide { D_FG } else { Color32::from_rgb(236, 236, 238) };
+        let fg = if wide {
+            D_FG
+        } else {
+            Color32::from_rgb(236, 236, 238)
+        };
         let sub = if wide { D_SUB } else { MUTED };
         let accent = if wide { D_PRIMARY } else { ACCENT };
-        let border = if wide { D_BORDER } else { Color32::from_gray(52) };
+        let border = if wide {
+            D_BORDER
+        } else {
+            Color32::from_gray(52)
+        };
 
         let mut action: Option<Want> = None;
         let mut copy: Option<String> = None;
@@ -428,8 +453,8 @@ impl HermesApp {
                             .collect::<Vec<_>>()
                             .join(", ")
                     };
-                    kv_line(ui, "allowed roots", &empty_dash(&roots("allowed_roots")), sub, fg);
-                    kv_line(ui, "denied roots", &empty_dash(&roots("denied_roots")), sub, fg);
+                    kv_line(ui, "allowed roots", empty_dash(&roots("allowed_roots")), sub, fg);
+                    kv_line(ui, "denied roots", empty_dash(&roots("denied_roots")), sub, fg);
                     let list = |key: &str| -> Vec<String> {
                         p[key]
                             .as_array()
@@ -557,7 +582,11 @@ fn apply_result(st: &mut State, want: Want, code: i32, stdout: &str, stderr: &st
                 st.error.clear();
             }
             Err(e) => {
-                let extra = if stderr.trim().is_empty() { String::new() } else { format!(" — {}", truncate_chars(stderr.trim(), 240)) };
+                let extra = if stderr.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(" — {}", truncate_chars(stderr.trim(), 240))
+                };
                 st.error = format!("Failed: {e}{extra}");
             }
         },
@@ -567,7 +596,11 @@ fn apply_result(st: &mut State, want: Want, code: i32, stdout: &str, stderr: &st
                 st.error.clear();
             }
             Err(e) => {
-                let extra = if stderr.trim().is_empty() { String::new() } else { format!(" — {}", truncate_chars(stderr.trim(), 240)) };
+                let extra = if stderr.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(" — {}", truncate_chars(stderr.trim(), 240))
+                };
                 st.error = format!("Failed: {e}{extra}");
             }
         },
@@ -577,7 +610,11 @@ fn apply_result(st: &mut State, want: Want, code: i32, stdout: &str, stderr: &st
                 st.error.clear();
             }
             Err(e) => {
-                let extra = if stderr.trim().is_empty() { String::new() } else { format!(" — {}", truncate_chars(stderr.trim(), 240)) };
+                let extra = if stderr.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(" — {}", truncate_chars(stderr.trim(), 240))
+                };
                 st.error = format!("Failed: {e}{extra}");
             }
         },
@@ -595,7 +632,11 @@ fn apply_result(st: &mut State, want: Want, code: i32, stdout: &str, stderr: &st
             if code != 0 {
                 parts.push(format!("[exit {code}]"));
             }
-            st.output = if parts.is_empty() { "[no output]".into() } else { parts.join("\n") };
+            st.output = if parts.is_empty() {
+                "[no output]".into()
+            } else {
+                parts.join("\n")
+            };
             st.error.clear();
             if code == 0 {
                 st.refresh_after = true;
@@ -620,13 +661,23 @@ fn receipt_lines(items: &[Value]) -> Vec<String> {
             .join(" ");
         let decision = text_of_any(&it["decision"]);
         let code = text_of_any(&it["code"]);
-        let tag = if code.is_empty() { decision } else { format!("{decision} ({code})") };
+        let tag = if code.is_empty() {
+            decision
+        } else {
+            format!("{decision} ({code})")
+        };
         let exit = if it["exit_code"].is_null() {
             String::new()
         } else {
             format!(" exit={}", text_of_any(&it["exit_code"]))
         };
-        lines.push(format!("{} {}{} · {}", text_of_any(&it["time_utc"]), tag, exit, argv));
+        lines.push(format!(
+            "{} {}{} · {}",
+            text_of_any(&it["time_utc"]),
+            tag,
+            exit,
+            argv
+        ));
     }
     lines
 }
@@ -642,22 +693,48 @@ fn empty_dash(s: &str) -> &str {
 fn kv_line(ui: &mut egui::Ui, k: &str, v: &str, sub: Color32, fg: Color32) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(k).color(sub).size(13.0));
-        ui.add(egui::Label::new(RichText::new(v).color(fg).size(13.0)).wrap().selectable(true));
+        ui.add(
+            egui::Label::new(RichText::new(v).color(fg).size(13.0))
+                .wrap()
+                .selectable(true),
+        );
     });
 }
 
-fn action_btn(ui: &mut egui::Ui, label: &str, phone: bool, primary: bool, accent: Color32, card_bg: Color32) -> bool {
+fn action_btn(
+    ui: &mut egui::Ui,
+    label: &str,
+    phone: bool,
+    primary: bool,
+    accent: Color32,
+    card_bg: Color32,
+) -> bool {
     let fill = if primary { accent } else { card_bg };
-    let text = RichText::new(label).size(if phone { 17.0 } else { 14.0 }).color(Color32::WHITE);
+    let text = RichText::new(label)
+        .size(if phone { 17.0 } else { 14.0 })
+        .color(Color32::WHITE);
     let b = egui::Button::new(text)
         .fill(fill)
-        .stroke(Stroke::new(1.0, if primary { accent } else { Color32::from_gray(58) }))
+        .stroke(Stroke::new(
+            1.0,
+            if primary {
+                accent
+            } else {
+                Color32::from_gray(58)
+            },
+        ))
         .corner_radius(if phone { 18 } else { 8 })
         .min_size(egui::vec2(0.0, if phone { 44.0 } else { 30.0 }));
     ui.add(b).clicked()
 }
 
-fn card_frame(ui: &mut egui::Ui, card_bg: Color32, border: Color32, wide: bool, add: impl FnOnce(&mut egui::Ui)) {
+fn card_frame(
+    ui: &mut egui::Ui,
+    card_bg: Color32,
+    border: Color32,
+    wide: bool,
+    add: impl FnOnce(&mut egui::Ui),
+) {
     egui::Frame::new()
         .fill(card_bg)
         .corner_radius(if wide { 14 } else { 20 })
@@ -721,15 +798,28 @@ mod tests {
 
     #[test]
     fn build_argv_matches_cli_verbs() {
-        assert_eq!(build_argv(Want::Status, false, &[]), vec!["status", "--json"]);
-        assert_eq!(build_argv(Want::Policy, false, &[]), vec!["policy", "--json"]);
-        assert_eq!(build_argv(Want::Receipts, false, &[]), vec!["receipts", "--limit", "25", "--json"]);
+        assert_eq!(
+            build_argv(Want::Status, false, &[]),
+            vec!["status", "--json"]
+        );
+        assert_eq!(
+            build_argv(Want::Policy, false, &[]),
+            vec!["policy", "--json"]
+        );
+        assert_eq!(
+            build_argv(Want::Receipts, false, &[]),
+            vec!["receipts", "--limit", "25", "--json"]
+        );
         assert_eq!(
             build_argv(Want::Exec, false, &["git".into(), "status".into()]),
             vec!["call", "--", "git", "status"]
         );
         assert_eq!(
-            build_argv(Want::Exec, true, &["docker".into(), "rm".into(), "x".into()]),
+            build_argv(
+                Want::Exec,
+                true,
+                &["docker".into(), "rm".into(), "x".into()]
+            ),
             vec!["call", "--confirm", "--", "docker", "rm", "x"]
         );
     }

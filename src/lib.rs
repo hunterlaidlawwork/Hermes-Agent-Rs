@@ -2,53 +2,56 @@
 //! (JSON-RPC over `/api/ws`, auth = deployment session token), the transport the official apps use.
 //! Chat history lives on the gateway; this app keeps only the connection settings.
 
-pub mod shell;
+pub mod agents;
+pub mod android;
+pub mod audit;
+pub mod avatars;
+pub mod center;
 pub mod chatlist;
+pub mod claude_ref;
 pub mod commands;
 pub mod composer;
-pub mod transcript;
-pub mod agents;
-pub mod market;
-pub mod routines;
+pub mod council;
+pub mod host_exec;
 pub mod inbox;
 pub mod library;
-pub mod messaging;
-pub mod center;
-pub mod council;
-pub mod research;
-pub mod audit;
-pub mod platform_dev;
 pub mod littlebit;
 pub mod lobby;
-pub mod powerkit;
-pub mod terminal;
-pub mod stackhub;
-pub mod onestack;
-pub mod claude_ref;
-pub mod host_exec;
-pub mod privacy;
-pub mod prefs;
 pub mod markdown;
-pub mod toolcards;
-pub mod avatars;
-pub mod android;
-pub mod voice;
+pub mod market;
+pub mod messaging;
+pub mod onestack;
+pub mod platform_dev;
+pub mod powerkit;
+pub mod prefs;
+pub mod privacy;
+pub mod research;
+pub mod routines;
 pub mod rpc;
 pub mod secrets;
+pub mod shell;
+pub mod stackhub;
+pub mod terminal;
+pub mod toolcards;
+pub mod transcript;
+pub mod voice;
 
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use egui::{Align, Align2, Color32, FontFamily, FontId, Layout, RichText, Sense, Stroke, TextStyle};
+use egui::{
+    Align, Align2, Color32, FontFamily, FontId, Layout, RichText, Sense, Stroke, TextStyle,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use rpc::{Client, Incoming};
 
 #[cfg(target_os = "android")]
-static ANDROID_APP: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> = std::sync::OnceLock::new();
+static ANDROID_APP: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> =
+    std::sync::OnceLock::new();
 
 /// Text on the Android clipboard, read through JNI (egui has no clipboard on Android).
 #[cfg(target_os = "android")]
@@ -59,17 +62,47 @@ fn android_clipboard() -> Option<String> {
     let mut env = vm.attach_current_thread().ok()?;
     let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
     let name = env.new_string("clipboard").ok()?;
-    let cm = env.call_method(&activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[(&name).into()]).ok()?.l().ok()?;
-    let clip = env.call_method(&cm, "getPrimaryClip", "()Landroid/content/ClipData;", &[]).ok()?.l().ok()?;
+    let cm = env
+        .call_method(
+            &activity,
+            "getSystemService",
+            "(Ljava/lang/String;)Ljava/lang/Object;",
+            &[(&name).into()],
+        )
+        .ok()?
+        .l()
+        .ok()?;
+    let clip = env
+        .call_method(&cm, "getPrimaryClip", "()Landroid/content/ClipData;", &[])
+        .ok()?
+        .l()
+        .ok()?;
     if clip.is_null() {
         return None;
     }
-    let item = env.call_method(&clip, "getItemAt", "(I)Landroid/content/ClipData$Item;", &[0.into()]).ok()?.l().ok()?;
-    let text = env.call_method(&item, "getText", "()Ljava/lang/CharSequence;", &[]).ok()?.l().ok()?;
+    let item = env
+        .call_method(
+            &clip,
+            "getItemAt",
+            "(I)Landroid/content/ClipData$Item;",
+            &[0.into()],
+        )
+        .ok()?
+        .l()
+        .ok()?;
+    let text = env
+        .call_method(&item, "getText", "()Ljava/lang/CharSequence;", &[])
+        .ok()?
+        .l()
+        .ok()?;
     if text.is_null() {
         return None;
     }
-    let s = env.call_method(&text, "toString", "()Ljava/lang/String;", &[]).ok()?.l().ok()?;
+    let s = env
+        .call_method(&text, "toString", "()Ljava/lang/String;", &[])
+        .ok()?
+        .l()
+        .ok()?;
     let js = JString::from(s);
     let out: String = env.get_string(&js).ok()?.into();
     Some(out)
@@ -161,13 +194,35 @@ const OSWALD: &[u8] = include_bytes!("../assets/fonts/desktop/Oswald.ttf");
 /// Phone look = Lora serif; desktop look = Mona Sans body + Oswald display, as in the official desktop app.
 fn install_fonts(ctx: &egui::Context, wide: bool) {
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert("lora".into(), Arc::new(egui::FontData::from_static(LORA)));
-    fonts.font_data.insert("lora-bold".into(), Arc::new(egui::FontData::from_static(LORA_BOLD)));
-    fonts.font_data.insert("mona".into(), Arc::new(egui::FontData::from_static(MONA)));
-    fonts.font_data.insert("oswald".into(), Arc::new(egui::FontData::from_static(OSWALD)));
-    let fallback = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    let (body, head) = if wide { ("mona", "oswald") } else { ("lora", "lora-bold") };
-    fonts.families.entry(FontFamily::Proportional).or_default().insert(0, body.into());
+    fonts
+        .font_data
+        .insert("lora".into(), Arc::new(egui::FontData::from_static(LORA)));
+    fonts.font_data.insert(
+        "lora-bold".into(),
+        Arc::new(egui::FontData::from_static(LORA_BOLD)),
+    );
+    fonts
+        .font_data
+        .insert("mona".into(), Arc::new(egui::FontData::from_static(MONA)));
+    fonts.font_data.insert(
+        "oswald".into(),
+        Arc::new(egui::FontData::from_static(OSWALD)),
+    );
+    let fallback = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let (body, head) = if wide {
+        ("mona", "oswald")
+    } else {
+        ("lora", "lora-bold")
+    };
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, body.into());
     let mut b = vec![head.to_string()];
     b.extend(fallback);
     fonts.families.insert(bold(), b);
@@ -179,11 +234,22 @@ fn install_theme(ctx: &egui::Context) {
 
     ctx.set_visuals(phone_visuals());
     ctx.global_style_mut(|s| {
-        s.text_styles.insert(TextStyle::Body, FontId::new(18.0, FontFamily::Proportional));
-        s.text_styles.insert(TextStyle::Button, FontId::new(18.0, FontFamily::Proportional));
-        s.text_styles.insert(TextStyle::Heading, FontId::new(26.0, bold()));
-        s.text_styles.insert(TextStyle::Small, FontId::new(14.0, FontFamily::Proportional));
-        s.text_styles.insert(TextStyle::Monospace, FontId::new(15.0, FontFamily::Monospace));
+        s.text_styles
+            .insert(TextStyle::Body, FontId::new(18.0, FontFamily::Proportional));
+        s.text_styles.insert(
+            TextStyle::Button,
+            FontId::new(18.0, FontFamily::Proportional),
+        );
+        s.text_styles
+            .insert(TextStyle::Heading, FontId::new(26.0, bold()));
+        s.text_styles.insert(
+            TextStyle::Small,
+            FontId::new(14.0, FontFamily::Proportional),
+        );
+        s.text_styles.insert(
+            TextStyle::Monospace,
+            FontId::new(15.0, FontFamily::Monospace),
+        );
         s.spacing.item_spacing = egui::vec2(10.0, 10.0);
     });
 }
@@ -241,14 +307,21 @@ fn paint_icon_sized(p: &egui::Painter, c: egui::Pos2, icon: Icon, color: Color32
         }
         Icon::Pencil => {
             p.line_segment([pt(-6.0, 6.0), pt(7.0, -7.0)], Stroke::new(5.0 * s, color));
-            p.add(egui::Shape::convex_polygon(vec![pt(-9.0, 9.0), pt(-8.0, 3.0), pt(-3.0, 8.0)], color, Stroke::NONE));
+            p.add(egui::Shape::convex_polygon(
+                vec![pt(-9.0, 9.0), pt(-8.0, 3.0), pt(-3.0, 8.0)],
+                color,
+                Stroke::NONE,
+            ));
         }
         Icon::Gear => {
             p.circle_stroke(c, 6.5 * s, st);
             for i in 0..8 {
                 let a = i as f32 * std::f32::consts::FRAC_PI_4;
                 let (s_, co) = a.sin_cos();
-                p.line_segment([pt(co * 9.0, s_ * 9.0), pt(co * 12.0, s_ * 12.0)], Stroke::new(3.0 * s, color));
+                p.line_segment(
+                    [pt(co * 9.0, s_ * 9.0), pt(co * 12.0, s_ * 12.0)],
+                    Stroke::new(3.0 * s, color),
+                );
             }
         }
         Icon::Refresh => {
@@ -260,7 +333,14 @@ fn paint_icon_sized(p: &egui::Painter, c: egui::Pos2, icon: Icon, color: Color32
                 .collect();
             let end = *pts.last().unwrap();
             line(pts, st);
-            line(vec![egui::pos2(end.x - 1.0 * s, end.y - 6.0 * s), end, egui::pos2(end.x + 6.0 * s, end.y - 1.0 * s)], st);
+            line(
+                vec![
+                    egui::pos2(end.x - 1.0 * s, end.y - 6.0 * s),
+                    end,
+                    egui::pos2(end.x + 6.0 * s, end.y - 1.0 * s),
+                ],
+                st,
+            );
         }
         Icon::Search => {
             p.circle_stroke(pt(-1.5, -1.5), 6.0 * s, st);
@@ -268,11 +348,28 @@ fn paint_icon_sized(p: &egui::Painter, c: egui::Pos2, icon: Icon, color: Color32
         }
         Icon::Chat => {
             // speech bubble: box with a tail at the bottom-left
-            line(vec![pt(-8.0, -7.0), pt(8.0, -7.0), pt(8.0, 4.0), pt(-2.0, 4.0), pt(-6.0, 8.0), pt(-6.0, 4.0), pt(-8.0, 4.0), pt(-8.0, -7.0)], st);
+            line(
+                vec![
+                    pt(-8.0, -7.0),
+                    pt(8.0, -7.0),
+                    pt(8.0, 4.0),
+                    pt(-2.0, 4.0),
+                    pt(-6.0, 8.0),
+                    pt(-6.0, 4.0),
+                    pt(-8.0, 4.0),
+                    pt(-8.0, -7.0),
+                ],
+                st,
+            );
         }
         Icon::Agent => {
             // robot head + antenna
-            p.rect_stroke(egui::Rect::from_center_size(pt(0.0, 2.0), egui::vec2(15.0 * s, 12.0 * s)), 3.0 * s, st, egui::StrokeKind::Inside);
+            p.rect_stroke(
+                egui::Rect::from_center_size(pt(0.0, 2.0), egui::vec2(15.0 * s, 12.0 * s)),
+                3.0 * s,
+                st,
+                egui::StrokeKind::Inside,
+            );
             p.line_segment([pt(0.0, -4.0), pt(0.0, -8.0)], st);
             p.circle_filled(pt(0.0, -9.0), 1.6 * s, color);
             p.circle_filled(pt(-3.5, 1.0), 1.5 * s, color);
@@ -287,7 +384,12 @@ fn paint_icon_sized(p: &egui::Painter, c: egui::Pos2, icon: Icon, color: Color32
         Icon::Market => {
             // 2x2 grid
             for (dx, dy) in [(-5.0, -5.0), (5.0, -5.0), (-5.0, 5.0), (5.0, 5.0)] {
-                p.rect_stroke(egui::Rect::from_center_size(pt(dx, dy), egui::vec2(7.0 * s, 7.0 * s)), 1.5 * s, st, egui::StrokeKind::Inside);
+                p.rect_stroke(
+                    egui::Rect::from_center_size(pt(dx, dy), egui::vec2(7.0 * s, 7.0 * s)),
+                    1.5 * s,
+                    st,
+                    egui::StrokeKind::Inside,
+                );
             }
         }
         Icon::Library => {
@@ -303,14 +405,29 @@ fn paint_icon_sized(p: &egui::Painter, c: egui::Pos2, icon: Icon, color: Color32
         }
         Icon::Tray => {
             // inbox tray
-            line(vec![pt(-8.0, -8.0), pt(-8.0, 8.0), pt(8.0, 8.0), pt(8.0, -8.0)], st);
-            line(vec![pt(-8.0, 2.0), pt(-3.0, 2.0), pt(-1.5, 4.5), pt(1.5, 4.5), pt(3.0, 2.0), pt(8.0, 2.0)], st);
+            line(
+                vec![pt(-8.0, -8.0), pt(-8.0, 8.0), pt(8.0, 8.0), pt(8.0, -8.0)],
+                st,
+            );
+            line(
+                vec![
+                    pt(-8.0, 2.0),
+                    pt(-3.0, 2.0),
+                    pt(-1.5, 4.5),
+                    pt(1.5, 4.5),
+                    pt(3.0, 2.0),
+                    pt(8.0, 2.0),
+                ],
+                st,
+            );
         }
         Icon::Gauge => {
-            let pts: Vec<egui::Pos2> = (0..=16).map(|i| {
-                let a = (200.0 - i as f32 * 14.0).to_radians();
-                pt(a.cos() * 8.5, a.sin() * 8.5 + 2.0)
-            }).collect();
+            let pts: Vec<egui::Pos2> = (0..=16)
+                .map(|i| {
+                    let a = (200.0 - i as f32 * 14.0).to_radians();
+                    pt(a.cos() * 8.5, a.sin() * 8.5 + 2.0)
+                })
+                .collect();
             line(pts, st);
             line(vec![pt(0.0, 3.0), pt(5.0, -3.0)], st);
         }
@@ -324,7 +441,18 @@ fn paint_icon_sized(p: &egui::Painter, c: egui::Pos2, icon: Icon, color: Color32
             p.line_segment([pt(5.0, -8.0), pt(5.0, 6.0)], st);
         }
         Icon::Folder => {
-            line(vec![pt(-8.0, -6.0), pt(-2.0, -6.0), pt(0.5, -3.5), pt(8.0, -3.5), pt(8.0, 7.0), pt(-8.0, 7.0), pt(-8.0, -6.0)], st);
+            line(
+                vec![
+                    pt(-8.0, -6.0),
+                    pt(-2.0, -6.0),
+                    pt(0.5, -3.5),
+                    pt(8.0, -3.5),
+                    pt(8.0, 7.0),
+                    pt(-8.0, 7.0),
+                    pt(-8.0, -6.0),
+                ],
+                st,
+            );
         }
         Icon::Layers => {
             for dy in [-5.0, 0.0, 5.0] {
@@ -334,14 +462,39 @@ fn paint_icon_sized(p: &egui::Painter, c: egui::Pos2, icon: Icon, color: Color32
         Icon::Users => {
             p.circle_stroke(pt(-3.5, -4.0), 3.2 * s, st);
             p.circle_stroke(pt(4.5, -3.0), 2.6 * s, st);
-            line(vec![pt(-9.0, 7.0), pt(-9.0, 4.0), pt(-3.5, 1.5), pt(2.0, 4.0), pt(2.0, 7.0)], st);
+            line(
+                vec![
+                    pt(-9.0, 7.0),
+                    pt(-9.0, 4.0),
+                    pt(-3.5, 1.5),
+                    pt(2.0, 4.0),
+                    pt(2.0, 7.0),
+                ],
+                st,
+            );
             line(vec![pt(4.5, 1.0), pt(8.5, 2.5), pt(8.5, 7.0)], st);
         }
         Icon::Shield => {
-            line(vec![pt(0.0, -9.0), pt(7.0, -6.0), pt(7.0, 1.0), pt(0.0, 9.0), pt(-7.0, 1.0), pt(-7.0, -6.0), pt(0.0, -9.0)], st);
+            line(
+                vec![
+                    pt(0.0, -9.0),
+                    pt(7.0, -6.0),
+                    pt(7.0, 1.0),
+                    pt(0.0, 9.0),
+                    pt(-7.0, 1.0),
+                    pt(-7.0, -6.0),
+                    pt(0.0, -9.0),
+                ],
+                st,
+            );
         }
         Icon::Chip => {
-            p.rect_stroke(egui::Rect::from_center_size(c, egui::vec2(11.0 * s, 11.0 * s)), 2.0 * s, st, egui::StrokeKind::Inside);
+            p.rect_stroke(
+                egui::Rect::from_center_size(c, egui::vec2(11.0 * s, 11.0 * s)),
+                2.0 * s,
+                st,
+                egui::StrokeKind::Inside,
+            );
             for d in [-4.0, 0.0, 4.0] {
                 p.line_segment([pt(d, -8.0), pt(d, -5.5)], st);
                 p.line_segment([pt(d, 5.5), pt(d, 8.0)], st);
@@ -350,10 +503,35 @@ fn paint_icon_sized(p: &egui::Painter, c: egui::Pos2, icon: Icon, color: Color32
             }
         }
         Icon::Bolt => {
-            line(vec![pt(2.0, -9.0), pt(-5.0, 1.0), pt(0.0, 1.0), pt(-2.0, 9.0), pt(5.0, -1.0), pt(0.0, -1.0), pt(2.0, -9.0)], st);
+            line(
+                vec![
+                    pt(2.0, -9.0),
+                    pt(-5.0, 1.0),
+                    pt(0.0, 1.0),
+                    pt(-2.0, 9.0),
+                    pt(5.0, -1.0),
+                    pt(0.0, -1.0),
+                    pt(2.0, -9.0),
+                ],
+                st,
+            );
         }
         Icon::Bell => {
-            line(vec![pt(-7.0, 5.0), pt(-6.0, 3.0), pt(-6.0, -1.0), pt(-3.0, -5.5), pt(0.0, -7.0), pt(3.0, -5.5), pt(6.0, -1.0), pt(6.0, 3.0), pt(7.0, 5.0), pt(-7.0, 5.0)], st);
+            line(
+                vec![
+                    pt(-7.0, 5.0),
+                    pt(-6.0, 3.0),
+                    pt(-6.0, -1.0),
+                    pt(-3.0, -5.5),
+                    pt(0.0, -7.0),
+                    pt(3.0, -5.5),
+                    pt(6.0, -1.0),
+                    pt(6.0, 3.0),
+                    pt(7.0, 5.0),
+                    pt(-7.0, 5.0),
+                ],
+                st,
+            );
             p.line_segment([pt(-2.0, 7.5), pt(2.0, 7.5)], st);
         }
         Icon::Plus => {
@@ -366,8 +544,14 @@ fn paint_icon_sized(p: &egui::Painter, c: egui::Pos2, icon: Icon, color: Color32
         }
         Icon::Trash => {
             p.line_segment([pt(-8.0, -5.0), pt(8.0, -5.0)], st);
-            line(vec![pt(-4.5, -5.0), pt(-4.0, -8.0), pt(4.0, -8.0), pt(4.5, -5.0)], st);
-            line(vec![pt(-6.0, -5.0), pt(-5.0, 8.0), pt(5.0, 8.0), pt(6.0, -5.0)], st);
+            line(
+                vec![pt(-4.5, -5.0), pt(-4.0, -8.0), pt(4.0, -8.0), pt(4.5, -5.0)],
+                st,
+            );
+            line(
+                vec![pt(-6.0, -5.0), pt(-5.0, 8.0), pt(5.0, 8.0), pt(6.0, -5.0)],
+                st,
+            );
         }
         Icon::Menu => {
             for dy in [-5.0, 0.0, 5.0] {
@@ -379,27 +563,60 @@ fn paint_icon_sized(p: &egui::Painter, c: egui::Pos2, icon: Icon, color: Color32
 
 fn round_btn(ui: &mut egui::Ui, icon: Icon) -> egui::Response {
     let (r, p) = ui.allocate_painter(egui::vec2(44.0, 44.0), Sense::click());
-    let fill = if r.is_pointer_button_down_on() { Color32::from_gray(44) } else { Color32::from_gray(10) };
-    p.circle(r.rect.center(), 21.0, fill, Stroke::new(1.0, Color32::from_gray(52)));
-    let color = if ui.is_enabled() { Color32::WHITE } else { Color32::from_gray(90) };
+    let fill = if r.is_pointer_button_down_on() {
+        Color32::from_gray(44)
+    } else {
+        Color32::from_gray(10)
+    };
+    p.circle(
+        r.rect.center(),
+        21.0,
+        fill,
+        Stroke::new(1.0, Color32::from_gray(52)),
+    );
+    let color = if ui.is_enabled() {
+        Color32::WHITE
+    } else {
+        Color32::from_gray(90)
+    };
     paint_icon(&p, r.rect.center(), icon, color);
     r
 }
 
 fn avatar_color(name: &str) -> Color32 {
-    AVATARS[name.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize)) % AVATARS.len()]
+    AVATARS[name
+        .bytes()
+        .fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize))
+        % AVATARS.len()]
 }
 
 fn paint_avatar(p: &egui::Painter, center: egui::Pos2, radius: f32, name: &str) {
     p.circle_filled(center, radius, avatar_color(name));
-    let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "H".into());
-    p.text(center, Align2::CENTER_CENTER, initial, FontId::new(radius * 0.95, bold()), Color32::WHITE);
+    let initial = name
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_else(|| "H".into());
+    p.text(
+        center,
+        Align2::CENTER_CENTER,
+        initial,
+        FontId::new(radius * 0.95, bold()),
+        Color32::WHITE,
+    );
 }
 
 /// One list row: optional avatar, a serif title, a muted second line, right-aligned note.
 /// Kept for the other screen modules (see WORKERS.md); the shell now draws its own rows.
 #[allow(dead_code)]
-fn list_row(ui: &mut egui::Ui, title: &str, sub: &str, right: &str, avatar: Option<&str>, indent: f32) -> egui::Response {
+fn list_row(
+    ui: &mut egui::Ui,
+    title: &str,
+    sub: &str,
+    right: &str,
+    avatar: Option<&str>,
+    indent: f32,
+) -> egui::Response {
     let h = if sub.is_empty() { 58.0 } else { 70.0 };
     let (r, p) = ui.allocate_painter(egui::vec2(ui.available_width(), h), Sense::click());
     if r.is_pointer_button_down_on() {
@@ -413,7 +630,10 @@ fn list_row(ui: &mut egui::Ui, title: &str, sub: &str, right: &str, avatar: Opti
     } else {
         // tree stub, as the official app nests sessions under an agent
         let s = Stroke::new(1.0, Color32::from_gray(60));
-        p.line_segment([egui::pos2(x + 6.0, r.rect.top()), egui::pos2(x + 6.0, cy)], s);
+        p.line_segment(
+            [egui::pos2(x + 6.0, r.rect.top()), egui::pos2(x + 6.0, cy)],
+            s,
+        );
         p.line_segment([egui::pos2(x + 6.0, cy), egui::pos2(x + 24.0, cy)], s);
         x += 36.0;
     }
@@ -424,17 +644,39 @@ fn list_row(ui: &mut egui::Ui, title: &str, sub: &str, right: &str, avatar: Opti
         job.wrap.break_anywhere = true;
         p.layout_job(job)
     };
-    let title_g = galley(title, FontId::new(22.0, FontFamily::Proportional), Color32::WHITE);
+    let title_g = galley(
+        title,
+        FontId::new(22.0, FontFamily::Proportional),
+        Color32::WHITE,
+    );
     if sub.is_empty() {
-        p.galley(egui::pos2(x, cy - title_g.size().y / 2.0), title_g, Color32::WHITE);
+        p.galley(
+            egui::pos2(x, cy - title_g.size().y / 2.0),
+            title_g,
+            Color32::WHITE,
+        );
     } else {
         let sub_g = galley(sub, FontId::new(15.0, FontFamily::Proportional), MUTED);
         let total = title_g.size().y + 2.0 + sub_g.size().y;
-        p.galley(egui::pos2(x, cy - total / 2.0), title_g.clone(), Color32::WHITE);
-        p.galley(egui::pos2(x, cy - total / 2.0 + title_g.size().y + 2.0), sub_g, MUTED);
+        p.galley(
+            egui::pos2(x, cy - total / 2.0),
+            title_g.clone(),
+            Color32::WHITE,
+        );
+        p.galley(
+            egui::pos2(x, cy - total / 2.0 + title_g.size().y + 2.0),
+            sub_g,
+            MUTED,
+        );
     }
     if !right.is_empty() {
-        p.text(egui::pos2(r.rect.right() - 6.0, cy), Align2::RIGHT_CENTER, right, FontId::new(16.0, FontFamily::Proportional), MUTED);
+        p.text(
+            egui::pos2(r.rect.right() - 6.0, cy),
+            Align2::RIGHT_CENTER,
+            right,
+            FontId::new(16.0, FontFamily::Proportional),
+            MUTED,
+        );
     }
     r
 }
@@ -448,10 +690,17 @@ fn cmd_row(ui: &mut egui::Ui, name: &str, desc: &str, tag: &str, selected: bool)
         p.rect_filled(r.rect, 10.0, Color32::from_white_alpha(10));
     }
     let tag_w = 64.0;
-    p.text(egui::pos2(r.rect.right() - 8.0, r.rect.center().y), Align2::RIGHT_CENTER, tag, FontId::new(12.0, FontFamily::Proportional), MUTED);
+    p.text(
+        egui::pos2(r.rect.right() - 8.0, r.rect.center().y),
+        Align2::RIGHT_CENTER,
+        tag,
+        FontId::new(12.0, FontFamily::Proportional),
+        MUTED,
+    );
     let w = r.rect.width() - tag_w - 16.0;
     let one = |text: &str, size: f32, color: Color32, fam: FontFamily, y: f32| {
-        let mut job = egui::text::LayoutJob::simple(text.to_string(), FontId::new(size, fam), color, w);
+        let mut job =
+            egui::text::LayoutJob::simple(text.to_string(), FontId::new(size, fam), color, w);
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
         let g = p.layout_job(job);
@@ -471,25 +720,52 @@ fn nav_row(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
     } else if r.hovered() {
         p.rect_filled(r.rect, 8.0, D_CARD);
     }
-    let mut job = egui::text::LayoutJob::simple(label.to_string(), FontId::new(18.0, FontFamily::Proportional), Color32::WHITE, r.rect.width() - 24.0);
+    let mut job = egui::text::LayoutJob::simple(
+        label.to_string(),
+        FontId::new(18.0, FontFamily::Proportional),
+        Color32::WHITE,
+        r.rect.width() - 24.0,
+    );
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     let g = p.layout_job(job);
-    p.galley(egui::pos2(r.rect.left() + 12.0, r.rect.center().y - g.size().y / 2.0), g, Color32::WHITE);
+    p.galley(
+        egui::pos2(r.rect.left() + 12.0, r.rect.center().y - g.size().y / 2.0),
+        g,
+        Color32::WHITE,
+    );
     r
 }
 
 /// Replies are rendered as plain serif text, with fenced code blocks in a dark monospace box.
+/// Kept as the legacy plain renderer; the markdown module renders chats today.
+#[allow(dead_code)]
 fn render_reply(ui: &mut egui::Ui, text: &str) {
     for (i, chunk) in text.split("```").enumerate() {
         if i % 2 == 1 {
-            let code = chunk.split_once('\n').map(|(_, rest)| rest).unwrap_or(chunk).trim_end();
-            egui::Frame::new().fill(Color32::from_rgb(20, 20, 22)).corner_radius(12).inner_margin(12).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.add(egui::Label::new(RichText::new(code).monospace().size(15.0)).wrap().selectable(true));
-            });
+            let code = chunk
+                .split_once('\n')
+                .map(|(_, rest)| rest)
+                .unwrap_or(chunk)
+                .trim_end();
+            egui::Frame::new()
+                .fill(Color32::from_rgb(20, 20, 22))
+                .corner_radius(12)
+                .inner_margin(12)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        egui::Label::new(RichText::new(code).monospace().size(15.0))
+                            .wrap()
+                            .selectable(true),
+                    );
+                });
         } else if !chunk.trim().is_empty() {
-            ui.add(egui::Label::new(RichText::new(chunk.trim()).size(19.0)).wrap().selectable(true));
+            ui.add(
+                egui::Label::new(RichText::new(chunk.trim()).size(19.0))
+                    .wrap()
+                    .selectable(true),
+            );
         }
     }
 }
@@ -508,7 +784,12 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { base_url: option_env!("HERMES_DEFAULT_URL").unwrap_or("https://your-pc.your-tailnet.ts.net").into(), token: String::new() }
+        Self {
+            base_url: option_env!("HERMES_DEFAULT_URL")
+                .unwrap_or("https://your-pc.your-tailnet.ts.net")
+                .into(),
+            token: String::new(),
+        }
     }
 }
 
@@ -607,7 +888,13 @@ struct Connector {
 }
 
 /// One REST call to the webapp, used for the parts the websocket protocol does not carry (Kanban).
-fn rest_call(base: &str, token: &str, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
+fn rest_call(
+    base: &str,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> Result<Value, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(30)))
         .http_status_as_error(false)
@@ -615,15 +902,30 @@ fn rest_call(base: &str, token: &str, method: &str, path: &str, body: Option<Val
         .into();
     let url = format!("{}{path}", base.trim().trim_end_matches('/'));
     let resp = match (method, body) {
-        ("GET", _) => agent.get(&url).header("X-Hermes-Session-Token", token).call(),
-        ("POST", Some(b)) => agent.post(&url).header("X-Hermes-Session-Token", token).send_json(&b),
-        ("PATCH", Some(b)) => agent.patch(&url).header("X-Hermes-Session-Token", token).send_json(&b),
-        ("DELETE", _) => agent.delete(&url).header("X-Hermes-Session-Token", token).call(),
+        ("GET", _) => agent
+            .get(&url)
+            .header("X-Hermes-Session-Token", token)
+            .call(),
+        ("POST", Some(b)) => agent
+            .post(&url)
+            .header("X-Hermes-Session-Token", token)
+            .send_json(&b),
+        ("PATCH", Some(b)) => agent
+            .patch(&url)
+            .header("X-Hermes-Session-Token", token)
+            .send_json(&b),
+        ("DELETE", _) => agent
+            .delete(&url)
+            .header("X-Hermes-Session-Token", token)
+            .call(),
         _ => return Err(format!("unsupported request {method} {path}")),
     };
     let mut resp = resp.map_err(|e| format!("network: {e}"))?;
     let status = resp.status();
-    let v: Value = resp.body_mut().read_json().map_err(|e| format!("HTTP {status}: unreadable body ({e})"))?;
+    let v: Value = resp
+        .body_mut()
+        .read_json()
+        .map_err(|e| format!("HTTP {status}: unreadable body ({e})"))?;
     if status.is_success() {
         Ok(v)
     } else {
@@ -876,7 +1178,11 @@ fn boot(s: Settings, ctx: egui::Context) -> Booted {
         .into();
     let mut last = String::from("no answer");
     for _ in 0..40 {
-        match agent.get(&format!("{base}/api/status")).header("X-Hermes-Session-Token", s.token.trim()).call() {
+        match agent
+            .get(&format!("{base}/api/status"))
+            .header("X-Hermes-Session-Token", s.token.trim())
+            .call()
+        {
             Ok(r) if r.status().as_u16() == 200 => {
                 let url = rpc::ws_url(&base, s.token.trim());
                 return Client::connect(&url, move || ctx.request_repaint());
@@ -904,19 +1210,30 @@ fn parse_messages(v: &Value) -> Vec<Msg> {
         .flatten()
         .filter_map(|m| {
             let role = m["role"].as_str()?.to_string();
-            let content = if m["content"].is_null() { text_of(&m["text"]) } else { text_of(&m["content"]) };
-            (!content.trim().is_empty() && (role == "user" || role == "assistant")).then_some(Msg { role, content })
+            let content = if m["content"].is_null() {
+                text_of(&m["text"])
+            } else {
+                text_of(&m["content"])
+            };
+            (!content.trim().is_empty() && (role == "user" || role == "assistant"))
+                .then_some(Msg { role, content })
         })
         .collect()
 }
 
 fn nanos() -> u128 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
 }
 
 impl HermesApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let mut settings: Settings = cc.storage.and_then(|st| eframe::get_value(st, KEY_SETTINGS)).unwrap_or_default();
+        let mut settings: Settings = cc
+            .storage
+            .and_then(|st| eframe::get_value(st, KEY_SETTINGS))
+            .unwrap_or_default();
         let secrets = secrets::Store::open();
         // Migrate any legacy plaintext token out of eframe storage (and defensively out of
         // prefs.json) into the secure store. `adopt_gateway_token` also loads the stored token
@@ -939,13 +1256,21 @@ impl HermesApp {
         }
         install_theme(&cc.egui_ctx);
         // Phones have high DPI; bump size so it is usable with a thumb.
-        cc.egui_ctx.set_zoom_factor(if cfg!(target_os = "android") { 1.15 } else { 1.0 });
+        cc.egui_ctx.set_zoom_factor(if cfg!(target_os = "android") {
+            1.15
+        } else {
+            1.0
+        });
         let have_token = !settings.token.trim().is_empty();
         let mut app = Self {
             settings,
             secrets,
             scrub_legacy_storage,
-            screen: if have_token { Screen::Home } else { Screen::Settings },
+            screen: if have_token {
+                Screen::Home
+            } else {
+                Screen::Settings
+            },
             conn: Conn::Off,
             status: String::new(),
             boot_rx: None,
@@ -1096,7 +1421,9 @@ impl HermesApp {
     /// Stashes the live chat fields into the active tab entry (no-op before any tab exists).
     fn stash_active(&mut self) {
         let k = self.tab_active;
-        let Some(t) = self.tabs.iter_mut().find(|t| t.key == k) else { return };
+        let Some(t) = self.tabs.iter_mut().find(|t| t.key == k) else {
+            return;
+        };
         t.sid = self.sid.clone();
         t.title = self.title.clone();
         t.profile = self.profile.clone();
@@ -1112,7 +1439,9 @@ impl HermesApp {
     /// state: used when navigating to another screen, where the live chat stays the truth.
     fn sync_active_to_tab(&mut self) {
         let k = self.tab_active;
-        let Some(t) = self.tabs.iter_mut().find(|t| t.key == k) else { return };
+        let Some(t) = self.tabs.iter_mut().find(|t| t.key == k) else {
+            return;
+        };
         t.sid = self.sid.clone();
         t.title = self.title.clone();
         t.profile = self.profile.clone();
@@ -1129,7 +1458,9 @@ impl HermesApp {
             return;
         }
         self.stash_active();
-        let Some(t) = self.tabs.iter_mut().find(|t| t.key == key) else { return };
+        let Some(t) = self.tabs.iter_mut().find(|t| t.key == key) else {
+            return;
+        };
         self.tab_active = key;
         self.sid = t.sid.clone();
         self.title = t.title.clone();
@@ -1160,7 +1491,19 @@ impl HermesApp {
     fn new_tab(&mut self, title: &str, profile: Option<String>) -> u64 {
         self.tab_next += 1;
         let key = self.tab_next;
-        self.tabs.push(Tab { key, sid: None, stored: None, title: title.to_string(), profile: profile.clone(), messages: vec![], streaming: String::new(), busy: false, input: String::new(), approval: None, tr: Default::default() });
+        self.tabs.push(Tab {
+            key,
+            sid: None,
+            stored: None,
+            title: title.to_string(),
+            profile: profile.clone(),
+            messages: vec![],
+            streaming: String::new(),
+            busy: false,
+            input: String::new(),
+            approval: None,
+            tr: Default::default(),
+        });
         self.tab_active = key;
         self.clear_active_chat();
         self.title = title.to_string();
@@ -1170,11 +1513,16 @@ impl HermesApp {
 
     /// The active tab is a brand-new chat that was never sent: reuse it instead of stacking drafts.
     fn active_is_draft(&self) -> bool {
-        self.tabs.iter().find(|t| t.key == self.tab_active).is_some_and(|t| t.sid.is_none() && t.stored.is_none() && t.messages.is_empty())
+        self.tabs
+            .iter()
+            .find(|t| t.key == self.tab_active)
+            .is_some_and(|t| t.sid.is_none() && t.stored.is_none() && t.messages.is_empty())
     }
 
     fn close_tab(&mut self, key: u64) {
-        let Some(idx) = self.tabs.iter().position(|t| t.key == key) else { return };
+        let Some(idx) = self.tabs.iter().position(|t| t.key == key) else {
+            return;
+        };
         let was_active = key == self.tab_active;
         self.tabs.remove(idx);
         if !was_active {
@@ -1182,7 +1530,11 @@ impl HermesApp {
         }
         self.tab_active = 0;
         self.clear_active_chat();
-        if let Some(next) = self.tabs.get(idx.min(self.tabs.len().saturating_sub(1))).map(|t| t.key) {
+        if let Some(next) = self
+            .tabs
+            .get(idx.min(self.tabs.len().saturating_sub(1)))
+            .map(|t| t.key)
+        {
             self.activate_tab(next);
         } else {
             self.screen = Screen::Home;
@@ -1245,7 +1597,15 @@ impl HermesApp {
             return;
         }
         // Already open in a tab: just switch to it.
-        if let Some(k) = self.tabs.iter().find(|t| t.stored.as_deref() == Some(row.id.as_str()) || t.sid.as_deref() == Some(row.id.as_str())).map(|t| t.key) {
+        if let Some(k) = self
+            .tabs
+            .iter()
+            .find(|t| {
+                t.stored.as_deref() == Some(row.id.as_str())
+                    || t.sid.as_deref() == Some(row.id.as_str())
+            })
+            .map(|t| t.key)
+        {
             self.activate_tab(k);
             self.screen = Screen::Chat;
             return;
@@ -1257,7 +1617,11 @@ impl HermesApp {
         } else {
             "Untitled chat".into()
         };
-        let profile = if row.profile.is_empty() { None } else { Some(row.profile.clone()) };
+        let profile = if row.profile.is_empty() {
+            None
+        } else {
+            Some(row.profile.clone())
+        };
         let key = self.new_tab(&title, profile);
         if let Some(t) = self.tabs.iter_mut().find(|t| t.key == key) {
             t.stored = Some(row.id.clone());
@@ -1282,7 +1646,10 @@ impl HermesApp {
             return;
         };
         self.input.clear();
-        self.messages.push(Msg { role: "user".into(), content: text.clone() });
+        self.messages.push(Msg {
+            role: "user".into(),
+            content: text.clone(),
+        });
         // Name the tab after the first message until the gateway sends a real title.
         if self.title.is_empty() || self.title == "Untitled chat" {
             let t = chatlist::short_title(&text);
@@ -1296,13 +1663,17 @@ impl HermesApp {
         }
         self.busy = true;
         self.status = "Hermes is working…".into();
-        let params = json!({"session_id": sid, "text": text, "submission_id": format!("phone-{}", nanos())});
+        let params =
+            json!({"session_id": sid, "text": text, "submission_id": format!("phone-{}", nanos())});
         self.submit_rx = Some(c.call("prompt.submit", params));
     }
 
     fn answer_approval(&mut self, choice: &str) {
         if let (Some(c), Some(sid), Some(a)) = (&self.client, &self.sid, self.approval.take()) {
-            let _ = c.call("approval.respond", json!({"session_id": sid, "choice": choice, "request_id": a.request_id}));
+            let _ = c.call(
+                "approval.respond",
+                json!({"session_id": sid, "choice": choice, "request_id": a.request_id}),
+            );
         }
     }
 
@@ -1411,7 +1782,10 @@ impl HermesApp {
                     Ok(v) => {
                         let sid = v["session_id"].as_str().map(str::to_string);
                         let msgs = parse_messages(&v["messages"]);
-                        let title = v["title"].as_str().map(str::to_string).filter(|t| !t.is_empty());
+                        let title = v["title"]
+                            .as_str()
+                            .map(str::to_string)
+                            .filter(|t| !t.is_empty());
                         if let Some(k) = key {
                             if let Some(t) = self.tabs.iter_mut().find(|t| t.key == k) {
                                 t.sid = sid.clone();
@@ -1466,7 +1840,16 @@ impl HermesApp {
                             .as_object()
                             .into_iter()
                             .flatten()
-                            .map(|(k, a)| (k.clone(), a.as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)).collect()))
+                            .map(|(k, a)| {
+                                (
+                                    k.clone(),
+                                    a.as_array()
+                                        .into_iter()
+                                        .flatten()
+                                        .filter_map(|n| n.as_str().map(str::to_string))
+                                        .collect(),
+                                )
+                            })
                             .collect();
                         cats.sort();
                         self.skills = cats;
@@ -1504,7 +1887,8 @@ impl HermesApp {
                 match r {
                     Ok(v) if v["installed"].as_bool() == Some(false) => {
                         let why: String = text_of(&v).chars().take(240).collect();
-                        self.status = format!("Failed: {} was not installed: {why}", self.installing);
+                        self.status =
+                            format!("Failed: {} was not installed: {why}", self.installing);
                     }
                     Ok(_) => {
                         self.status = format!("Installed {}.", self.installing);
@@ -1548,12 +1932,21 @@ impl HermesApp {
             }
         }
         if self.files_rx.is_none() {
-            if let (Some(p), Some(sid), Some(c)) = (self.want_dir.clone(), self.util_sid.clone(), self.client.clone()) {
+            if let (Some(p), Some(sid), Some(c)) = (
+                self.want_dir.clone(),
+                self.util_sid.clone(),
+                self.client.clone(),
+            ) {
                 self.want_dir = None;
                 // Single-quote the path so a name with spaces or quotes cannot become shell syntax.
-                let target = if p == "~" { "~".to_string() } else { format!("'{}'", p.replace('\'', "'\\''")) };
+                let target = if p == "~" {
+                    "~".to_string()
+                } else {
+                    format!("'{}'", p.replace('\'', "'\\''"))
+                };
                 let cmd = format!("cd {target} && ls -1pA --group-directories-first | head -150 && echo :: && pwd");
-                self.files_rx = Some(c.call("shell.exec", json!({"session_id": sid, "command": cmd})));
+                self.files_rx =
+                    Some(c.call("shell.exec", json!({"session_id": sid, "command": cmd})));
             }
         }
         if let Some(rx) = &self.files_rx {
@@ -1564,7 +1957,11 @@ impl HermesApp {
                         let out = text_of(&v["stdout"]);
                         let (list, path) = out.rsplit_once("\n::\n").unwrap_or((&out, ""));
                         self.path = path.trim().to_string();
-                        self.entries = list.lines().filter(|l| !l.is_empty()).map(|l| (l.trim_end_matches('/').to_string(), l.ends_with('/'))).collect();
+                        self.entries = list
+                            .lines()
+                            .filter(|l| !l.is_empty())
+                            .map(|l| (l.trim_end_matches('/').to_string(), l.ends_with('/')))
+                            .collect();
                         self.status.clear();
                     }
                     Ok(v) => self.status = format!("Failed: {}", text_of(&v["stderr"]).trim()),
@@ -1625,7 +2022,11 @@ impl HermesApp {
                             .as_array()
                             .into_iter()
                             .flatten()
-                            .map(|c| Connector { category: text_of(&c["category"]), name: text_of(&c["name"]), desc: text_of(&c["description"]) })
+                            .map(|c| Connector {
+                                category: text_of(&c["category"]),
+                                name: text_of(&c["name"]),
+                                desc: text_of(&c["description"]),
+                            })
                             .collect()
                     }
                     Err(e) => self.status = format!("Failed: connections: {e}"),
@@ -1650,7 +2051,11 @@ impl HermesApp {
                         text_of(&m["cpu_model"]),
                         text_of(&m["ram_gb"]),
                         text_of(&m["os_family"]),
-                        if v["has_nvidia_gpu"].as_bool() == Some(true) { " · NVIDIA GPU" } else { "" }
+                        if v["has_nvidia_gpu"].as_bool() == Some(true) {
+                            " · NVIDIA GPU"
+                        } else {
+                            ""
+                        }
                     );
                 }
             }
@@ -1659,7 +2064,8 @@ impl HermesApp {
             if let Ok(r) = rx.try_recv() {
                 self.model_rx = None;
                 if let Ok(v) = r {
-                    self.model_line = format!("{} via {}", text_of(&v["model"]), text_of(&v["provider"]));
+                    self.model_line =
+                        format!("{} via {}", text_of(&v["model"]), text_of(&v["provider"]));
                 }
             }
         }
@@ -1676,7 +2082,8 @@ impl HermesApp {
             match i {
                 Incoming::Event(kind, sid, p) => self.on_event(&kind, &sid, &p),
                 Incoming::Request(_, method, _) => {
-                    self.status = format!("Hermes sent a request this app cannot answer yet: {method}");
+                    self.status =
+                        format!("Hermes sent a request this app cannot answer yet: {method}");
                 }
                 Incoming::Closed(why) => {
                     self.conn = Conn::Off;
@@ -1703,18 +2110,33 @@ impl HermesApp {
         }
         // Everything else is per-session. Another open tab still gets its reply; other chats are ignored.
         if !sid.is_empty() && self.sid.as_deref() != Some(sid) {
-            let Some(t) = self.tabs.iter_mut().find(|t| t.sid.as_deref() == Some(sid)) else { return };
+            let Some(t) = self.tabs.iter_mut().find(|t| t.sid.as_deref() == Some(sid)) else {
+                return;
+            };
             match kind {
                 "message.start" => t.streaming.clear(),
                 "message.delta" => t.streaming.push_str(&text_of(&p["text"])),
                 "message.complete" => {
-                    let full = if p["content"].is_null() { text_of(&p["text"]) } else { text_of(&p["content"]) };
-                    let content = if full.is_empty() { std::mem::take(&mut t.streaming) } else { full };
+                    let full = if p["content"].is_null() {
+                        text_of(&p["text"])
+                    } else {
+                        text_of(&p["content"])
+                    };
+                    let content = if full.is_empty() {
+                        std::mem::take(&mut t.streaming)
+                    } else {
+                        full
+                    };
                     t.streaming.clear();
                     let failed = p["status"].as_str() == Some("error")
-                        || p["outcome"].as_str().is_some_and(|o| o != "completed" && o != "complete");
+                        || p["outcome"]
+                            .as_str()
+                            .is_some_and(|o| o != "completed" && o != "complete");
                     if !failed {
-                        t.messages.push(Msg { role: "assistant".into(), content });
+                        t.messages.push(Msg {
+                            role: "assistant".into(),
+                            content,
+                        });
                     }
                     t.busy = false;
                 }
@@ -1729,28 +2151,48 @@ impl HermesApp {
             "message.delta" => self.streaming.push_str(&text_of(&p["text"])),
             "message.complete" => {
                 // The gateway sends the final text as `content`; older paths used `text`.
-                let full = if p["content"].is_null() { text_of(&p["text"]) } else { text_of(&p["content"]) };
-                let content = if full.is_empty() { std::mem::take(&mut self.streaming) } else { full };
+                let full = if p["content"].is_null() {
+                    text_of(&p["text"])
+                } else {
+                    text_of(&p["content"])
+                };
+                let content = if full.is_empty() {
+                    std::mem::take(&mut self.streaming)
+                } else {
+                    full
+                };
                 self.streaming.clear();
                 let failed = p["status"].as_str() == Some("error")
-                    || p["outcome"].as_str().is_some_and(|o| o != "completed" && o != "complete");
+                    || p["outcome"]
+                        .as_str()
+                        .is_some_and(|o| o != "completed" && o != "complete");
                 if failed {
                     self.status = format!("Failed: {content}");
                 } else {
                     self.status.clear();
-                    self.messages.push(Msg { role: "assistant".into(), content });
+                    self.messages.push(Msg {
+                        role: "assistant".into(),
+                        content,
+                    });
                 }
                 self.busy = false;
             }
             "tool.start" => {
-                let name = p["name"].as_str().or_else(|| p["tool"].as_str()).unwrap_or("tool");
+                let name = p["name"]
+                    .as_str()
+                    .or_else(|| p["tool"].as_str())
+                    .unwrap_or("tool");
                 self.status = format!("Using {name}…");
             }
             "tool.complete" => self.status = "Hermes is working…".into(),
             "approval.pending" | "approval.request" => {
                 let choices: Vec<String> = p["choices"]
                     .as_array()
-                    .map(|a| a.iter().filter_map(|c| c.as_str().map(str::to_string)).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|c| c.as_str().map(str::to_string))
+                            .collect()
+                    })
                     .filter(|v: &Vec<String>| !v.is_empty())
                     .unwrap_or_else(|| vec!["once".into(), "deny".into()]);
                 let what = [&p["command"], &p["description"], &p["path"]]
@@ -1758,7 +2200,11 @@ impl HermesApp {
                     .map(|v| text_of(v))
                     .find(|s| !s.is_empty())
                     .unwrap_or_else(|| "Hermes wants to run something.".into());
-                self.approval = Some(Approval { request_id: text_of(&p["request_id"]), text: what, choices });
+                self.approval = Some(Approval {
+                    request_id: text_of(&p["request_id"]),
+                    text: what,
+                    choices,
+                });
             }
             "error" => {
                 self.status = format!("Failed: {}", text_of(&p["message"]));
@@ -1774,7 +2220,11 @@ impl HermesApp {
             return;
         }
         let busy = self.busy || self.conn == Conn::Connecting;
-        let c = if self.status.starts_with("Failed") { Color32::LIGHT_RED } else { MUTED };
+        let c = if self.status.starts_with("Failed") {
+            Color32::LIGHT_RED
+        } else {
+            MUTED
+        };
         ui.horizontal(|ui| {
             if busy {
                 ui.spinner();
@@ -1792,7 +2242,12 @@ impl HermesApp {
                 back = round_btn(ui, Icon::Back).clicked();
             }
             let (r, p) = ui.allocate_painter(egui::vec2(46.0, 46.0), Sense::hover());
-            paint_avatar(&p, r.rect.center(), 22.0, self.profile.as_deref().unwrap_or(&self.title));
+            paint_avatar(
+                &p,
+                r.rect.center(),
+                22.0,
+                self.profile.as_deref().unwrap_or(&self.title),
+            );
             ui.label(RichText::new(&self.title).font(FontId::new(21.0, bold())));
         });
         if back {
@@ -1805,63 +2260,102 @@ impl HermesApp {
         self.transcript_ui(ui);
     }
 
+    #[allow(dead_code)]
     fn settings_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         if self.header(ui, "Settings") {
             return;
         }
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            let card = || egui::Frame::new().fill(CARD).corner_radius(28).inner_margin(18);
-            card().show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(RichText::new("Hermes address").color(MUTED).size(15.0));
-                ui.add(egui::TextEdit::singleline(&mut self.settings.base_url).desired_width(f32::INFINITY));
-                ui.label(RichText::new("Session token").color(MUTED).size(15.0));
-                ui.add(egui::TextEdit::singleline(&mut self.settings.token).password(true).desired_width(f32::INFINITY));
-                ui.horizontal(|ui| {
-                    #[cfg(target_os = "android")]
-                    {
-                        if ui.button("Paste token").clicked() {
-                            match android_clipboard() {
-                                Some(t) => self.settings.token = t.trim().to_string(),
-                                None => self.status = "Failed: the clipboard is empty".into(),
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                let card = || {
+                    egui::Frame::new()
+                        .fill(CARD)
+                        .corner_radius(28)
+                        .inner_margin(18)
+                };
+                card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("Hermes address").color(MUTED).size(15.0));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.settings.base_url)
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.label(RichText::new("Session token").color(MUTED).size(15.0));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.settings.token)
+                            .password(true)
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.horizontal(|ui| {
+                        #[cfg(target_os = "android")]
+                        {
+                            if ui.button("Paste token").clicked() {
+                                match android_clipboard() {
+                                    Some(t) => self.settings.token = t.trim().to_string(),
+                                    None => self.status = "Failed: the clipboard is empty".into(),
+                                }
                             }
                         }
-                    }
-                    ui.label(RichText::new(format!("{} characters", self.settings.token.trim().len())).color(MUTED).size(14.0));
-                });
-                let label = if self.conn == Conn::On { "Reconnect" } else { "Connect" };
-                if ui.add_enabled(self.conn != Conn::Connecting, egui::Button::new(label)).clicked() {
-                    self.connect(ctx);
-                }
-                self.status_line(ui);
-            });
-            ui.add_space(8.0);
-            card().show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                for (k, v) in [("Model", &self.model_line), ("Machine", &self.machine)] {
-                    ui.label(RichText::new(k).color(MUTED).size(15.0));
-                    ui.add(egui::Label::new(if v.is_empty() { "…" } else { v.as_str() }).wrap());
-                }
-            });
-            ui.add_space(8.0);
-            card().show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let state = match self.conn {
-                    Conn::Off => "not connected",
-                    Conn::Connecting => "connecting",
-                    Conn::On => "connected",
-                };
-                for (k, v) in [("Gateway", state.to_string()), ("Agents", self.profiles.len().to_string()), ("Chats", self.sessions.len().to_string())] {
-                    ui.horizontal(|ui| {
-                        ui.label(k);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let c = if k == "Gateway" && self.conn == Conn::On { ACCENT } else { MUTED };
-                            ui.label(RichText::new(v).color(c));
-                        });
+                        ui.label(
+                            RichText::new(format!(
+                                "{} characters",
+                                self.settings.token.trim().len()
+                            ))
+                            .color(MUTED)
+                            .size(14.0),
+                        );
                     });
-                }
+                    let label = if self.conn == Conn::On {
+                        "Reconnect"
+                    } else {
+                        "Connect"
+                    };
+                    if ui
+                        .add_enabled(self.conn != Conn::Connecting, egui::Button::new(label))
+                        .clicked()
+                    {
+                        self.connect(ctx);
+                    }
+                    self.status_line(ui);
+                });
+                ui.add_space(8.0);
+                card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for (k, v) in [("Model", &self.model_line), ("Machine", &self.machine)] {
+                        ui.label(RichText::new(k).color(MUTED).size(15.0));
+                        ui.add(
+                            egui::Label::new(if v.is_empty() { "…" } else { v.as_str() }).wrap(),
+                        );
+                    }
+                });
+                ui.add_space(8.0);
+                card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let state = match self.conn {
+                        Conn::Off => "not connected",
+                        Conn::Connecting => "connecting",
+                        Conn::On => "connected",
+                    };
+                    for (k, v) in [
+                        ("Gateway", state.to_string()),
+                        ("Agents", self.profiles.len().to_string()),
+                        ("Chats", self.sessions.len().to_string()),
+                    ] {
+                        ui.horizontal(|ui| {
+                            ui.label(k);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let c = if k == "Gateway" && self.conn == Conn::On {
+                                    ACCENT
+                                } else {
+                                    MUTED
+                                };
+                                ui.label(RichText::new(v).color(c));
+                            });
+                        });
+                    }
+                });
             });
-        });
     }
 }
 
@@ -1874,7 +2368,10 @@ impl HermesApp {
 
     fn load_market(&mut self, page: u64) {
         if let Some(c) = &self.client {
-            self.market_rx = Some(c.call("skills.manage", json!({"action": "browse", "page": page, "page_size": 20})));
+            self.market_rx = Some(c.call(
+                "skills.manage",
+                json!({"action": "browse", "page": page, "page_size": 20}),
+            ));
         }
     }
 
@@ -1889,7 +2386,14 @@ impl HermesApp {
         self.sync_active_to_tab();
         // Desktop: Chats means "the chat you had open" when a tab is still there (the panel lists
         // the others). Phone: Chats is the list itself.
-        let sc = if sc == Screen::Home && self.wide && self.tabs.iter().any(|t| t.key == self.tab_active) { Screen::Chat } else { sc };
+        let sc = if sc == Screen::Home
+            && self.wide
+            && self.tabs.iter().any(|t| t.key == self.tab_active)
+        {
+            Screen::Chat
+        } else {
+            sc
+        };
         self.screen = sc;
         match sc {
             Screen::Skills if self.skills.is_empty() => self.load_skills(),
@@ -1927,7 +2431,9 @@ impl HermesApp {
 
     /// Runs the selected command: slash through slash.exec, skills through command.dispatch, CLI through cli.exec.
     fn run_command(&mut self) {
-        let Some(cmd) = self.cmd_sel.clone() else { return };
+        let Some(cmd) = self.cmd_sel.clone() else {
+            return;
+        };
         let Some(c) = &self.client else {
             self.cmd_out = "Failed: not connected".into();
             return;
@@ -1962,10 +2468,25 @@ impl HermesApp {
         if self.header(ui, "Commands") {
             return;
         }
-        ui.add(egui::TextEdit::singleline(&mut self.cmd_q).hint_text("Search commands and skills").desired_width(f32::INFINITY));
+        ui.add(
+            egui::TextEdit::singleline(&mut self.cmd_q)
+                .hint_text("Search commands and skills")
+                .desired_width(f32::INFINITY),
+        );
         ui.horizontal_wrapped(|ui| {
-            let n = |k: Option<commands::Kind>| self.cmds.iter().filter(|c| k.is_none_or(|k| c.kind == k)).count();
-            let tabs = [(None, "All"), (Some(commands::Kind::Slash), "Slash"), (Some(commands::Kind::Skill), "Skills"), (Some(commands::Kind::Cli), "Hermes CLI"), (Some(commands::Kind::Noname), "noname")];
+            let n = |k: Option<commands::Kind>| {
+                self.cmds
+                    .iter()
+                    .filter(|c| k.is_none_or(|k| c.kind == k))
+                    .count()
+            };
+            let tabs = [
+                (None, "All"),
+                (Some(commands::Kind::Slash), "Slash"),
+                (Some(commands::Kind::Skill), "Skills"),
+                (Some(commands::Kind::Cli), "Hermes CLI"),
+                (Some(commands::Kind::Noname), "noname"),
+            ];
             for (k, label) in tabs {
                 let text = format!("{label} {}", n(k));
                 if ui.selectable_label(self.cmd_kind == k, text).clicked() {
@@ -1975,65 +2496,128 @@ impl HermesApp {
         });
         if let Some(sel) = self.cmd_sel.clone() {
             let mut run = false;
-            egui::Frame::new().fill(CARD).corner_radius(14).inner_margin(12).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(RichText::new(&sel.name).font(FontId::new(20.0, bold())));
-                ui.add(egui::Label::new(RichText::new(format!("{}  ·  {}", sel.kind.tag(), sel.group)).color(MUTED).size(14.0)));
-                if !sel.desc.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(&sel.desc).size(15.0)).wrap());
-                }
-                if sel.kind == commands::Kind::Noname {
-                    ui.label(RichText::new("Runs inside the noname terminal front-end, not here.").color(MUTED).size(14.0));
-                } else {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.cmd_arg).hint_text("arguments (optional)").desired_width(ui.available_width() - 120.0));
-                        let risky = commands::risky(&sel);
-                        let label = if risky && self.cmd_confirm { "Confirm" } else { "Run" };
-                        if ui.button(label).clicked() {
-                            if risky && !self.cmd_confirm {
-                                self.cmd_confirm = true;
+            egui::Frame::new()
+                .fill(CARD)
+                .corner_radius(14)
+                .inner_margin(12)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(&sel.name).font(FontId::new(20.0, bold())));
+                    ui.add(egui::Label::new(
+                        RichText::new(format!("{}  ·  {}", sel.kind.tag(), sel.group))
+                            .color(MUTED)
+                            .size(14.0),
+                    ));
+                    if !sel.desc.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(&sel.desc).size(15.0)).wrap());
+                    }
+                    if sel.kind == commands::Kind::Noname {
+                        ui.label(
+                            RichText::new("Runs inside the noname terminal front-end, not here.")
+                                .color(MUTED)
+                                .size(14.0),
+                        );
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.cmd_arg)
+                                    .hint_text("arguments (optional)")
+                                    .desired_width(ui.available_width() - 120.0),
+                            );
+                            let risky = commands::risky(&sel);
+                            let label = if risky && self.cmd_confirm {
+                                "Confirm"
                             } else {
-                                run = true;
-                            }
-                        }
-                    });
-                    if !sel.subs.is_empty() {
-                        ui.horizontal_wrapped(|ui| {
-                            for o in &sel.subs {
-                                if ui.small_button(o).clicked() {
-                                    self.cmd_arg = o.clone();
+                                "Run"
+                            };
+                            if ui.button(label).clicked() {
+                                if risky && !self.cmd_confirm {
+                                    self.cmd_confirm = true;
+                                } else {
+                                    run = true;
                                 }
                             }
                         });
+                        if !sel.subs.is_empty() {
+                            ui.horizontal_wrapped(|ui| {
+                                for o in &sel.subs {
+                                    if ui.small_button(o).clicked() {
+                                        self.cmd_arg = o.clone();
+                                    }
+                                }
+                            });
+                        }
+                        if self.cmd_confirm {
+                            ui.label(
+                                RichText::new(
+                                    "This changes or stops things. Press Confirm to run it.",
+                                )
+                                .color(Color32::from_rgb(0xd2, 0x99, 0x22))
+                                .size(14.0),
+                            );
+                        }
                     }
-                    if self.cmd_confirm {
-                        ui.label(RichText::new("This changes or stops things. Press Confirm to run it.").color(Color32::from_rgb(0xd2, 0x99, 0x22)).size(14.0));
-                    }
-                }
-            });
+                });
             if run {
                 self.run_command();
             }
         }
         if !self.cmd_out.is_empty() {
-            egui::Frame::new().fill(Color32::from_rgb(8, 8, 12)).corner_radius(10).inner_margin(10).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                egui::ScrollArea::vertical().id_salt("cmd_out").max_height(200.0).show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(&self.cmd_out).monospace().size(13.0)).wrap().selectable(true));
+            egui::Frame::new()
+                .fill(Color32::from_rgb(8, 8, 12))
+                .corner_radius(10)
+                .inner_margin(10)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical()
+                        .id_salt("cmd_out")
+                        .max_height(200.0)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&self.cmd_out).monospace().size(13.0),
+                                )
+                                .wrap()
+                                .selectable(true),
+                            );
+                        });
                 });
-            });
         }
-        let idx: Vec<usize> = (0..self.cmds.len()).filter(|&i| self.cmd_kind.is_none_or(|k| self.cmds[i].kind == k) && commands::matches(&self.cmds[i], &self.cmd_q)).collect();
-        ui.label(RichText::new(format!("{} shown", idx.len())).color(MUTED).size(13.0));
+        let idx: Vec<usize> = (0..self.cmds.len())
+            .filter(|&i| {
+                self.cmd_kind.is_none_or(|k| self.cmds[i].kind == k)
+                    && commands::matches(&self.cmds[i], &self.cmd_q)
+            })
+            .collect();
+        ui.label(
+            RichText::new(format!("{} shown", idx.len()))
+                .color(MUTED)
+                .size(13.0),
+        );
         let mut pick = None;
-        egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, 54.0, idx.len(), |ui, range| {
-            for r in range {
-                let c = &self.cmds[idx[r]];
-                if cmd_row(ui, &c.name, &c.desc, c.kind.tag(), self.cmd_sel.as_ref().is_some_and(|s| s.name == c.name && s.kind == c.kind)).clicked() {
-                    pick = Some(c.clone());
+        egui::ScrollArea::vertical().auto_shrink(false).show_rows(
+            ui,
+            54.0,
+            idx.len(),
+            |ui, range| {
+                for r in range {
+                    let c = &self.cmds[idx[r]];
+                    if cmd_row(
+                        ui,
+                        &c.name,
+                        &c.desc,
+                        c.kind.tag(),
+                        self.cmd_sel
+                            .as_ref()
+                            .is_some_and(|s| s.name == c.name && s.kind == c.kind),
+                    )
+                    .clicked()
+                    {
+                        pick = Some(c.clone());
+                    }
                 }
-            }
-        });
+            },
+        );
         if let Some(c) = pick {
             self.cmd_sel = Some(c);
             self.cmd_arg.clear();
@@ -2065,7 +2649,11 @@ impl HermesApp {
         let total: usize = self.skills.iter().map(|(_, v)| v.len()).sum();
         let mut tab = self.skill_tab;
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut tab, SkillTab::Installed, format!("Installed ({total})"));
+            ui.selectable_value(
+                &mut tab,
+                SkillTab::Installed,
+                format!("Installed ({total})"),
+            );
             ui.selectable_value(&mut tab, SkillTab::Market, "Market");
         });
         self.skill_tab = tab;
@@ -2075,53 +2663,92 @@ impl HermesApp {
         let mut goto_page = None;
         let mut install = None;
         if tab == SkillTab::Installed {
-            ui.add(egui::TextEdit::singleline(&mut self.skill_filter).hint_text("Filter skills").desired_width(f32::INFINITY));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.skill_filter)
+                    .hint_text("Filter skills")
+                    .desired_width(f32::INFINITY),
+            );
             let f = self.skill_filter.trim().to_lowercase();
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                if f.is_empty() {
-                    for (cat, names) in &self.skills {
-                        egui::CollapsingHeader::new(format!("{cat} ({})", names.len())).show(ui, |ui| {
-                            for n in names {
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    if f.is_empty() {
+                        for (cat, names) in &self.skills {
+                            egui::CollapsingHeader::new(format!("{cat} ({})", names.len())).show(
+                                ui,
+                                |ui| {
+                                    for n in names {
+                                        ui.label(n);
+                                    }
+                                },
+                            );
+                        }
+                    } else {
+                        let hits = self
+                            .skills
+                            .iter()
+                            .flat_map(|(c, v)| v.iter().map(move |n| (c, n)))
+                            .filter(|(_, n)| n.to_lowercase().contains(&f));
+                        for (cat, n) in hits.take(200) {
+                            ui.horizontal(|ui| {
                                 ui.label(n);
-                            }
-                        });
+                                ui.label(RichText::new(cat).color(MUTED).size(14.0));
+                            });
+                        }
                     }
-                } else {
-                    let hits = self.skills.iter().flat_map(|(c, v)| v.iter().map(move |n| (c, n))).filter(|(_, n)| n.to_lowercase().contains(&f));
-                    for (cat, n) in hits.take(200) {
-                        ui.horizontal(|ui| {
-                            ui.label(n);
-                            ui.label(RichText::new(cat).color(MUTED).size(14.0));
-                        });
-                    }
-                }
-            });
+                });
         } else {
             ui.horizontal(|ui| {
-                if ui.add_enabled(self.market_page > 1, egui::Button::new("Prev")).clicked() {
+                if ui
+                    .add_enabled(self.market_page > 1, egui::Button::new("Prev"))
+                    .clicked()
+                {
                     goto_page = Some(self.market_page - 1);
                 }
-                ui.label(format!("page {} of {}", self.market_page, self.market_pages));
-                if ui.add_enabled(self.market_page < self.market_pages, egui::Button::new("Next")).clicked() {
+                ui.label(format!(
+                    "page {} of {}",
+                    self.market_page, self.market_pages
+                ));
+                if ui
+                    .add_enabled(
+                        self.market_page < self.market_pages,
+                        egui::Button::new("Next"),
+                    )
+                    .clicked()
+                {
                     goto_page = Some(self.market_page + 1);
                 }
             });
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                for m in &self.market {
-                    egui::Frame::new().fill(CARD).corner_radius(20).inner_margin(14).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new(&m.name).font(FontId::new(20.0, bold())));
-                        ui.add(egui::Label::new(RichText::new(&m.description).color(MUTED).size(15.0)).wrap());
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&m.trust).color(MUTED).size(14.0));
-                            let busy = self.install_rx.is_some();
-                            if ui.add_enabled(!busy, egui::Button::new("Install")).clicked() {
-                                install = Some((m.identifier.clone(), m.name.clone()));
-                            }
-                        });
-                    });
-                }
-            });
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    for m in &self.market {
+                        egui::Frame::new()
+                            .fill(CARD)
+                            .corner_radius(20)
+                            .inner_margin(14)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.label(RichText::new(&m.name).font(FontId::new(20.0, bold())));
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&m.description).color(MUTED).size(15.0),
+                                    )
+                                    .wrap(),
+                                );
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(&m.trust).color(MUTED).size(14.0));
+                                    let busy = self.install_rx.is_some();
+                                    if ui
+                                        .add_enabled(!busy, egui::Button::new("Install"))
+                                        .clicked()
+                                    {
+                                        install = Some((m.identifier.clone(), m.name.clone()));
+                                    }
+                                });
+                            });
+                    }
+                });
         }
         if let Some(pg) = goto_page {
             self.load_market(pg);
@@ -2129,7 +2756,8 @@ impl HermesApp {
         if let (Some((id, name)), Some(c)) = (install, &self.client) {
             self.installing = name;
             self.status = format!("Installing {}…", self.installing);
-            self.install_rx = Some(c.call("skills.manage", json!({"action": "install", "query": id})));
+            self.install_rx =
+                Some(c.call("skills.manage", json!({"action": "install", "query": id})));
         }
     }
 
@@ -2139,27 +2767,60 @@ impl HermesApp {
         }
         self.status_line(ui);
         let on = self.plugins.iter().filter(|p| p.enabled).count();
-        ui.label(RichText::new(format!("{} plugins, {on} enabled", self.plugins.len())).color(MUTED).size(15.0));
+        ui.label(
+            RichText::new(format!("{} plugins, {on} enabled", self.plugins.len()))
+                .color(MUTED)
+                .size(15.0),
+        );
         let mut toggle = None;
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for p in &self.plugins {
-                egui::Frame::new().fill(CARD).corner_radius(20).inner_margin(14).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(RichText::new(&p.name).font(FontId::new(20.0, bold())));
-                    ui.label(RichText::new(format!("v{} · {} · {} tools", p.version, p.source, p.tools)).color(MUTED).size(14.0));
-                    let short: String = p.desc.lines().next().unwrap_or("").chars().take(140).collect();
-                    if !short.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(short).color(MUTED).size(15.0)).wrap());
-                    }
-                    let label = if p.enabled { "Disable" } else { "Enable" };
-                    if ui.add_enabled(self.toggle_rx.is_none(), egui::Button::new(label)).clicked() {
-                        toggle = Some((p.key.clone(), !p.enabled));
-                    }
-                });
-            }
-        });
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                for p in &self.plugins {
+                    egui::Frame::new()
+                        .fill(CARD)
+                        .corner_radius(20)
+                        .inner_margin(14)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(RichText::new(&p.name).font(FontId::new(20.0, bold())));
+                            ui.label(
+                                RichText::new(format!(
+                                    "v{} · {} · {} tools",
+                                    p.version, p.source, p.tools
+                                ))
+                                .color(MUTED)
+                                .size(14.0),
+                            );
+                            let short: String = p
+                                .desc
+                                .lines()
+                                .next()
+                                .unwrap_or("")
+                                .chars()
+                                .take(140)
+                                .collect();
+                            if !short.is_empty() {
+                                ui.add(
+                                    egui::Label::new(RichText::new(short).color(MUTED).size(15.0))
+                                        .wrap(),
+                                );
+                            }
+                            let label = if p.enabled { "Disable" } else { "Enable" };
+                            if ui
+                                .add_enabled(self.toggle_rx.is_none(), egui::Button::new(label))
+                                .clicked()
+                            {
+                                toggle = Some((p.key.clone(), !p.enabled));
+                            }
+                        });
+                }
+            });
         if let (Some((key, enable)), Some(c)) = (toggle, &self.client) {
-            self.toggle_rx = Some(c.call("plugins.manage", json!({"action": "toggle", "key": key, "enable": enable})));
+            self.toggle_rx = Some(c.call(
+                "plugins.manage",
+                json!({"action": "toggle", "key": key, "enable": enable}),
+            ));
         }
     }
 
@@ -2168,29 +2829,57 @@ impl HermesApp {
             return;
         }
         self.status_line(ui);
-        ui.add(egui::Label::new(RichText::new(if self.path.is_empty() { "…" } else { &self.path }).color(MUTED).size(15.0)).wrap());
+        ui.add(
+            egui::Label::new(
+                RichText::new(if self.path.is_empty() {
+                    "…"
+                } else {
+                    &self.path
+                })
+                .color(MUTED)
+                .size(15.0),
+            )
+            .wrap(),
+        );
         let (mut home, mut up, mut enter) = (false, false, None);
         ui.horizontal(|ui| {
             home = ui.button("Home").clicked();
-            up = ui.add_enabled(!self.path.is_empty() && self.path != "/", egui::Button::new("Up")).clicked();
+            up = ui
+                .add_enabled(
+                    !self.path.is_empty() && self.path != "/",
+                    egui::Button::new("Up"),
+                )
+                .clicked();
             ui.checkbox(&mut self.show_hidden, "Hidden");
         });
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for (name, dir) in self.entries.iter().filter(|(n, _)| self.show_hidden || !n.starts_with('.')) {
-                if *dir {
-                    let b = egui::Button::new(RichText::new(format!("{name}/")).size(19.0)).fill(CARD).min_size(egui::vec2(ui.available_width(), 44.0));
-                    if ui.add(b).clicked() {
-                        enter = Some(name.clone());
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                for (name, dir) in self
+                    .entries
+                    .iter()
+                    .filter(|(n, _)| self.show_hidden || !n.starts_with('.'))
+                {
+                    if *dir {
+                        let b = egui::Button::new(RichText::new(format!("{name}/")).size(19.0))
+                            .fill(CARD)
+                            .min_size(egui::vec2(ui.available_width(), 44.0));
+                        if ui.add(b).clicked() {
+                            enter = Some(name.clone());
+                        }
+                    } else {
+                        ui.label(RichText::new(name).color(MUTED));
                     }
-                } else {
-                    ui.label(RichText::new(name).color(MUTED));
                 }
-            }
-        });
+            });
         if home {
             self.want_dir = Some("~".into());
         } else if up {
-            let parent = self.path.rsplit_once('/').map(|(a, _)| if a.is_empty() { "/" } else { a }).unwrap_or("/");
+            let parent = self
+                .path
+                .rsplit_once('/')
+                .map(|(a, _)| if a.is_empty() { "/" } else { a })
+                .unwrap_or("/");
             self.want_dir = Some(parent.to_string());
         } else if let Some(n) = enter {
             self.want_dir = Some(format!("{}/{}", self.path.trim_end_matches('/'), n));
@@ -2201,7 +2890,11 @@ impl HermesApp {
 impl HermesApp {
     fn rest(&self, method: &'static str, path: String, body: Option<Value>) -> Answer {
         let (tx, rx) = channel();
-        let (base, token, ctx) = (self.settings.base_url.clone(), self.settings.token.trim().to_string(), self.ctx.clone());
+        let (base, token, ctx) = (
+            self.settings.base_url.clone(),
+            self.settings.token.trim().to_string(),
+            self.ctx.clone(),
+        );
         std::thread::spawn(move || {
             let _ = tx.send(rest_call(&base, &token, method, &path, body));
             ctx.request_repaint();
@@ -2240,50 +2933,104 @@ impl HermesApp {
         });
         self.kb_sel = sel;
         let (mut toggle, mut patch, mut create) = (None, None, false);
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            if let Some((col, tasks)) = self.board.get(self.kb_sel) {
-                if tasks.is_empty() {
-                    ui.label(RichText::new(format!("Nothing in {col}.")).color(MUTED));
-                }
-                for t in tasks {
-                    egui::Frame::new().fill(CARD).corner_radius(20).inner_margin(14).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let head = ui.add(egui::Label::new(RichText::new(&t.title).font(FontId::new(19.0, bold()))).wrap().sense(Sense::click()));
-                        let who = if t.assignee.is_empty() { "unassigned" } else { &t.assignee };
-                        ui.label(RichText::new(format!("{who} · priority {} · {}", t.priority, t.id)).color(MUTED).size(13.0));
-                        if head.clicked() {
-                            toggle = Some(t.id.clone());
-                        }
-                        if self.kb_open == t.id {
-                            if !t.body.is_empty() {
-                                ui.add(egui::Label::new(RichText::new(&t.body).size(16.0)).wrap().selectable(true));
-                            }
-                            ui.horizontal_wrapped(|ui| {
-                                for to in ["todo", "ready", "blocked", "done"] {
-                                    if to != col && ui.add_enabled(self.kb_act_rx.is_none(), egui::Button::new(format!("→ {to}"))).clicked() {
-                                        patch = Some((t.id.clone(), to.to_string()));
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                if let Some((col, tasks)) = self.board.get(self.kb_sel) {
+                    if tasks.is_empty() {
+                        ui.label(RichText::new(format!("Nothing in {col}.")).color(MUTED));
+                    }
+                    for t in tasks {
+                        egui::Frame::new()
+                            .fill(CARD)
+                            .corner_radius(20)
+                            .inner_margin(14)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                let head = ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&t.title).font(FontId::new(19.0, bold())),
+                                    )
+                                    .wrap()
+                                    .sense(Sense::click()),
+                                );
+                                let who = if t.assignee.is_empty() {
+                                    "unassigned"
+                                } else {
+                                    &t.assignee
+                                };
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{who} · priority {} · {}",
+                                        t.priority, t.id
+                                    ))
+                                    .color(MUTED)
+                                    .size(13.0),
+                                );
+                                if head.clicked() {
+                                    toggle = Some(t.id.clone());
+                                }
+                                if self.kb_open == t.id {
+                                    if !t.body.is_empty() {
+                                        ui.add(
+                                            egui::Label::new(RichText::new(&t.body).size(16.0))
+                                                .wrap()
+                                                .selectable(true),
+                                        );
                                     }
+                                    ui.horizontal_wrapped(|ui| {
+                                        for to in ["todo", "ready", "blocked", "done"] {
+                                            if to != col
+                                                && ui
+                                                    .add_enabled(
+                                                        self.kb_act_rx.is_none(),
+                                                        egui::Button::new(format!("→ {to}")),
+                                                    )
+                                                    .clicked()
+                                            {
+                                                patch = Some((t.id.clone(), to.to_string()));
+                                            }
+                                        }
+                                    });
                                 }
                             });
-                        }
-                    });
+                    }
                 }
-            }
-            ui.add_space(10.0);
-            egui::Frame::new().fill(CARD).corner_radius(20).inner_margin(14).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(RichText::new("New task").color(MUTED).size(15.0));
-                ui.add(egui::TextEdit::singleline(&mut self.kb_title).hint_text("Title").desired_width(f32::INFINITY));
-                ui.add(egui::TextEdit::singleline(&mut self.kb_assignee).hint_text("Assign to profile (optional)").desired_width(f32::INFINITY));
-                let ok = !self.kb_title.trim().is_empty() && self.kb_act_rx.is_none();
-                create = ui.add_enabled(ok, egui::Button::new("Create")).clicked();
+                ui.add_space(10.0);
+                egui::Frame::new()
+                    .fill(CARD)
+                    .corner_radius(20)
+                    .inner_margin(14)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new("New task").color(MUTED).size(15.0));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.kb_title)
+                                .hint_text("Title")
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.kb_assignee)
+                                .hint_text("Assign to profile (optional)")
+                                .desired_width(f32::INFINITY),
+                        );
+                        let ok = !self.kb_title.trim().is_empty() && self.kb_act_rx.is_none();
+                        create = ui.add_enabled(ok, egui::Button::new("Create")).clicked();
+                    });
             });
-        });
         if let Some(id) = toggle {
-            self.kb_open = if self.kb_open == id { String::new() } else { id };
+            self.kb_open = if self.kb_open == id {
+                String::new()
+            } else {
+                id
+            };
         }
         if let Some((id, to)) = patch {
-            self.kb_act_rx = Some(self.rest("PATCH", format!("/api/plugins/kanban/tasks/{id}"), Some(json!({"status": to}))));
+            self.kb_act_rx = Some(self.rest(
+                "PATCH",
+                format!("/api/plugins/kanban/tasks/{id}"),
+                Some(json!({"status": to})),
+            ));
         }
         if create {
             let mut body = json!({"title": self.kb_title.trim()});
@@ -2291,7 +3038,8 @@ impl HermesApp {
                 body["assignee"] = json!(self.kb_assignee.trim());
             }
             self.kb_title.clear();
-            self.kb_act_rx = Some(self.rest("POST", "/api/plugins/kanban/tasks".into(), Some(body)));
+            self.kb_act_rx =
+                Some(self.rest("POST", "/api/plugins/kanban/tasks".into(), Some(body)));
         }
     }
 
@@ -2300,19 +3048,44 @@ impl HermesApp {
             return;
         }
         self.status_line(ui);
-        ui.label(RichText::new(format!("{} connected accounts, {} available", self.accounts, self.catalog.len())).color(MUTED).size(15.0));
-        ui.add(egui::TextEdit::singleline(&mut self.conn_filter).hint_text("Filter").desired_width(f32::INFINITY));
+        ui.label(
+            RichText::new(format!(
+                "{} connected accounts, {} available",
+                self.accounts,
+                self.catalog.len()
+            ))
+            .color(MUTED)
+            .size(15.0),
+        );
+        ui.add(
+            egui::TextEdit::singleline(&mut self.conn_filter)
+                .hint_text("Filter")
+                .desired_width(f32::INFINITY),
+        );
         let f = self.conn_filter.trim().to_lowercase();
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for c in self.catalog.iter().filter(|c| f.is_empty() || c.name.to_lowercase().contains(&f) || c.category.to_lowercase().contains(&f)) {
-                egui::Frame::new().fill(CARD).corner_radius(20).inner_margin(14).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(RichText::new(&c.name).font(FontId::new(19.0, bold())));
-                    ui.label(RichText::new(&c.category).color(MUTED).size(13.0));
-                    ui.add(egui::Label::new(RichText::new(&c.desc).color(MUTED).size(15.0)).wrap());
-                });
-            }
-        });
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                for c in self.catalog.iter().filter(|c| {
+                    f.is_empty()
+                        || c.name.to_lowercase().contains(&f)
+                        || c.category.to_lowercase().contains(&f)
+                }) {
+                    egui::Frame::new()
+                        .fill(CARD)
+                        .corner_radius(20)
+                        .inner_margin(14)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(RichText::new(&c.name).font(FontId::new(19.0, bold())));
+                            ui.label(RichText::new(&c.category).color(MUTED).size(13.0));
+                            ui.add(
+                                egui::Label::new(RichText::new(&c.desc).color(MUTED).size(15.0))
+                                    .wrap(),
+                            );
+                        });
+                }
+            });
     }
 }
 
@@ -2326,31 +3099,60 @@ impl HermesApp {
         ui.vertical_centered(|ui| {
             ui.set_max_width(640.0);
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                ui.label(RichText::new("Welcome back.").font(FontId::new(48.0, bold())).color(D_HEAD));
-                ui.label(RichText::new("What would you like your agent to work on?").color(D_SUB).size(17.0));
+                ui.label(
+                    RichText::new("Welcome back.")
+                        .font(FontId::new(48.0, bold()))
+                        .color(D_HEAD),
+                );
+                ui.label(
+                    RichText::new("What would you like your agent to work on?")
+                        .color(D_SUB)
+                        .size(17.0),
+                );
                 ui.add_space(10.0);
                 let mut go = false;
-                egui::Frame::new().fill(D_COMPOSER).corner_radius(14).stroke(Stroke::new(1.0, D_BORDER)).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("+").size(24.0).color(D_SUB));
-                        let r = ui.add(egui::TextEdit::singleline(&mut self.input).hint_text("Ask anything").frame(egui::Frame::NONE).desired_width(ui.available_width() - 250.0));
-                        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            go = true;
-                        }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let (r, p) = ui.allocate_painter(egui::vec2(34.0, 34.0), Sense::click());
-                            p.circle_filled(r.rect.center(), 17.0, D_PRIMARY);
-                            p.text(r.rect.center(), egui::Align2::CENTER_CENTER, "↑", FontId::new(20.0, FontFamily::Proportional), Color32::WHITE);
-                            if r.clicked() {
+                egui::Frame::new()
+                    .fill(D_COMPOSER)
+                    .corner_radius(14)
+                    .stroke(Stroke::new(1.0, D_BORDER))
+                    .inner_margin(egui::Margin::symmetric(14, 12))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("+").size(24.0).color(D_SUB));
+                            let r = ui.add(
+                                egui::TextEdit::singleline(&mut self.input)
+                                    .hint_text("Ask anything")
+                                    .frame(egui::Frame::NONE)
+                                    .desired_width(ui.available_width() - 250.0),
+                            );
+                            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                                 go = true;
                             }
-                            if !self.model_line.is_empty() {
-                                ui.label(RichText::new(self.model_line.lines().next().unwrap_or("")).size(14.0).color(D_FG));
-                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let (r, p) =
+                                    ui.allocate_painter(egui::vec2(34.0, 34.0), Sense::click());
+                                p.circle_filled(r.rect.center(), 17.0, D_PRIMARY);
+                                p.text(
+                                    r.rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    "↑",
+                                    FontId::new(20.0, FontFamily::Proportional),
+                                    Color32::WHITE,
+                                );
+                                if r.clicked() {
+                                    go = true;
+                                }
+                                if !self.model_line.is_empty() {
+                                    ui.label(
+                                        RichText::new(self.model_line.lines().next().unwrap_or(""))
+                                            .size(14.0)
+                                            .color(D_FG),
+                                    );
+                                }
+                            });
                         });
                     });
-                });
                 if go && !self.input.trim().is_empty() && self.conn == Conn::On {
                     self.auto_send = true;
                     self.open_new_chat(None);
@@ -2394,7 +3196,11 @@ impl eframe::App for HermesApp {
         self.wide = ui.available_width() > 820.0;
         if self.last_wide != Some(self.wide) {
             self.last_wide = Some(self.wide);
-            ctx.set_visuals(if self.wide { desktop_visuals() } else { phone_visuals() });
+            ctx.set_visuals(if self.wide {
+                desktop_visuals()
+            } else {
+                phone_visuals()
+            });
             install_fonts(&ctx, self.wide);
         }
         #[cfg(target_os = "android")]
@@ -2419,7 +3225,11 @@ impl eframe::App for HermesApp {
         self.prefs_apply_look(&ctx);
         let (cmd_k, cmd_n, cmd_w) = ctx.input(|i| {
             let c = i.modifiers.command;
-            (c && i.key_pressed(egui::Key::K), c && i.key_pressed(egui::Key::N), c && i.key_pressed(egui::Key::W))
+            (
+                c && i.key_pressed(egui::Key::K),
+                c && i.key_pressed(egui::Key::N),
+                c && i.key_pressed(egui::Key::W),
+            )
         });
         if cmd_k && self.conn == Conn::On {
             self.open_screen(Screen::Commands);
@@ -2452,44 +3262,54 @@ impl eframe::App for HermesApp {
             self.phone_nav_ui(ui);
         }
         let wide = self.wide;
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(ui.visuals().panel_fill).inner_margin(margin)).show(ui, |ui| {
-            ui.add_space(if cfg!(target_os = "android") { 20.0 } else { 0.0 }); // clear the status bar
-            if wide && matches!(self.screen, Screen::Home | Screen::Chat) {
-                self.tab_strip_ui(ui);
-            }
-            match self.screen {
-                Screen::Home if wide => self.welcome_ui(ui),
-                Screen::Home => self.chats_panel_ui(ui),
-                Screen::Chat => self.chat_ui(ui),
-                Screen::Settings => self.prefs_ui(ui, &ctx),
-                Screen::Skills => self.skills_ui(ui),
-                Screen::Plugins => self.plugins_ui(ui),
-                Screen::Files => self.files_ui(ui),
-                Screen::Kanban => self.kanban_ui(ui),
-                Screen::Connections => self.connections_ui(ui),
-                Screen::Commands => self.commands_ui(ui),
-                Screen::Agents => self.agents_ui(ui),
-                Screen::Market => self.market_ui(ui),
-                Screen::Routines => self.routines_ui(ui),
-                Screen::Inbox => self.inbox_ui(ui),
-                Screen::Library => self.library_ui(ui),
-                Screen::Messaging => self.messaging_ui(ui),
-                Screen::Center => self.center_ui(ui),
-                Screen::Council => self.council_ui(ui),
-                Screen::Research => self.research_ui(ui),
-                Screen::Audit => self.audit_ui(ui),
-                Screen::PlatformDev => self.platform_dev_ui(ui),
-                Screen::LittleBit => self.littlebit_ui(ui),
-                Screen::Lobby => self.lobby_ui(ui),
-                Screen::Powerkit => self.powerkit_ui(ui),
-                Screen::Terminal => self.terminal_ui(ui),
-                Screen::StackHub => self.stackhub_ui(ui),
-                Screen::OneStack => self.onestack_ui(ui),
-                Screen::ClaudeRef => self.claude_ref_ui(ui),
-                Screen::HostExec => self.host_exec_ui(ui),
-                Screen::Privacy => self.privacy_ui(ui),
-            }
-        });
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(margin),
+            )
+            .show(ui, |ui| {
+                ui.add_space(if cfg!(target_os = "android") {
+                    20.0
+                } else {
+                    0.0
+                }); // clear the status bar
+                if wide && matches!(self.screen, Screen::Home | Screen::Chat) {
+                    self.tab_strip_ui(ui);
+                }
+                match self.screen {
+                    Screen::Home if wide => self.welcome_ui(ui),
+                    Screen::Home => self.chats_panel_ui(ui),
+                    Screen::Chat => self.chat_ui(ui),
+                    Screen::Settings => self.prefs_ui(ui, &ctx),
+                    Screen::Skills => self.skills_ui(ui),
+                    Screen::Plugins => self.plugins_ui(ui),
+                    Screen::Files => self.files_ui(ui),
+                    Screen::Kanban => self.kanban_ui(ui),
+                    Screen::Connections => self.connections_ui(ui),
+                    Screen::Commands => self.commands_ui(ui),
+                    Screen::Agents => self.agents_ui(ui),
+                    Screen::Market => self.market_ui(ui),
+                    Screen::Routines => self.routines_ui(ui),
+                    Screen::Inbox => self.inbox_ui(ui),
+                    Screen::Library => self.library_ui(ui),
+                    Screen::Messaging => self.messaging_ui(ui),
+                    Screen::Center => self.center_ui(ui),
+                    Screen::Council => self.council_ui(ui),
+                    Screen::Research => self.research_ui(ui),
+                    Screen::Audit => self.audit_ui(ui),
+                    Screen::PlatformDev => self.platform_dev_ui(ui),
+                    Screen::LittleBit => self.littlebit_ui(ui),
+                    Screen::Lobby => self.lobby_ui(ui),
+                    Screen::Powerkit => self.powerkit_ui(ui),
+                    Screen::Terminal => self.terminal_ui(ui),
+                    Screen::StackHub => self.stackhub_ui(ui),
+                    Screen::OneStack => self.onestack_ui(ui),
+                    Screen::ClaudeRef => self.claude_ref_ui(ui),
+                    Screen::HostExec => self.host_exec_ui(ui),
+                    Screen::Privacy => self.privacy_ui(ui),
+                }
+            });
         self.more_sheet_ui(&ctx);
     }
 }
@@ -2497,10 +3317,20 @@ impl eframe::App for HermesApp {
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
-    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
+    android_logger::init_once(
+        android_logger::Config::default().with_max_level(log::LevelFilter::Info),
+    );
     let _ = ANDROID_APP.set(app.clone());
-    let options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
-    eframe::run_native("Hermes", options, Box::new(|cc| Ok(Box::new(HermesApp::new(cc))))).unwrap();
+    let options = eframe::NativeOptions {
+        android_app: Some(app),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Hermes",
+        options,
+        Box::new(|cc| Ok(Box::new(HermesApp::new(cc)))),
+    )
+    .unwrap();
 }
 
 #[cfg(test)]
@@ -2535,27 +3365,52 @@ mod secret_storage_tests {
     fn eframe_migration_moves_token_and_clears_plaintext() {
         let mut storage = MemStorage::default();
         // Simulate an old build: plaintext token in eframe storage.
-        eframe::set_value(&mut storage, KEY_SETTINGS, &LegacySettings { base_url: "http://h:9120".into(), token: "legacy-tok".into() });
-        assert!(storage.get_string(KEY_SETTINGS).unwrap().contains("legacy-tok"));
+        eframe::set_value(
+            &mut storage,
+            KEY_SETTINGS,
+            &LegacySettings {
+                base_url: "http://h:9120".into(),
+                token: "legacy-tok".into(),
+            },
+        );
+        assert!(storage
+            .get_string(KEY_SETTINGS)
+            .unwrap()
+            .contains("legacy-tok"));
 
         let legacy: Settings = eframe::get_value(&storage, KEY_SETTINGS).unwrap();
         assert_eq!(legacy.token, "legacy-tok");
         let store = secrets::Store::memory();
         let token = secrets::adopt_gateway_token(&store, &legacy.token);
         assert_eq!(token, "legacy-tok");
-        assert_eq!(store.get(secrets::GATEWAY_ACCOUNT).as_deref(), Some("legacy-tok"));
+        assert_eq!(
+            store.get(secrets::GATEWAY_ACCOUNT).as_deref(),
+            Some("legacy-tok")
+        );
 
         // What save() now writes: base_url only, token omitted.
-        let clean = Settings { base_url: legacy.base_url.clone(), token };
+        let clean = Settings {
+            base_url: legacy.base_url.clone(),
+            token,
+        };
         eframe::set_value(&mut storage, KEY_SETTINGS, &clean);
         let raw = storage.get_string(KEY_SETTINGS).unwrap();
-        assert!(!raw.contains("legacy-tok"), "token stayed in plaintext storage: {raw}");
+        assert!(
+            !raw.contains("legacy-tok"),
+            "token stayed in plaintext storage: {raw}"
+        );
         assert!(raw.contains("http://h:9120"));
 
         // Next launch: token comes back from the secure store, base_url from eframe storage.
         let loaded: Settings = eframe::get_value(&storage, KEY_SETTINGS).unwrap();
-        assert!(loaded.token.is_empty(), "token must not come from eframe storage");
+        assert!(
+            loaded.token.is_empty(),
+            "token must not come from eframe storage"
+        );
         assert_eq!(loaded.base_url, "http://h:9120");
-        assert_eq!(secrets::adopt_gateway_token(&store, &loaded.token), "legacy-tok");
+        assert_eq!(
+            secrets::adopt_gateway_token(&store, &loaded.token),
+            "legacy-tok"
+        );
     }
 }

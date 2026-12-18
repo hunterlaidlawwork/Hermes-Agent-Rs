@@ -49,7 +49,12 @@ mod pty {
 
     impl Default for Cell {
         fn default() -> Self {
-            Self { ch: ' ', fg: None, bold: false, underline: false }
+            Self {
+                ch: ' ',
+                fg: None,
+                bold: false,
+                underline: false,
+            }
         }
     }
 
@@ -257,15 +262,21 @@ mod pty {
         pub(super) fn line_text(&self, row: usize) -> String {
             self.cells
                 .get(row)
-                .map(|r| r.iter().map(|c| c.ch).collect::<String>().trim_end().to_string())
+                .map(|r| {
+                    r.iter()
+                        .map(|c| c.ch)
+                        .collect::<String>()
+                        .trim_end()
+                        .to_string()
+                })
                 .unwrap_or_default()
         }
 
         /// Everything in scrollback + live screen, newline-joined, for the Copy button / tests.
         pub(super) fn full_text(&self) -> String {
             let mut out = String::new();
-            for row in 0..self.scrollback.len() {
-                let line: String = self.scrollback[row].iter().map(|c| c.ch).collect();
+            for row in &self.scrollback {
+                let line: String = row.iter().map(|c| c.ch).collect();
                 out.push_str(line.trim_end());
                 out.push('\n');
             }
@@ -288,7 +299,12 @@ mod pty {
                 self.linefeed();
             }
             let (r, col) = (self.cursor_r, self.cursor_c);
-            self.cells[r][col] = Cell { ch: c, fg: self.fg, bold: self.bold, underline: self.underline };
+            self.cells[r][col] = Cell {
+                ch: c,
+                fg: self.fg,
+                bold: self.bold,
+                underline: self.underline,
+            };
             if self.cursor_c + 1 >= self.cols {
                 self.pending_wrap = true;
             } else {
@@ -310,22 +326,29 @@ mod pty {
                     self.cursor_c = self.cursor_c.saturating_sub(1);
                     self.pending_wrap = false;
                 }
-                b'\t' => {
-                    if self.cols > 0 {
-                        let next = ((self.cursor_c / 8) + 1) * 8;
-                        self.cursor_c = next.min(self.cols - 1);
-                        self.pending_wrap = false;
-                    }
+                b'\t' if self.cols > 0 => {
+                    let next = ((self.cursor_c / 8) + 1) * 8;
+                    self.cursor_c = next.min(self.cols - 1);
+                    self.pending_wrap = false;
                 }
                 _ => {}
             }
         }
 
-        fn csi_dispatch(&mut self, params: &vte::Params, _intermediates: &[u8], _ignore: bool, action: char) {
+        fn csi_dispatch(
+            &mut self,
+            params: &vte::Params,
+            _intermediates: &[u8],
+            _ignore: bool,
+            action: char,
+        ) {
             if self.rows == 0 || self.cols == 0 {
                 return;
             }
-            let ps: Vec<u16> = params.iter().map(|p| p.first().copied().unwrap_or(0)).collect();
+            let ps: Vec<u16> = params
+                .iter()
+                .map(|p| p.first().copied().unwrap_or(0))
+                .collect();
             let arg = |i: usize, d: u16| -> u16 {
                 match ps.get(i).copied().unwrap_or(0) {
                     0 => d,
@@ -553,10 +576,22 @@ mod pty {
     }
 
     impl PtyTerm {
-        pub(super) fn spawn(kind: Kind, rows: u16, cols: u16, ctx: egui::Context) -> Result<PtyTerm, String> {
+        pub(super) fn spawn(
+            kind: Kind,
+            rows: u16,
+            cols: u16,
+            ctx: egui::Context,
+        ) -> Result<PtyTerm, String> {
             use portable_pty::{native_pty_system, CommandBuilder, PtySize};
-            let size = PtySize { rows, cols, pixel_width: 0, pixel_height: 0 };
-            let pair = native_pty_system().openpty(size).map_err(|e| format!("openpty: {e}"))?;
+            let size = PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            };
+            let pair = native_pty_system()
+                .openpty(size)
+                .map_err(|e| format!("openpty: {e}"))?;
             let (program, args) = match kind {
                 Kind::Shell => {
                     let sh = std::env::var("SHELL")
@@ -574,10 +609,19 @@ mod pty {
             }
             cmd.env("TERM", "xterm-256color");
             cmd.env("COLORTERM", "truecolor");
-            let child = pair.slave.spawn_command(cmd).map_err(|e| format!("spawn {program}: {e}"))?;
+            let child = pair
+                .slave
+                .spawn_command(cmd)
+                .map_err(|e| format!("spawn {program}: {e}"))?;
             drop(pair.slave);
-            let mut reader = pair.master.try_clone_reader().map_err(|e| format!("reader: {e}"))?;
-            let writer = pair.master.take_writer().map_err(|e| format!("writer: {e}"))?;
+            let mut reader = pair
+                .master
+                .try_clone_reader()
+                .map_err(|e| format!("reader: {e}"))?;
+            let writer = pair
+                .master
+                .take_writer()
+                .map_err(|e| format!("writer: {e}"))?;
             let (tx, rx) = channel::<Vec<u8>>();
             std::thread::spawn(move || {
                 let mut buf = [0u8; 8192];
@@ -614,7 +658,12 @@ mod pty {
             if rows == 0 || cols == 0 {
                 return;
             }
-            let _ = self.master.resize(portable_pty::PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
+            let _ = self.master.resize(portable_pty::PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
             self.grid.resize(rows as usize, cols as usize);
         }
 
@@ -751,14 +800,24 @@ fn lighten(c: Color32, t: f32) -> Color32 {
 }
 
 #[cfg(not(target_os = "android"))]
-fn append_run(job: &mut egui::text::LayoutJob, run: &mut String, font: &egui::FontId, color: Color32, underline: bool) {
+fn append_run(
+    job: &mut egui::text::LayoutJob,
+    run: &mut String,
+    font: &egui::FontId,
+    color: Color32,
+    underline: bool,
+) {
     if run.is_empty() {
         return;
     }
     let fmt = egui::TextFormat {
         font_id: font.clone(),
         color,
-        underline: if underline { Stroke::new(1.0, color) } else { Stroke::NONE },
+        underline: if underline {
+            Stroke::new(1.0, color)
+        } else {
+            Stroke::NONE
+        },
         ..Default::default()
     };
     job.append(run, 0.0, fmt);
@@ -830,7 +889,11 @@ impl HermesApp {
             self.spawn_terminal(kind);
         }
         if !self.terminal.err.is_empty() {
-            ui.label(RichText::new(&self.terminal.err).color(Color32::LIGHT_RED).size(15.0));
+            ui.label(
+                RichText::new(&self.terminal.err)
+                    .color(Color32::LIGHT_RED)
+                    .size(15.0),
+            );
         }
         if let Some(t) = self.terminal.term.as_mut() {
             if clear {
@@ -842,9 +905,11 @@ impl HermesApp {
             }
             if let Some(code) = t.exited() {
                 ui.label(
-                    RichText::new(format!("Process exited (code {code}). Press Shell to start a new one."))
-                        .color(Color32::from_rgb(0xd2, 0x99, 0x22))
-                        .size(14.0),
+                    RichText::new(format!(
+                        "Process exited (code {code}). Press Shell to start a new one."
+                    ))
+                    .color(Color32::from_rgb(0xd2, 0x99, 0x22))
+                    .size(14.0),
                 );
             }
             let font = egui::FontId::monospace(pty::FONT_SIZE);
@@ -871,11 +936,21 @@ impl HermesApp {
                     match ev {
                         egui::Event::Text(text) => {
                             // Enter/Tab arrive as Key; skip their text forms to avoid doubles.
-                            if !ctrl && !text.is_empty() && text != "\r" && text != "\n" && text != "\t" {
+                            if !ctrl
+                                && !text.is_empty()
+                                && text != "\r"
+                                && text != "\n"
+                                && text != "\t"
+                            {
                                 send.extend_from_slice(text.as_bytes());
                             }
                         }
-                        egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                        egui::Event::Key {
+                            key,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } => {
                             if modifiers.shift && key == egui::Key::PageUp {
                                 view_back = (view_back + rows).min(t.grid.scrollback_len());
                             } else if modifiers.shift && key == egui::Key::PageDown {
@@ -910,7 +985,12 @@ impl HermesApp {
             self.terminal.view_back = view_back;
 
             painter.rect_filled(resp.rect, 6.0, Color32::from_rgb(0x0b, 0x07, 0x14));
-            painter.rect_stroke(resp.rect, 6.0, Stroke::new(1.0, D_BORDER), egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                resp.rect,
+                6.0,
+                Stroke::new(1.0, D_BORDER),
+                egui::StrokeKind::Inside,
+            );
             let left = resp.rect.left() + pad;
             let top = resp.rect.top() + pad;
             let visible = t.grid.visible(view_back);
@@ -953,11 +1033,23 @@ impl HermesApp {
             if view_back == 0 {
                 let (cr, cc) = t.grid.cursor();
                 if cr < rows && cc < cols {
-                    let rect = egui::Rect::from_min_size(egui::pos2(left + cc as f32 * cw, top + cr as f32 * rh), egui::vec2(cw, rh));
+                    let rect = egui::Rect::from_min_size(
+                        egui::pos2(left + cc as f32 * cw, top + cr as f32 * rh),
+                        egui::vec2(cw, rh),
+                    );
                     if focused {
-                        painter.rect_filled(rect, 1.0, Color32::from_rgba_unmultiplied(0x6d, 0x28, 0xd9, 160));
+                        painter.rect_filled(
+                            rect,
+                            1.0,
+                            Color32::from_rgba_unmultiplied(0x6d, 0x28, 0xd9, 160),
+                        );
                     } else {
-                        painter.rect_stroke(rect, 1.0, Stroke::new(1.0, D_SUB), egui::StrokeKind::Inside);
+                        painter.rect_stroke(
+                            rect,
+                            1.0,
+                            Stroke::new(1.0, D_SUB),
+                            egui::StrokeKind::Inside,
+                        );
                     }
                 }
             } else {
@@ -1056,7 +1148,10 @@ impl HermesApp {
                     run = true;
                 }
                 ui.checkbox(&mut self.terminal.use_cli, "hermes CLI");
-                if ui.add(egui::Button::new("Run").min_size(egui::vec2(64.0, 44.0))).clicked() {
+                if ui
+                    .add(egui::Button::new("Run").min_size(egui::vec2(64.0, 44.0)))
+                    .clicked()
+                {
                     run = true;
                 }
             });
@@ -1075,36 +1170,61 @@ impl HermesApp {
                     let argv: Vec<String> = cmd.split_whitespace().map(str::to_string).collect();
                     let rx = c.call("cli.exec", json!({"argv": argv, "timeout": 60}));
                     self.terminal.rx = Some(rx);
-                    self.terminal.out.push((format!("$ hermes {cmd}"), "Running…".into()));
+                    self.terminal
+                        .out
+                        .push((format!("$ hermes {cmd}"), "Running…".into()));
                 } else if let Some(sid) = sid.clone() {
                     let rx = c.call("shell.exec", json!({"session_id": sid, "command": cmd}));
                     self.terminal.rx = Some(rx);
-                    self.terminal.out.push((format!("$ {cmd}"), "Running…".into()));
+                    self.terminal
+                        .out
+                        .push((format!("$ {cmd}"), "Running…".into()));
                 } else {
-                    self.terminal.out.push((format!("$ {cmd}"), "Failed: no gateway session yet — open a chat first".into()));
+                    self.terminal.out.push((
+                        format!("$ {cmd}"),
+                        "Failed: no gateway session yet — open a chat first".into(),
+                    ));
                     push = false;
                 }
             } else {
-                self.terminal.out.push((format!("$ {cmd}"), "Failed: not connected".into()));
+                self.terminal
+                    .out
+                    .push((format!("$ {cmd}"), "Failed: not connected".into()));
                 push = false;
             }
             if push {
                 self.terminal.cmd.clear();
             }
         }
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            if self.terminal.out.is_empty() {
-                ui.label(RichText::new("No commands yet.").color(MUTED).size(15.0));
-            }
-            for (cmd, out) in &self.terminal.out {
-                ui.label(RichText::new(cmd).monospace().color(Color32::from_rgb(0x9a, 0x92, 0xa8)).size(13.0).strong());
-                egui::Frame::new().fill(Color32::from_rgb(8, 8, 12)).corner_radius(10).inner_margin(10).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.add(egui::Label::new(RichText::new(out).monospace().size(12.5)).wrap().selectable(true));
-                });
-                ui.add_space(4.0);
-            }
-        });
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                if self.terminal.out.is_empty() {
+                    ui.label(RichText::new("No commands yet.").color(MUTED).size(15.0));
+                }
+                for (cmd, out) in &self.terminal.out {
+                    ui.label(
+                        RichText::new(cmd)
+                            .monospace()
+                            .color(Color32::from_rgb(0x9a, 0x92, 0xa8))
+                            .size(13.0)
+                            .strong(),
+                    );
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(8, 8, 12))
+                        .corner_radius(10)
+                        .inner_margin(10)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.add(
+                                egui::Label::new(RichText::new(out).monospace().size(12.5))
+                                    .wrap()
+                                    .selectable(true),
+                            );
+                        });
+                    ui.add_space(4.0);
+                }
+            });
     }
 
     pub(crate) fn terminal_ui(&mut self, ui: &mut egui::Ui) {
@@ -1239,11 +1359,18 @@ mod tests {
         assert_eq!(encode_key(Key::Delete, &none), b"\x1b[3~");
         assert_eq!(encode_key(Key::F5, &none), b"\x1b[15~");
         assert!(encode_key(Key::A, &none).is_empty());
-        let ctrl = Modifiers { ctrl: true, command: true, ..Default::default() };
+        let ctrl = Modifiers {
+            ctrl: true,
+            command: true,
+            ..Default::default()
+        };
         assert_eq!(encode_key(Key::C, &ctrl), vec![0x03]);
         assert_eq!(encode_key(Key::D, &ctrl), vec![0x04]);
         assert_eq!(encode_key(Key::Space, &ctrl), vec![0]);
-        let shift = Modifiers { shift: true, ..Default::default() };
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
         assert_eq!(encode_key(Key::Tab, &shift), b"\x1b[Z");
     }
 }

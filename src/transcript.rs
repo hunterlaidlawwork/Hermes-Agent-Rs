@@ -17,7 +17,10 @@ pub(crate) enum Extra {
     /// Merged `tool.start` + `tool.complete` payload (+ `"status": "running"|"complete"`), fed to `toolcards::render_tool`.
     Tool(Value),
     /// level: "info" | "warn" | "error".
-    Notice { level: String, text: String },
+    Notice {
+        level: String,
+        text: String,
+    },
 }
 
 enum Pending {
@@ -60,7 +63,8 @@ pub(crate) struct State {
 // ── pure helpers (unit-tested) ───────────────────────────────────────────────────────────────
 
 fn num(v: &Value) -> Option<f64> {
-    v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+    v.as_f64()
+        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
 }
 
 fn short_count(n: f64) -> String {
@@ -79,8 +83,12 @@ pub(crate) fn usage_line(u: &Value) -> String {
     if let Some(m) = u["model"].as_str().filter(|m| !m.is_empty()) {
         parts.push(m.to_string());
     }
-    let input = num(&u["input"]).or_else(|| num(&u["prompt"])).filter(|n| *n > 0.0);
-    let output = num(&u["output"]).or_else(|| num(&u["completion"])).filter(|n| *n > 0.0);
+    let input = num(&u["input"])
+        .or_else(|| num(&u["prompt"]))
+        .filter(|n| *n > 0.0);
+    let output = num(&u["output"])
+        .or_else(|| num(&u["completion"]))
+        .filter(|n| *n > 0.0);
     match (input, output) {
         (Some(i), Some(o)) => {
             parts.push(format!("{} in", short_count(i)));
@@ -93,7 +101,11 @@ pub(crate) fn usage_line(u: &Value) -> String {
         }
     }
     if let Some(c) = num(&u["cost_usd"]).filter(|c| *c > 0.0) {
-        parts.push(if c < 0.01 { format!("${c:.4}") } else { format!("${c:.2}") });
+        parts.push(if c < 0.01 {
+            format!("${c:.4}")
+        } else {
+            format!("${c:.2}")
+        });
     }
     parts.join(" · ")
 }
@@ -127,7 +139,10 @@ impl State {
         if matches!(self.live.last(), Some(Extra::Notice { text: t, .. }) if *t == text) {
             return;
         }
-        self.live.push(Extra::Notice { level: notice_level(level).into(), text });
+        self.live.push(Extra::Notice {
+            level: notice_level(level).into(),
+            text,
+        });
     }
 
     fn tool_pos(&self, id: &str, name: &str) -> Option<usize> {
@@ -159,8 +174,16 @@ impl State {
             "thinking.delta" => {
                 // Spinner rewrites and "waiting on the provider" lines: status text, not reasoning.
                 // The official desktop keeps these out of the transcript and shows only the wait line.
-                if let Some(line) = text_of(&p["text"]).lines().map(str::trim).filter(|l| !l.is_empty()).last() {
-                    self.wait = line.trim_start_matches(|c: char| !c.is_alphanumeric()).chars().take(140).collect();
+                if let Some(line) = text_of(&p["text"])
+                    .lines()
+                    .map(str::trim)
+                    .rfind(|l| !l.is_empty())
+                {
+                    self.wait = line
+                        .trim_start_matches(|c: char| !c.is_alphanumeric())
+                        .chars()
+                        .take(140)
+                        .collect();
                 }
             }
             "message.delta" => self.wait.clear(),
@@ -185,7 +208,9 @@ impl State {
             }
             "reasoning.available" => {
                 let t = text_of(&p["text"]);
-                if !t.is_empty() && !matches!(self.live.last(), Some(Extra::Reasoning(r)) if *r == t) {
+                if !t.is_empty()
+                    && !matches!(self.live.last(), Some(Extra::Reasoning(r)) if *r == t)
+                {
                     self.live.push(Extra::Reasoning(t));
                 }
             }
@@ -245,12 +270,16 @@ impl State {
             "status.update" => {
                 if p["kind"].as_str() == Some("fallback") {
                     let t = text_of(&p["text"]);
-                    let t = if t.to_lowercase().contains("fallback") { t } else { format!("Model fallback: {t}") };
+                    let t = if t.to_lowercase().contains("fallback") {
+                        t
+                    } else {
+                        format!("Model fallback: {t}")
+                    };
                     self.push_notice("warn", t);
                 }
             }
             "session.usage" => {
-                if usage_line(&p["usage"]) != "" {
+                if !usage_line(&p["usage"]).is_empty() {
                     self.session_usage = Some(p["usage"].clone());
                 }
             }
@@ -265,7 +294,9 @@ impl State {
             "message.complete" => {
                 self.wait.clear();
                 let failed = p["status"].as_str() == Some("error")
-                    || p["outcome"].as_str().is_some_and(|o| o != "completed" && o != "complete");
+                    || p["outcome"]
+                        .as_str()
+                        .is_some_and(|o| o != "completed" && o != "complete");
                 if self.live.iter().all(|e| !matches!(e, Extra::Reasoning(_))) {
                     if let Some(r) = p["reasoning"].as_str().filter(|r| !r.trim().is_empty()) {
                         self.live.insert(0, Extra::Reasoning(r.to_string()));
@@ -275,7 +306,10 @@ impl State {
                     self.push_notice("warn", w.to_string());
                 }
                 if failed {
-                    let t = ["error", "failure_reason", "text"].iter().map(|k| text_of(&p[*k])).find(|s| !s.trim().is_empty());
+                    let t = ["error", "failure_reason", "text"]
+                        .iter()
+                        .map(|k| text_of(&p[*k]))
+                        .find(|s| !s.trim().is_empty());
                     self.push_notice("error", t.unwrap_or_else(|| "The turn failed.".into()));
                 } else if p["usage"].is_object() && !usage_line(&p["usage"]).is_empty() {
                     self.usage.insert(next_idx, p["usage"].clone());
@@ -291,14 +325,20 @@ impl State {
     }
 }
 
+type ParsedHistory = (Vec<(String, String)>, HashMap<usize, Vec<Extra>>);
+
 /// Stored history (`session.history` result) -> plain messages + the extras that go with them.
-pub(crate) fn parse_history(v: &Value) -> (Vec<(String, String)>, HashMap<usize, Vec<Extra>>) {
+pub(crate) fn parse_history(v: &Value) -> ParsedHistory {
     let mut msgs: Vec<(String, String)> = vec![];
     let mut before: HashMap<usize, Vec<Extra>> = HashMap::new();
     let mut pending: Vec<Extra> = vec![];
     for m in v["messages"].as_array().into_iter().flatten() {
         let role = m["role"].as_str().unwrap_or("");
-        let text = if m["text"].is_null() { text_of(&m["content"]) } else { text_of(&m["text"]) };
+        let text = if m["text"].is_null() {
+            text_of(&m["content"])
+        } else {
+            text_of(&m["text"])
+        };
         let kind = m["display_kind"].as_str().unwrap_or("");
         match role {
             "tool" => {
@@ -313,20 +353,31 @@ pub(crate) fn parse_history(v: &Value) -> (Vec<(String, String)>, HashMap<usize,
             }
             "system" => {
                 if !text.trim().is_empty() {
-                    pending.push(Extra::Notice { level: "info".into(), text });
+                    pending.push(Extra::Notice {
+                        level: "info".into(),
+                        text,
+                    });
                 }
             }
             "user" | "assistant" => {
                 if matches!(kind, "model_switch" | "personality_switch") {
-                    pending.push(Extra::Notice { level: "info".into(), text });
+                    pending.push(Extra::Notice {
+                        level: "info".into(),
+                        text,
+                    });
                     continue;
                 }
                 if kind == "failed_turn" {
-                    pending.push(Extra::Notice { level: "error".into(), text });
+                    pending.push(Extra::Notice {
+                        level: "error".into(),
+                        text,
+                    });
                     continue;
                 }
                 if role == "assistant" {
-                    let r = ["reasoning", "reasoning_content"].iter().find_map(|k| m[*k].as_str().filter(|s| !s.trim().is_empty()));
+                    let r = ["reasoning", "reasoning_content"]
+                        .iter()
+                        .find_map(|k| m[*k].as_str().filter(|s| !s.trim().is_empty()));
                     if let Some(r) = r {
                         pending.push(Extra::Reasoning(r.to_string()));
                     }
@@ -352,14 +403,36 @@ pub(crate) fn parse_history(v: &Value) -> (Vec<(String, String)>, HashMap<usize,
 
 fn notice_card(ui: &mut egui::Ui, level: &str, text: &str, wide: bool) {
     let (fill, edge) = match level {
-        "error" => (Color32::from_rgb(48, 20, 24), Color32::from_rgb(150, 60, 66)),
-        "warn" => (Color32::from_rgb(46, 36, 16), Color32::from_rgb(150, 112, 40)),
-        _ => (if wide { D_CARD } else { CARD }, if wide { D_BORDER } else { BUBBLE }),
+        "error" => (
+            Color32::from_rgb(48, 20, 24),
+            Color32::from_rgb(150, 60, 66),
+        ),
+        "warn" => (
+            Color32::from_rgb(46, 36, 16),
+            Color32::from_rgb(150, 112, 40),
+        ),
+        _ => (
+            if wide { D_CARD } else { CARD },
+            if wide { D_BORDER } else { BUBBLE },
+        ),
     };
-    egui::Frame::new().fill(fill).stroke(egui::Stroke::new(1.0, edge)).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 9)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(text).size(if wide { 13.5 } else { 15.0 }).color(if wide { D_FG } else { Color32::WHITE })).wrap().selectable(true));
-    });
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, edge))
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(12, 9))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(text)
+                        .size(if wide { 13.5 } else { 15.0 })
+                        .color(if wide { D_FG } else { Color32::WHITE }),
+                )
+                .wrap()
+                .selectable(true),
+            );
+        });
 }
 
 fn draw_extra(ui: &mut egui::Ui, e: &Extra, wide: bool) {
@@ -376,26 +449,61 @@ fn draw_extra(ui: &mut egui::Ui, e: &Extra, wide: bool) {
 fn act_btn(ui: &mut egui::Ui, label: &str, wide: bool) -> bool {
     let h = if wide { 24.0 } else { 44.0 };
     let w = if wide { 0.0 } else { 56.0 };
-    ui.add(egui::Button::new(RichText::new(label).size(if wide { 12.5 } else { 15.0 }).color(if wide { D_SUB } else { MUTED })).frame(false).min_size(egui::vec2(w, h)))
-        .clicked()
+    ui.add(
+        egui::Button::new(
+            RichText::new(label)
+                .size(if wide { 12.5 } else { 15.0 })
+                .color(if wide { D_SUB } else { MUTED }),
+        )
+        .frame(false)
+        .min_size(egui::vec2(w, h)),
+    )
+    .clicked()
 }
 
 fn down_button(ui: &mut egui::Ui, rect: egui::Rect, wide: bool) -> bool {
     let size = if wide { 36.0 } else { 48.0 };
     let pos = egui::pos2(rect.right() - size - 14.0, rect.bottom() - size - 14.0);
     let mut hit = false;
-    egui::Area::new(egui::Id::unique("tr_down")).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
-        let (r, p) = ui.allocate_painter(egui::vec2(size, size), Sense::click());
-        let bg = if wide { D_ACTIVE } else { BUBBLE };
-        p.circle_filled(r.rect.center(), size / 2.0, if r.hovered() { D_PRIMARY.gamma_multiply(0.8) } else { bg });
-        p.circle_stroke(r.rect.center(), size / 2.0, egui::Stroke::new(1.0, if wide { D_BORDER } else { MUTED }));
-        let c = r.rect.center();
-        let s = size * 0.16;
-        let st = egui::Stroke::new(2.0, Color32::WHITE);
-        p.line_segment([egui::pos2(c.x - s, c.y - s * 0.5), egui::pos2(c.x, c.y + s * 0.5)], st);
-        p.line_segment([egui::pos2(c.x, c.y + s * 0.5), egui::pos2(c.x + s, c.y - s * 0.5)], st);
-        hit = r.clicked();
-    });
+    egui::Area::new(egui::Id::unique("tr_down"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(pos)
+        .show(ui.ctx(), |ui| {
+            let (r, p) = ui.allocate_painter(egui::vec2(size, size), Sense::click());
+            let bg = if wide { D_ACTIVE } else { BUBBLE };
+            p.circle_filled(
+                r.rect.center(),
+                size / 2.0,
+                if r.hovered() {
+                    D_PRIMARY.gamma_multiply(0.8)
+                } else {
+                    bg
+                },
+            );
+            p.circle_stroke(
+                r.rect.center(),
+                size / 2.0,
+                egui::Stroke::new(1.0, if wide { D_BORDER } else { MUTED }),
+            );
+            let c = r.rect.center();
+            let s = size * 0.16;
+            let st = egui::Stroke::new(2.0, Color32::WHITE);
+            p.line_segment(
+                [
+                    egui::pos2(c.x - s, c.y - s * 0.5),
+                    egui::pos2(c.x, c.y + s * 0.5),
+                ],
+                st,
+            );
+            p.line_segment(
+                [
+                    egui::pos2(c.x, c.y + s * 0.5),
+                    egui::pos2(c.x + s, c.y - s * 0.5),
+                ],
+                st,
+            );
+            hit = r.clicked();
+        });
     hit
 }
 
@@ -413,7 +521,8 @@ impl HermesApp {
                 self.streaming.clear();
                 text
             };
-            self.tr.record("message.interim", &json!({ "text": text }), next);
+            self.tr
+                .record("message.interim", &json!({ "text": text }), next);
             return;
         }
         self.tr.record(kind, payload, next);
@@ -422,13 +531,18 @@ impl HermesApp {
     /// `session.branch_stored` names the parent by its STORED id while the app tracks the runtime id,
     /// so resolve the stored id once through `session.active_list` (read-only) before branching.
     fn tr_branch(&mut self) {
-        let (Some(c), Some(sid)) = (self.client.as_ref(), self.sid.clone()) else { return };
+        let (Some(c), Some(sid)) = (self.client.as_ref(), self.sid.clone()) else {
+            return;
+        };
         let (rx, is_branch) = match self.tr.key.clone() {
             Some(k) => {
                 let p = json!({ "parent_session_id": k, "idempotency_key": format!("branch-{}", nanos()) });
                 (c.call("session.branch_stored", p), true)
             }
-            None => (c.call("session.active_list", json!({ "current_session_id": sid })), false),
+            None => (
+                c.call("session.active_list", json!({ "current_session_id": sid })),
+                false,
+            ),
         };
         self.status = "Branching…".into();
         if is_branch {
@@ -447,7 +561,10 @@ impl HermesApp {
                     Ok(v) if !self.busy => {
                         let (msgs, before) = parse_history(&v);
                         if !msgs.is_empty() {
-                            self.messages = msgs.into_iter().map(|(role, content)| Msg { role, content }).collect();
+                            self.messages = msgs
+                                .into_iter()
+                                .map(|(role, content)| Msg { role, content })
+                                .collect();
                             self.tr.before = before;
                             self.tr.usage.clear();
                         }
@@ -466,8 +583,16 @@ impl HermesApp {
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .find(|s| s["id"].as_str() == Some(sid.as_str()) || s["session_id"].as_str() == Some(sid.as_str()))
-                        .and_then(|s| s["session_key"].as_str().filter(|k| !k.is_empty()).map(str::to_string)),
+                        .find(|s| {
+                            s["id"].as_str() == Some(sid.as_str())
+                                || s["session_id"].as_str() == Some(sid.as_str())
+                        })
+                        .and_then(|s| {
+                            s["session_key"]
+                                .as_str()
+                                .filter(|k| !k.is_empty())
+                                .map(str::to_string)
+                        }),
                     Err(e) => {
                         self.status = format!("Failed: branch: {e}");
                         None
@@ -479,7 +604,9 @@ impl HermesApp {
                         self.tr_branch();
                     }
                     None if !self.status.starts_with("Failed") => {
-                        self.status = "Failed: branch: the gateway did not report a stored id for this chat.".into();
+                        self.status =
+                            "Failed: branch: the gateway did not report a stored id for this chat."
+                                .into();
                     }
                     None => {}
                 }
@@ -516,12 +643,26 @@ impl HermesApp {
             if let Ok(r) = rx.try_recv() {
                 self.tr.branch_rx = None;
                 match r {
-                    Ok(v) => match v["stored_session_id"].as_str().or_else(|| v["session_id"].as_str()) {
+                    Ok(v) => match v["stored_session_id"]
+                        .as_str()
+                        .or_else(|| v["session_id"].as_str())
+                    {
                         Some(id) => {
                             let id = id.to_string();
-                            let title = v["info"]["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("Branch").to_string();
+                            let title = v["info"]["title"]
+                                .as_str()
+                                .filter(|t| !t.is_empty())
+                                .unwrap_or("Branch")
+                                .to_string();
                             let self_key = id.clone();
-                            self.resume(&SessionRow { id, title, preview: String::new(), count: 0, profile: String::new(), last_active: 0.0 });
+                            self.resume(&SessionRow {
+                                id,
+                                title,
+                                preview: String::new(),
+                                count: 0,
+                                profile: String::new(),
+                                last_active: 0.0,
+                            });
                             // resume() resets the transcript state; keep the stored id so a second branch skips the lookup.
                             self.tr.key = Some(self_key);
                         }
@@ -534,7 +675,11 @@ impl HermesApp {
         // Load stored history once per chat: that is what brings tool rows and reasoning back on resume.
         if let Some(sid) = self.sid.clone() {
             if self.tr.history_sid.as_deref() != Some(&sid) && !self.busy {
-                if let Some(rx) = self.client.as_ref().map(|c| c.call("session.history", json!({ "session_id": sid }))) {
+                if let Some(rx) = self
+                    .client
+                    .as_ref()
+                    .map(|c| c.call("session.history", json!({ "session_id": sid })))
+                {
                     self.tr.history_sid = Some(sid);
                     self.tr.hist_rx = Some(rx);
                 }
@@ -554,7 +699,10 @@ impl HermesApp {
             Act::Retry(t) => {
                 // Retry = undo the last turn + resend the same user text (what Ink /retry does; `intent` is telemetry).
                 if let (Some(c), Some(sid)) = (&self.client, &self.sid) {
-                    self.tr.undo_rx = Some(c.call("session.undo", json!({ "session_id": sid, "intent": "retry" })));
+                    self.tr.undo_rx = Some(c.call(
+                        "session.undo",
+                        json!({ "session_id": sid, "intent": "retry" }),
+                    ));
                     self.tr.pending = Some(Pending::Retry(t));
                 }
             }
@@ -581,99 +729,173 @@ impl HermesApp {
         let last_asst = self.messages.iter().rposition(|m| m.role != "user");
         let mut act: Option<Act> = None;
         let jump = std::mem::take(&mut self.tr.jump);
-        let copied = self.tr.copied.filter(|(_, t)| t.elapsed().as_secs_f32() < 1.6).map(|(i, _)| i);
+        let copied = self
+            .tr
+            .copied
+            .filter(|(_, t)| t.elapsed().as_secs_f32() < 1.6)
+            .map(|(i, _)| i);
         if copied.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(400));
         }
         let (msgs, tr, streaming, busy) = (&self.messages, &self.tr, &self.streaming, self.busy);
         // Session-level usage (session.usage event) only stands in when the gateway sent no per-message usage.
-        let foot = if tr.usage.is_empty() { tr.session_usage.as_ref().map(usage_line).filter(|l| !l.is_empty()) } else { None };
+        let foot = if tr.usage.is_empty() {
+            tr.session_usage
+                .as_ref()
+                .map(usage_line)
+                .filter(|l| !l.is_empty())
+        } else {
+            None
+        };
 
-        let out = egui::ScrollArea::vertical().auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
-            // Desktop reads in a centred column; phone uses the full width.
-            let full = ui.available_rect_before_wrap();
-            let colw = if wide { full.width().min(820.0) } else { full.width() };
-            let col = egui::Rect::from_min_max(egui::pos2(full.center().x - colw / 2.0, full.top()), egui::pos2(full.center().x + colw / 2.0, full.bottom()));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(col).layout(Layout::top_down(Align::Min)), |ui| {
-                let w = ui.available_width();
-                ui.add_space(8.0);
-                for (i, m) in msgs.iter().enumerate() {
-                    for e in tr.before.get(&i).into_iter().flatten() {
-                        draw_extra(ui, e, wide);
-                    }
-                    if m.role == "user" {
-                        ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-                            let (fill, size, r) = if wide { (hex(0x07, 0x16, 0x2c), 15.5, 16) } else { (BUBBLE, 19.0, 26) };
-                            egui::Frame::new().fill(fill).corner_radius(r).inner_margin(if wide { egui::Margin::symmetric(14, 10) } else { egui::Margin::symmetric(18, 14) }).show(ui, |ui| {
-                                ui.set_max_width(w * 0.8);
-                                let c = if wide { D_FG } else { Color32::WHITE };
-                                ui.add(egui::Label::new(RichText::new(&m.content).size(size).color(c)).wrap().selectable(true));
-                            });
-                        });
-                        ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-                            if idle && Some(i) == last_user && act_btn(ui, "Edit", wide) {
-                                act = Some(Act::Edit(m.content.clone()));
+        let out = egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                // Desktop reads in a centred column; phone uses the full width.
+                let full = ui.available_rect_before_wrap();
+                let colw = if wide {
+                    full.width().min(820.0)
+                } else {
+                    full.width()
+                };
+                let col = egui::Rect::from_min_max(
+                    egui::pos2(full.center().x - colw / 2.0, full.top()),
+                    egui::pos2(full.center().x + colw / 2.0, full.bottom()),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(col)
+                        .layout(Layout::top_down(Align::Min)),
+                    |ui| {
+                        let w = ui.available_width();
+                        ui.add_space(8.0);
+                        for (i, m) in msgs.iter().enumerate() {
+                            for e in tr.before.get(&i).into_iter().flatten() {
+                                draw_extra(ui, e, wide);
                             }
-                            if act_btn(ui, if copied == Some(i) { "Copied" } else { "Copy" }, wide) {
-                                act = Some(Act::Copy(i, m.content.clone()));
-                            }
-                        });
-                    } else {
-                        markdown::render(ui, &m.content);
-                        ui.horizontal(|ui| {
-                            if act_btn(ui, if copied == Some(i) { "Copied" } else { "Copy" }, wide) {
-                                act = Some(Act::Copy(i, m.content.clone()));
-                            }
-                            if idle && Some(i) == last_asst {
-                                if let Some(lu) = last_user.filter(|lu| *lu < i) {
-                                    if act_btn(ui, "Retry", wide) {
-                                        act = Some(Act::Retry(msgs[lu].content.clone()));
+                            if m.role == "user" {
+                                ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+                                    let (fill, size, r) = if wide {
+                                        (hex(0x07, 0x16, 0x2c), 15.5, 16)
+                                    } else {
+                                        (BUBBLE, 19.0, 26)
+                                    };
+                                    egui::Frame::new()
+                                        .fill(fill)
+                                        .corner_radius(r)
+                                        .inner_margin(if wide {
+                                            egui::Margin::symmetric(14, 10)
+                                        } else {
+                                            egui::Margin::symmetric(18, 14)
+                                        })
+                                        .show(ui, |ui| {
+                                            ui.set_max_width(w * 0.8);
+                                            let c = if wide { D_FG } else { Color32::WHITE };
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&m.content).size(size).color(c),
+                                                )
+                                                .wrap()
+                                                .selectable(true),
+                                            );
+                                        });
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+                                    if idle && Some(i) == last_user && act_btn(ui, "Edit", wide) {
+                                        act = Some(Act::Edit(m.content.clone()));
                                     }
-                                }
-                                if act_btn(ui, "Branch", wide) {
-                                    act = Some(Act::Branch);
-                                }
+                                    if act_btn(
+                                        ui,
+                                        if copied == Some(i) { "Copied" } else { "Copy" },
+                                        wide,
+                                    ) {
+                                        act = Some(Act::Copy(i, m.content.clone()));
+                                    }
+                                });
+                            } else {
+                                markdown::render(ui, &m.content);
+                                ui.horizontal(|ui| {
+                                    if act_btn(
+                                        ui,
+                                        if copied == Some(i) { "Copied" } else { "Copy" },
+                                        wide,
+                                    ) {
+                                        act = Some(Act::Copy(i, m.content.clone()));
+                                    }
+                                    if idle && Some(i) == last_asst {
+                                        if let Some(lu) = last_user.filter(|lu| *lu < i) {
+                                            if act_btn(ui, "Retry", wide) {
+                                                act = Some(Act::Retry(msgs[lu].content.clone()));
+                                            }
+                                        }
+                                        if act_btn(ui, "Branch", wide) {
+                                            act = Some(Act::Branch);
+                                        }
+                                    }
+                                    if let Some(u) = tr.usage.get(&i) {
+                                        ui.label(
+                                            RichText::new(usage_line(u))
+                                                .size(12.0)
+                                                .color(if wide { D_SUB } else { MUTED }),
+                                        );
+                                    }
+                                });
                             }
-                            if let Some(u) = tr.usage.get(&i) {
-                                ui.label(RichText::new(usage_line(u)).size(12.0).color(if wide { D_SUB } else { MUTED }));
-                            }
-                        });
-                    }
-                    ui.add_space(if wide { 10.0 } else { 14.0 });
-                }
-                // Items parked after the last message (failed turn, session error) and the live turn.
-                for e in tr.before.get(&msgs.len()).into_iter().flatten().chain(tr.live.iter()) {
-                    draw_extra(ui, e, wide);
-                }
-                if !streaming.is_empty() {
-                    markdown::render(ui, streaming);
-                }
-                if busy {
-                    let what = if !streaming.is_empty() {
-                        "Writing…".to_string()
-                    } else if !tr.wait.is_empty() {
-                        tr.wait.clone()
-                    } else {
-                        match tr.live.last() {
-                            Some(Extra::Reasoning(_)) => "Thinking…".to_string(),
-                            Some(Extra::Tool(v)) if v["status"].as_str() == Some("running") => format!("Running {}…", v["name"].as_str().unwrap_or("tool")),
-                            _ => "Working…".to_string(),
+                            ui.add_space(if wide { 10.0 } else { 14.0 });
                         }
-                    };
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(RichText::new(what).color(if wide { D_SUB } else { MUTED }).size(14.0));
-                    });
-                }
-                if let Some(f) = &foot {
-                    ui.label(RichText::new(format!("Session · {f}")).size(12.0).color(if wide { D_SUB } else { MUTED }));
-                }
-                ui.add_space(8.0);
-                if jump {
-                    ui.scroll_to_cursor(Some(Align::BOTTOM));
-                }
+                        // Items parked after the last message (failed turn, session error) and the live turn.
+                        for e in tr
+                            .before
+                            .get(&msgs.len())
+                            .into_iter()
+                            .flatten()
+                            .chain(tr.live.iter())
+                        {
+                            draw_extra(ui, e, wide);
+                        }
+                        if !streaming.is_empty() {
+                            markdown::render(ui, streaming);
+                        }
+                        if busy {
+                            let what = if !streaming.is_empty() {
+                                "Writing…".to_string()
+                            } else if !tr.wait.is_empty() {
+                                tr.wait.clone()
+                            } else {
+                                match tr.live.last() {
+                                    Some(Extra::Reasoning(_)) => "Thinking…".to_string(),
+                                    Some(Extra::Tool(v))
+                                        if v["status"].as_str() == Some("running") =>
+                                    {
+                                        format!("Running {}…", v["name"].as_str().unwrap_or("tool"))
+                                    }
+                                    _ => "Working…".to_string(),
+                                }
+                            };
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(
+                                    RichText::new(what)
+                                        .color(if wide { D_SUB } else { MUTED })
+                                        .size(14.0),
+                                );
+                            });
+                        }
+                        if let Some(f) = &foot {
+                            ui.label(
+                                RichText::new(format!("Session · {f}"))
+                                    .size(12.0)
+                                    .color(if wide { D_SUB } else { MUTED }),
+                            );
+                        }
+                        ui.add_space(8.0);
+                        if jump {
+                            ui.scroll_to_cursor(Some(Align::BOTTOM));
+                        }
+                    },
+                );
             });
-        });
 
         let below = out.content_size.y - (out.state.clamped_offset().y + out.inner_rect.height());
         if below > 60.0 && down_button(ui, out.inner_rect, wide) {
@@ -703,9 +925,21 @@ mod tests {
         let mut s = State::default();
         s.record("reasoning.delta", &json!({"text":"hm "}), 1);
         s.record("reasoning.delta", &json!({"text":"ok"}), 1);
-        s.record("tool.start", &json!({"tool_id":"t1","name":"read_file","args":{"path":"a"}}), 1);
-        s.record("tool.complete", &json!({"tool_id":"t1","name":"read_file","summary":"done","duration_s":0.2}), 1);
-        s.record("message.complete", &json!({"text":"hi","usage":{"input":10,"output":5,"model":"x"}}), 1);
+        s.record(
+            "tool.start",
+            &json!({"tool_id":"t1","name":"read_file","args":{"path":"a"}}),
+            1,
+        );
+        s.record(
+            "tool.complete",
+            &json!({"tool_id":"t1","name":"read_file","summary":"done","duration_s":0.2}),
+            1,
+        );
+        s.record(
+            "message.complete",
+            &json!({"text":"hi","usage":{"input":10,"output":5,"model":"x"}}),
+            1,
+        );
         assert!(s.live.is_empty());
         let ex = &s.before[&1];
         assert_eq!(ex[0], Extra::Reasoning("hm ok".into()));
@@ -719,20 +953,48 @@ mod tests {
     #[test]
     fn fallback_status_is_a_warn_notice_and_failure_is_an_error_card() {
         let mut s = State::default();
-        s.record("status.update", &json!({"kind":"fallback","text":"switched to B: key limit exceeded"}), 0);
-        s.record("status.update", &json!({"kind":"fallback","text":"switched to B: key limit exceeded"}), 0);
-        s.record("status.update", &json!({"kind":"lifecycle","text":"noise"}), 0);
+        s.record(
+            "status.update",
+            &json!({"kind":"fallback","text":"switched to B: key limit exceeded"}),
+            0,
+        );
+        s.record(
+            "status.update",
+            &json!({"kind":"fallback","text":"switched to B: key limit exceeded"}),
+            0,
+        );
+        s.record(
+            "status.update",
+            &json!({"kind":"lifecycle","text":"noise"}),
+            0,
+        );
         assert_eq!(s.live.len(), 1);
-        assert_eq!(s.live[0], Extra::Notice { level: "warn".into(), text: "Model fallback: switched to B: key limit exceeded".into() });
-        s.record("message.complete", &json!({"status":"error","text":"boom"}), 4);
+        assert_eq!(
+            s.live[0],
+            Extra::Notice {
+                level: "warn".into(),
+                text: "Model fallback: switched to B: key limit exceeded".into()
+            }
+        );
+        s.record(
+            "message.complete",
+            &json!({"status":"error","text":"boom"}),
+            4,
+        );
         assert!(s.usage.is_empty());
-        assert!(matches!(&s.before[&4][1], Extra::Notice { level, text } if level == "error" && text == "boom"));
+        assert!(
+            matches!(&s.before[&4][1], Extra::Notice { level, text } if level == "error" && text == "boom")
+        );
     }
 
     #[test]
     fn info_toasts_are_skipped_and_errors_parked() {
         let mut s = State::default();
-        s.record("notification.show", &json!({"text":"Still starting","level":"info"}), 2);
+        s.record(
+            "notification.show",
+            &json!({"text":"Still starting","level":"info"}),
+            2,
+        );
         assert!(s.live.is_empty());
         s.record("error", &json!({"message":"agent init failed"}), 2);
         assert!(s.live.is_empty());
@@ -749,8 +1011,16 @@ mod tests {
         s.record("message.delta", &json!({"text":"partial"}), 1);
         assert_eq!(s.wait, "");
         s.record("message.interim", &json!({"text":"checking files"}), 1);
-        s.record("tool.start", &json!({"tool_id":"t1","name":"ls","args":{}}), 1);
-        s.record("tool.complete", &json!({"tool_id":"t1","name":"ls","summary":"ok"}), 1);
+        s.record(
+            "tool.start",
+            &json!({"tool_id":"t1","name":"ls","args":{}}),
+            1,
+        );
+        s.record(
+            "tool.complete",
+            &json!({"tool_id":"t1","name":"ls","summary":"ok"}),
+            1,
+        );
         s.record("message.complete", &json!({"text":"done"}), 1);
         let ex = &s.before[&1];
         assert_eq!(ex[0], Extra::Reasoning("why".into()));
@@ -778,7 +1048,14 @@ mod tests {
             {"role":"user","text":"q2"}
         ]});
         let (m, b) = parse_history(&h);
-        assert_eq!(m, vec![("user".into(), "q".into()), ("assistant".into(), "a".into()), ("user".into(), "q2".into())]);
+        assert_eq!(
+            m,
+            vec![
+                ("user".into(), "q".into()),
+                ("assistant".into(), "a".into()),
+                ("user".into(), "q2".into())
+            ]
+        );
         assert_eq!(b[&1].len(), 2);
         assert!(matches!(&b[&1][0], Extra::Reasoning(r) if r == "think"));
         assert!(matches!(&b[&1][1], Extra::Tool(t) if t["name"] == "ls"));

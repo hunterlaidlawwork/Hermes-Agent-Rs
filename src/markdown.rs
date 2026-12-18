@@ -62,7 +62,10 @@ pub(crate) enum Inline {
     Italic(Vec<Inline>),
     Strike(Vec<Inline>),
     Code(String),
-    Link { label: Vec<Inline>, url: String },
+    Link {
+        label: Vec<Inline>,
+        url: String,
+    },
     Latex(String),
     /// Soft line break inside a paragraph. Chat text treats a newline as visible; one newline is enough.
     Break,
@@ -92,13 +95,23 @@ pub(crate) struct ListItem {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Block {
-    Heading { level: u8, content: Vec<Inline> },
+    Heading {
+        level: u8,
+        content: Vec<Inline>,
+    },
     Paragraph(Vec<Inline>),
-    Code { lang: String, code: String },
+    Code {
+        lang: String,
+        code: String,
+    },
     Quote(Vec<Block>),
     Rule,
     List(List),
-    Table { head: Vec<Vec<Inline>>, aligns: Vec<ColAlign>, rows: Vec<Vec<Vec<Inline>>> },
+    Table {
+        head: Vec<Vec<Inline>>,
+        aligns: Vec<ColAlign>,
+        rows: Vec<Vec<Vec<Inline>>>,
+    },
     Latex(String),
 }
 
@@ -106,7 +119,10 @@ pub(crate) enum Block {
 /// Parses the CommonMark subset the transcript sees: headings, paragraphs, fences, blockquotes,
 /// (nested/task/ordered) lists, tables, rules, `$$` math and inline formatting.
 pub(crate) fn parse(text: &str) -> Vec<Block> {
-    let lines: Vec<&str> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
+    let lines: Vec<&str> = text
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .collect();
     parse_blocks(&lines)
 }
 
@@ -144,7 +160,10 @@ fn parse_blocks(lines: &[&str]) -> Vec<Block> {
                     j += 1;
                 }
                 let code = body.join("\n");
-                out.push(Block::Code { lang, code: code.trim_end_matches('\n').to_string() });
+                out.push(Block::Code {
+                    lang,
+                    code: code.trim_end_matches('\n').to_string(),
+                });
                 i = j;
                 continue;
             }
@@ -154,9 +173,13 @@ fn parse_blocks(lines: &[&str]) -> Vec<Block> {
         if ind <= 3 && trimmed.starts_with('#') {
             let level = trimmed.chars().take_while(|c| *c == '#').count();
             let after = &trimmed[level..];
-            if level <= 6 && (after.is_empty() || after.starts_with(' ') || after.starts_with('\t')) {
+            if level <= 6 && (after.is_empty() || after.starts_with(' ') || after.starts_with('\t'))
+            {
                 let content = strip_closing_hashes(after.trim());
-                out.push(Block::Heading { level: level as u8, content: parse_inline(content) });
+                out.push(Block::Heading {
+                    level: level as u8,
+                    content: parse_inline(content),
+                });
                 i += 1;
                 continue;
             }
@@ -226,7 +249,10 @@ fn parse_blocks(lines: &[&str]) -> Vec<Block> {
         // Table: a row with `|` followed by a delimiter row.
         if line.contains('|') && i + 1 < lines.len() && is_table_sep(lines[i + 1]) {
             let head_cells = split_row(line);
-            let aligns: Vec<ColAlign> = split_row(lines[i + 1]).iter().map(|c| cell_align(c)).collect();
+            let aligns: Vec<ColAlign> = split_row(lines[i + 1])
+                .iter()
+                .map(|c| cell_align(c))
+                .collect();
             let ncols = head_cells.len().max(1);
             let mut head: Vec<Vec<Inline>> = head_cells.iter().map(|c| parse_inline(c)).collect();
             let mut j = i + 2;
@@ -282,7 +308,11 @@ fn parse_blocks(lines: &[&str]) -> Vec<Block> {
                     raw.push(ll);
                     j += 1;
                 } else if indent_of(l) > base {
-                    raw.push(ListLine { indent: indent_of(l), kind: None, text: l.trim().to_string() });
+                    raw.push(ListLine {
+                        indent: indent_of(l),
+                        kind: None,
+                        text: l.trim().to_string(),
+                    });
                     j += 1;
                 } else {
                     break;
@@ -329,7 +359,9 @@ fn starts_block(lines: &[&str], j: usize) -> bool {
     if ind <= 3 && is_rule(trimmed) {
         return true;
     }
-    if ind <= 3 && (trimmed.starts_with('>') || trimmed.starts_with("$$") || trimmed.starts_with("\\[")) {
+    if ind <= 3
+        && (trimmed.starts_with('>') || trimmed.starts_with("$$") || trimmed.starts_with("\\["))
+    {
         return true;
     }
     if list_line(line).is_some() {
@@ -491,12 +523,24 @@ fn list_line(line: &str) -> Option<ListLine> {
         if let Some(text) = after.strip_prefix(' ') {
             let text = text.trim_start();
             if let Some((done, body)) = task_prefix(text) {
-                return Some(ListLine { indent, kind: Some(LiKind::Task(done)), text: body.to_string() });
+                return Some(ListLine {
+                    indent,
+                    kind: Some(LiKind::Task(done)),
+                    text: body.to_string(),
+                });
             }
-            return Some(ListLine { indent, kind: Some(LiKind::Bullet), text: text.to_string() });
+            return Some(ListLine {
+                indent,
+                kind: Some(LiKind::Bullet),
+                text: text.to_string(),
+            });
         }
         if after.is_empty() {
-            return Some(ListLine { indent, kind: Some(LiKind::Bullet), text: String::new() });
+            return Some(ListLine {
+                indent,
+                kind: Some(LiKind::Bullet),
+                text: String::new(),
+            });
         }
         return None;
     }
@@ -504,11 +548,22 @@ fn list_line(line: &str) -> Option<ListLine> {
     if !digits.is_empty() {
         let after = &rest[digits.len()..];
         let num = digits.parse::<u64>().unwrap_or(1);
-        if let Some(body) = after.strip_prefix(". ").or_else(|| after.strip_prefix(") ")) {
-            return Some(ListLine { indent, kind: Some(LiKind::Ordered(num)), text: body.trim_start().to_string() });
+        if let Some(body) = after
+            .strip_prefix(". ")
+            .or_else(|| after.strip_prefix(") "))
+        {
+            return Some(ListLine {
+                indent,
+                kind: Some(LiKind::Ordered(num)),
+                text: body.trim_start().to_string(),
+            });
         }
         if after == "." || after == ")" {
-            return Some(ListLine { indent, kind: Some(LiKind::Ordered(num)), text: String::new() });
+            return Some(ListLine {
+                indent,
+                kind: Some(LiKind::Ordered(num)),
+                text: String::new(),
+            });
         }
     }
     None
@@ -582,7 +637,11 @@ fn parse_list_at(raw: &[ListLine], pos: &mut usize, base: usize, ordered: bool) 
             None => (None, Vec::new()),
         };
         *pos += 1;
-        let mut item = ListItem { task, content, sub: Vec::new() };
+        let mut item = ListItem {
+            task,
+            content,
+            sub: Vec::new(),
+        };
         let mut sub_raw: Vec<ListLine> = Vec::new();
         while *pos < raw.len() && raw[*pos].indent > base {
             let l = raw[*pos].clone();
@@ -602,7 +661,11 @@ fn parse_list_at(raw: &[ListLine], pos: &mut usize, base: usize, ordered: bool) 
         }
         items.push(item);
     }
-    List { ordered, start, items }
+    List {
+        ordered,
+        start,
+        items,
+    }
 }
 
 // ── inline parser ───────────────────────────────────────────────────────────────────────────
@@ -667,7 +730,8 @@ fn parse_inline_chars(c: &[char]) -> Vec<Inline> {
                 let opener_ok = inner_start < c.len() && !c[inner_start].is_whitespace();
                 if !(underscore && prev_alnum) && opener_ok {
                     if let Some(close) = find_single(c, inner_start, ch) {
-                        let closer_ok = !underscore || !(close + 1 < c.len() && c[close + 1].is_alphanumeric());
+                        let closer_ok =
+                            !underscore || !(close + 1 < c.len() && c[close + 1].is_alphanumeric());
                         if closer_ok && close > inner_start {
                             flush_text(&mut out, &mut buf);
                             out.push(Inline::Italic(parse_inline_chars(&c[inner_start..close])));
@@ -709,7 +773,10 @@ fn parse_inline_chars(c: &[char]) -> Vec<Inline> {
             '[' => {
                 if let Some((label, url, end)) = parse_link(c, i) {
                     flush_text(&mut out, &mut buf);
-                    out.push(Inline::Link { label: parse_inline(&label), url });
+                    out.push(Inline::Link {
+                        label: parse_inline(&label),
+                        url,
+                    });
                     i = end;
                     continue;
                 }
@@ -720,10 +787,15 @@ fn parse_inline_chars(c: &[char]) -> Vec<Inline> {
                 if let Some(close) = c[i + 1..].iter().position(|&x| x == '>') {
                     let inner: String = c[i + 1..i + 1 + close].iter().collect();
                     let inner = inner.trim();
-                    let is_url = inner.starts_with("http://") || inner.starts_with("https://") || inner.starts_with("mailto:");
+                    let is_url = inner.starts_with("http://")
+                        || inner.starts_with("https://")
+                        || inner.starts_with("mailto:");
                     if is_url && !inner.contains(' ') {
                         flush_text(&mut out, &mut buf);
-                        out.push(Inline::Link { label: vec![Inline::Text(inner.to_string())], url: inner.to_string() });
+                        out.push(Inline::Link {
+                            label: vec![Inline::Text(inner.to_string())],
+                            url: inner.to_string(),
+                        });
                         i = i + 1 + close + 1;
                         continue;
                     }
@@ -745,7 +817,10 @@ fn parse_inline_chars(c: &[char]) -> Vec<Inline> {
                 let end = url_end(c, i);
                 let url: String = c[i..end].iter().collect();
                 flush_text(&mut out, &mut buf);
-                out.push(Inline::Link { label: vec![Inline::Text(url.clone())], url });
+                out.push(Inline::Link {
+                    label: vec![Inline::Text(url.clone())],
+                    url,
+                });
                 i = end;
             }
             '\n' => {
@@ -781,7 +856,11 @@ fn find_code_span(c: &[char], from: usize, run: usize) -> Option<(usize, String)
             let n = count_run(c, i, '`');
             if n == run {
                 let raw: String = c[from..i].iter().collect();
-                let text = if raw.len() >= 2 && raw.starts_with(' ') && raw.ends_with(' ') && !raw.trim().is_empty() {
+                let text = if raw.len() >= 2
+                    && raw.starts_with(' ')
+                    && raw.ends_with(' ')
+                    && !raw.trim().is_empty()
+                {
                     raw[1..raw.len() - 1].to_string()
                 } else {
                     raw
@@ -848,14 +927,12 @@ fn find_math(c: &[char], from: usize) -> Option<usize> {
                 continue;
             }
             '\n' => return None,
-            '$' => {
-                if i > from && !c[i - 1].is_whitespace() {
-                    if i + 1 < c.len() && c[i + 1] == '$' {
-                        i += 2;
-                        continue;
-                    }
-                    return Some(i);
+            '$' if i > from && !c[i - 1].is_whitespace() => {
+                if i + 1 < c.len() && c[i + 1] == '$' {
+                    i += 2;
+                    continue;
                 }
+                return Some(i);
             }
             _ => {}
         }
@@ -920,7 +997,10 @@ fn parse_link(c: &[char], open: usize) -> Option<(String, String, usize)> {
         Some(k) => &raw[..k],
         None => raw,
     };
-    let url = url_part.trim_start_matches('<').trim_end_matches('>').to_string();
+    let url = url_part
+        .trim_start_matches('<')
+        .trim_end_matches('>')
+        .to_string();
     Some((label, url, pclose + 1))
 }
 
@@ -983,7 +1063,10 @@ pub(crate) fn render(ui: &mut egui::Ui, text: &str) {
     }
     let blocks = parse(text);
     let look = look(ui);
-    let txt = Txt { size: if look.desktop { 17.0 } else { 18.0 }, color: look.fg };
+    let txt = Txt {
+        size: if look.desktop { 17.0 } else { 18.0 },
+        color: look.fg,
+    };
     render_blocks(ui, &blocks, &look, txt);
 }
 
@@ -1007,12 +1090,26 @@ fn render_block(ui: &mut egui::Ui, block: &Block, look: &Look, txt: Txt) {
                 5 => 17.0,
                 _ => 16.0,
             };
-            let st = MdStyle { size, color: look.head, bold: true, italic: false, strike: false, link: false };
+            let st = MdStyle {
+                size,
+                color: look.head,
+                bold: true,
+                italic: false,
+                strike: false,
+                link: false,
+            };
             let (job, links) = job_of_styled(content, &st, look, ui.available_width());
             text_label(ui, job, links, look);
         }
         Block::Paragraph(content) => {
-            let st = MdStyle { size: txt.size, color: txt.color, bold: false, italic: false, strike: false, link: false };
+            let st = MdStyle {
+                size: txt.size,
+                color: txt.color,
+                bold: false,
+                italic: false,
+                strike: false,
+                link: false,
+            };
             let (job, links) = job_of_styled(content, &st, look, ui.available_width());
             text_label(ui, job, links, look);
         }
@@ -1035,7 +1132,10 @@ fn render_block(ui: &mut egui::Ui, block: &Block, look: &Look, txt: Txt) {
                     ui.set_width(ui.available_width());
                     let job = egui::text::LayoutJob::simple(
                         body.clone(),
-                        FontId::new(if look.desktop { 14.0 } else { 15.0 }, FontFamily::Monospace),
+                        FontId::new(
+                            if look.desktop { 14.0 } else { 15.0 },
+                            FontFamily::Monospace,
+                        ),
                         look.fg,
                         ui.available_width(),
                     );
@@ -1045,8 +1145,20 @@ fn render_block(ui: &mut egui::Ui, block: &Block, look: &Look, txt: Txt) {
     }
 }
 
-fn job_of(inlines: &[Inline], txt: Txt, look: &Look, max_width: f32) -> (egui::text::LayoutJob, Vec<LinkSpan>) {
-    let st = MdStyle { size: txt.size, color: txt.color, bold: false, italic: false, strike: false, link: false };
+fn job_of(
+    inlines: &[Inline],
+    txt: Txt,
+    look: &Look,
+    max_width: f32,
+) -> (egui::text::LayoutJob, Vec<LinkSpan>) {
+    let st = MdStyle {
+        size: txt.size,
+        color: txt.color,
+        bold: false,
+        italic: false,
+        strike: false,
+        link: false,
+    };
     job_of_styled(inlines, &st, look, max_width)
 }
 
@@ -1068,12 +1180,18 @@ fn job_of_styled(
 }
 
 fn fmt_for(st: &MdStyle, look: &Look) -> egui::text::TextFormat {
-    let fam = if st.bold { bold() } else { FontFamily::Proportional };
+    let fam = if st.bold {
+        bold()
+    } else {
+        FontFamily::Proportional
+    };
     let color = if st.link { look.accent } else { st.color };
-    let mut f = egui::text::TextFormat::default();
-    f.font_id = FontId::new(st.size, fam);
-    f.color = color;
-    f.italics = st.italic;
+    let mut f = egui::text::TextFormat {
+        font_id: FontId::new(st.size, fam),
+        color,
+        italics: st.italic,
+        ..Default::default()
+    };
     if st.strike {
         f.strikethrough = Stroke::new(1.0, color);
     }
@@ -1098,8 +1216,26 @@ fn push_inlines(
                 }
             }
             Inline::Bold(v) => push_inlines(job, v, &MdStyle { bold: true, ..*st }, look, links),
-            Inline::Italic(v) => push_inlines(job, v, &MdStyle { italic: true, ..*st }, look, links),
-            Inline::Strike(v) => push_inlines(job, v, &MdStyle { strike: true, ..*st }, look, links),
+            Inline::Italic(v) => push_inlines(
+                job,
+                v,
+                &MdStyle {
+                    italic: true,
+                    ..*st
+                },
+                look,
+                links,
+            ),
+            Inline::Strike(v) => push_inlines(
+                job,
+                v,
+                &MdStyle {
+                    strike: true,
+                    ..*st
+                },
+                look,
+                links,
+            ),
             Inline::Code(s) => {
                 if !s.is_empty() {
                     let mut f = fmt_for(st, look);
@@ -1126,7 +1262,11 @@ fn push_inlines(
                 push_inlines(job, label, &MdStyle { link: true, ..*st }, look, links);
                 let end = job.text.chars().count();
                 if end > start {
-                    links.push(LinkSpan { start, end, url: url.clone() });
+                    links.push(LinkSpan {
+                        start,
+                        end,
+                        url: url.clone(),
+                    });
                 }
             }
             Inline::Break => job.append("\n", 0.0, fmt_for(st, look)),
@@ -1135,11 +1275,21 @@ fn push_inlines(
 }
 
 /// Draws a layout job, making link spans clickable (opens through android::open_url, else egui).
-fn text_label(ui: &mut egui::Ui, job: egui::text::LayoutJob, links: Vec<LinkSpan>, look: &Look) -> egui::Response {
+fn text_label(
+    ui: &mut egui::Ui,
+    job: egui::text::LayoutJob,
+    links: Vec<LinkSpan>,
+    look: &Look,
+) -> egui::Response {
     if links.is_empty() {
         return ui.add(egui::Label::new(job).wrap().selectable(true));
     }
-    let resp = ui.add(egui::Label::new(job.clone()).wrap().sense(Sense::click()).selectable(true));
+    let resp = ui.add(
+        egui::Label::new(job.clone())
+            .wrap()
+            .sense(Sense::click())
+            .selectable(true),
+    );
     let pointer = resp.interact_pointer_pos().or_else(|| resp.hover_pos());
     if let Some(pos) = pointer {
         if resp.rect.contains(pos) {
@@ -1170,7 +1320,10 @@ fn link_at(
     }
     let cc = galley.cursor_from_pos(local);
     let idx = cc.index.0;
-    links.iter().find(|l| idx >= l.start && idx < l.end).map(|l| l.url.clone())
+    links
+        .iter()
+        .find(|l| idx >= l.start && idx < l.end)
+        .map(|l| l.url.clone())
 }
 
 fn open_link(ui: &egui::Ui, url: &str) {
@@ -1203,13 +1356,21 @@ fn render_code(ui: &mut egui::Ui, lang: &str, code: &str, look: &Look) {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 let label = if lang.is_empty() { "code" } else { lang };
-                ui.label(RichText::new(label).color(look.muted).size(12.0).monospace());
+                ui.label(
+                    RichText::new(label)
+                        .color(look.muted)
+                        .size(12.0)
+                        .monospace(),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let now = ui.input(|i| i.time);
-                    let copied_at: f64 = ui.ctx().data(|d| d.get_temp(id.with("copy")).unwrap_or(0.0));
+                    let copied_at: f64 = ui
+                        .ctx()
+                        .data(|d| d.get_temp(id.with("copy")).unwrap_or(0.0));
                     let copied = copied_at > 0.0 && now - copied_at < 1.6;
                     if copied {
-                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(200));
                     }
                     let label = if copied { "Copied" } else { "Copy" };
                     let h = if look.desktop { 26.0 } else { 44.0 };
@@ -1224,8 +1385,16 @@ fn render_code(ui: &mut egui::Ui, lang: &str, code: &str, look: &Look) {
                     }
                 });
             });
-            let font = FontId::new(if look.desktop { 14.0 } else { 15.0 }, FontFamily::Monospace);
-            let job = egui::text::LayoutJob::simple(code.to_string(), font, look.fg, ui.available_width());
+            let font = FontId::new(
+                if look.desktop { 14.0 } else { 15.0 },
+                FontFamily::Monospace,
+            );
+            let job = egui::text::LayoutJob::simple(
+                code.to_string(),
+                font,
+                look.fg,
+                ui.available_width(),
+            );
             // Long blocks scroll inside the card instead of pushing the transcript off screen.
             if code.lines().count() > 24 {
                 egui::ScrollArea::vertical()
@@ -1244,7 +1413,10 @@ fn render_code(ui: &mut egui::Ui, lang: &str, code: &str, look: &Look) {
 fn render_quote(ui: &mut egui::Ui, inner: &[Block], look: &Look, txt: Txt) {
     let top = ui.cursor().top();
     let left = ui.cursor().left();
-    let qt = Txt { size: txt.size, color: look.muted };
+    let qt = Txt {
+        size: txt.size,
+        color: look.muted,
+    };
     ui.horizontal_top(|ui| {
         ui.add_space(14.0);
         ui.vertical(|ui| {
@@ -1254,8 +1426,10 @@ fn render_quote(ui: &mut egui::Ui, inner: &[Block], look: &Look, txt: Txt) {
     });
     let bottom = ui.cursor().top() - 6.0;
     if bottom > top {
-        let bar = egui::Rect::from_min_max(egui::pos2(left + 3.0, top), egui::pos2(left + 6.0, bottom));
-        ui.painter().rect_filled(bar, 1.5, look.accent.gamma_multiply(0.55));
+        let bar =
+            egui::Rect::from_min_max(egui::pos2(left + 3.0, top), egui::pos2(left + 6.0, bottom));
+        ui.painter()
+            .rect_filled(bar, 1.5, look.accent.gamma_multiply(0.55));
     }
 }
 
@@ -1291,7 +1465,11 @@ fn render_list(ui: &mut egui::Ui, list: &List, look: &Look, txt: Txt, depth: usi
             }
             let style = MdStyle {
                 size: txt.size,
-                color: if item.task == Some(true) { look.muted } else { txt.color },
+                color: if item.task == Some(true) {
+                    look.muted
+                } else {
+                    txt.color
+                },
                 bold: false,
                 italic: false,
                 strike: item.task == Some(true),
@@ -1325,7 +1503,13 @@ fn draw_checkbox(p: &egui::Painter, rect: egui::Rect, done: bool, look: &Look) {
     let c = egui::pos2(rect.left() + 8.0, rect.center().y);
     let r = egui::Rect::from_center_size(c, egui::vec2(size, size));
     let stroke = Stroke::new(1.4, if done { look.accent } else { look.muted });
-    p.rect(r, 3.0, Color32::TRANSPARENT, stroke, egui::StrokeKind::Inside);
+    p.rect(
+        r,
+        3.0,
+        Color32::TRANSPARENT,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
     if done {
         let tick = Stroke::new(2.0, look.accent);
         p.add(egui::Shape::line(
@@ -1363,33 +1547,61 @@ fn render_table(
         .stroke(Stroke::new(1.0, look.border))
         .inner_margin(egui::Margin::symmetric(8, 6))
         .show(ui, |ui| {
-            egui::Grid::new(id).num_columns(ncols).spacing([gap, 5.0]).show(ui, |ui| {
-                for (ci, cell) in head.iter().enumerate() {
-                    let align = aligns.get(ci).copied().unwrap_or(ColAlign::Left);
-                    let st = MdStyle { size: txt.size - 1.0, color: look.head, bold: true, italic: false, strike: false, link: false };
-                    table_cell(ui, cell, col_w, align, &st, look);
-                }
-                ui.end_row();
-                for row in rows {
-                    for ci in 0..ncols {
+            egui::Grid::new(id)
+                .num_columns(ncols)
+                .spacing([gap, 5.0])
+                .show(ui, |ui| {
+                    for (ci, cell) in head.iter().enumerate() {
                         let align = aligns.get(ci).copied().unwrap_or(ColAlign::Left);
-                        let st = MdStyle { size: txt.size - 1.0, color: txt.color, bold: false, italic: false, strike: false, link: false };
-                        match row.get(ci) {
-                            Some(cell) => table_cell(ui, cell, col_w, align, &st, look),
-                            None => {
-                                ui.allocate_ui_with_layout(egui::vec2(col_w, 0.0), Layout::left_to_right(Align::Min), |ui| {
-                                    ui.set_min_width(col_w);
-                                });
-                            }
-                        }
+                        let st = MdStyle {
+                            size: txt.size - 1.0,
+                            color: look.head,
+                            bold: true,
+                            italic: false,
+                            strike: false,
+                            link: false,
+                        };
+                        table_cell(ui, cell, col_w, align, &st, look);
                     }
                     ui.end_row();
-                }
-            });
+                    for row in rows {
+                        for ci in 0..ncols {
+                            let align = aligns.get(ci).copied().unwrap_or(ColAlign::Left);
+                            let st = MdStyle {
+                                size: txt.size - 1.0,
+                                color: txt.color,
+                                bold: false,
+                                italic: false,
+                                strike: false,
+                                link: false,
+                            };
+                            match row.get(ci) {
+                                Some(cell) => table_cell(ui, cell, col_w, align, &st, look),
+                                None => {
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(col_w, 0.0),
+                                        Layout::left_to_right(Align::Min),
+                                        |ui| {
+                                            ui.set_min_width(col_w);
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
         });
 }
 
-fn table_cell(ui: &mut egui::Ui, inlines: &[Inline], width: f32, align: ColAlign, st: &MdStyle, look: &Look) {
+fn table_cell(
+    ui: &mut egui::Ui,
+    inlines: &[Inline],
+    width: f32,
+    align: ColAlign,
+    st: &MdStyle,
+    look: &Look,
+) {
     ui.allocate_ui_with_layout(egui::vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
         ui.set_min_width(width);
         ui.set_max_width(width);
@@ -1436,9 +1648,18 @@ mod tests {
         assert_eq!(
             b,
             vec![
-                Block::Heading { level: 1, content: vec![t("One")] },
-                Block::Heading { level: 2, content: vec![t("Two")] },
-                Block::Heading { level: 6, content: vec![t("six")] },
+                Block::Heading {
+                    level: 1,
+                    content: vec![t("One")]
+                },
+                Block::Heading {
+                    level: 2,
+                    content: vec![t("Two")]
+                },
+                Block::Heading {
+                    level: 6,
+                    content: vec![t("six")]
+                },
                 Block::Paragraph(vec![t("####### not a heading"), Inline::Break, t("#not")]),
             ]
         );
@@ -1447,7 +1668,13 @@ mod tests {
     #[test]
     fn heading_with_csharp_keeps_hash() {
         let b = parse("# C#");
-        assert_eq!(b, vec![Block::Heading { level: 1, content: vec![t("C#")] }]);
+        assert_eq!(
+            b,
+            vec![Block::Heading {
+                level: 1,
+                content: vec![t("C#")]
+            }]
+        );
     }
 
     #[test]
@@ -1457,7 +1684,10 @@ mod tests {
             b,
             vec![
                 Block::Paragraph(vec![t("before")]),
-                Block::Code { lang: "rust".into(), code: "fn main() {\n    println!();\n}".into() },
+                Block::Code {
+                    lang: "rust".into(),
+                    code: "fn main() {\n    println!();\n}".into()
+                },
                 Block::Paragraph(vec![t("after")]),
             ]
         );
@@ -1466,13 +1696,25 @@ mod tests {
     #[test]
     fn unclosed_fence_takes_the_rest() {
         let b = parse("```\nline1\nline2");
-        assert_eq!(b, vec![Block::Code { lang: "".into(), code: "line1\nline2".into() }]);
+        assert_eq!(
+            b,
+            vec![Block::Code {
+                lang: "".into(),
+                code: "line1\nline2".into()
+            }]
+        );
     }
 
     #[test]
     fn tilde_fence_and_fence_inside_text() {
         let b = parse("~~~python\nprint(1)\n~~~");
-        assert_eq!(b, vec![Block::Code { lang: "python".into(), code: "print(1)".into() }]);
+        assert_eq!(
+            b,
+            vec![Block::Code {
+                lang: "python".into(),
+                code: "print(1)".into()
+            }]
+        );
         let p = parse("a ``` b");
         assert_eq!(p, vec![Block::Paragraph(vec![t("a ``` b")])]);
     }
@@ -1501,11 +1743,21 @@ mod tests {
     fn nested_emphasis_and_underscores() {
         assert_eq!(
             parse_inline("**bold *inner* text**"),
-            vec![Inline::Bold(vec![t("bold "), Inline::Italic(vec![t("inner")]), t(" text")])]
+            vec![Inline::Bold(vec![
+                t("bold "),
+                Inline::Italic(vec![t("inner")]),
+                t(" text")
+            ])]
         );
         // snake_case must stay literal
-        assert_eq!(parse_inline("call read_file now"), vec![t("call read_file now")]);
-        assert_eq!(parse_inline("_em_ here"), vec![Inline::Italic(vec![t("em")]), t(" here")]);
+        assert_eq!(
+            parse_inline("call read_file now"),
+            vec![t("call read_file now")]
+        );
+        assert_eq!(
+            parse_inline("_em_ here"),
+            vec![Inline::Italic(vec![t("em")]), t(" here")]
+        );
     }
 
     #[test]
@@ -1517,8 +1769,14 @@ mod tests {
 
     #[test]
     fn code_span_with_double_backticks() {
-        assert_eq!(parse_inline("``a ` b``"), vec![Inline::Code("a ` b".into())]);
-        assert_eq!(parse_inline("` spaced `"), vec![Inline::Code("spaced".into())]);
+        assert_eq!(
+            parse_inline("``a ` b``"),
+            vec![Inline::Code("a ` b".into())]
+        );
+        assert_eq!(
+            parse_inline("` spaced `"),
+            vec![Inline::Code("spaced".into())]
+        );
     }
 
     #[test]
@@ -1527,26 +1785,38 @@ mod tests {
             parse_inline("see [the docs](https://example.com/a) now"),
             vec![
                 t("see "),
-                Inline::Link { label: vec![t("the docs")], url: "https://example.com/a".into() },
+                Inline::Link {
+                    label: vec![t("the docs")],
+                    url: "https://example.com/a".into()
+                },
                 t(" now"),
             ]
         );
         assert_eq!(
             parse_inline("<https://example.com>"),
-            vec![Inline::Link { label: vec![t("https://example.com")], url: "https://example.com".into() }]
+            vec![Inline::Link {
+                label: vec![t("https://example.com")],
+                url: "https://example.com".into()
+            }]
         );
         assert_eq!(
             parse_inline("go to https://example.com/x."),
             vec![
                 t("go to "),
-                Inline::Link { label: vec![t("https://example.com/x")], url: "https://example.com/x".into() },
+                Inline::Link {
+                    label: vec![t("https://example.com/x")],
+                    url: "https://example.com/x".into()
+                },
                 t("."),
             ]
         );
         assert_eq!(parse_inline("[not a link]"), vec![t("[not a link]")]);
         assert_eq!(
             parse_inline("[**bold** link](https://x.y)"),
-            vec![Inline::Link { label: vec![Inline::Bold(vec![t("bold")]), t(" link")], url: "https://x.y".into() }]
+            vec![Inline::Link {
+                label: vec![Inline::Bold(vec![t("bold")]), t(" link")],
+                url: "https://x.y".into()
+            }]
         );
     }
 
@@ -1559,9 +1829,21 @@ mod tests {
                 ordered: false,
                 start: 1,
                 items: vec![
-                    ListItem { task: None, content: vec![t("one")], sub: vec![] },
-                    ListItem { task: None, content: vec![t("two")], sub: vec![] },
-                    ListItem { task: None, content: vec![t("three")], sub: vec![] },
+                    ListItem {
+                        task: None,
+                        content: vec![t("one")],
+                        sub: vec![]
+                    },
+                    ListItem {
+                        task: None,
+                        content: vec![t("two")],
+                        sub: vec![]
+                    },
+                    ListItem {
+                        task: None,
+                        content: vec![t("three")],
+                        sub: vec![]
+                    },
                 ],
             })]
         );
@@ -1570,7 +1852,9 @@ mod tests {
     #[test]
     fn nested_list_two_levels() {
         let b = parse("- one\n  - child a\n  - child b\n- two");
-        let Block::List(list) = &b[0] else { panic!("expected list") };
+        let Block::List(list) = &b[0] else {
+            panic!("expected list")
+        };
         assert_eq!(list.items.len(), 2);
         assert_eq!(list.items[0].content, vec![t("one")]);
         let sub = match &list.items[0].sub[0] {
@@ -1592,8 +1876,16 @@ mod tests {
                 ordered: true,
                 start: 3,
                 items: vec![
-                    ListItem { task: None, content: vec![t("third")], sub: vec![] },
-                    ListItem { task: None, content: vec![t("fourth")], sub: vec![] },
+                    ListItem {
+                        task: None,
+                        content: vec![t("third")],
+                        sub: vec![]
+                    },
+                    ListItem {
+                        task: None,
+                        content: vec![t("fourth")],
+                        sub: vec![]
+                    },
                 ],
             })]
         );
@@ -1605,7 +1897,9 @@ mod tests {
     #[test]
     fn task_list() {
         let b = parse("- [ ] todo\n- [x] done\n- [X] also done");
-        let Block::List(list) = &b[0] else { panic!("expected list") };
+        let Block::List(list) = &b[0] else {
+            panic!("expected list")
+        };
         assert_eq!(list.items[0].task, Some(false));
         assert_eq!(list.items[0].content, vec![t("todo")]);
         assert_eq!(list.items[1].task, Some(true));
@@ -1616,15 +1910,25 @@ mod tests {
     #[test]
     fn list_continuation_text_joins_with_break() {
         let b = parse("- first line\n  second line");
-        let Block::List(list) = &b[0] else { panic!("expected list") };
-        assert_eq!(list.items[0].content, vec![t("first line"), Inline::Break, t("second line")]);
+        let Block::List(list) = &b[0] else {
+            panic!("expected list")
+        };
+        assert_eq!(
+            list.items[0].content,
+            vec![t("first line"), Inline::Break, t("second line")]
+        );
     }
 
     #[test]
     fn blockquote_nested_blocks() {
         let b = parse("> quoted **text**\n> - item\n> > nested");
-        let Block::Quote(inner) = &b[0] else { panic!("expected quote") };
-        assert_eq!(inner[0], Block::Paragraph(vec![t("quoted "), Inline::Bold(vec![t("text")])]));
+        let Block::Quote(inner) = &b[0] else {
+            panic!("expected quote")
+        };
+        assert_eq!(
+            inner[0],
+            Block::Paragraph(vec![t("quoted "), Inline::Bold(vec![t("text")])])
+        );
         assert!(matches!(inner[1], Block::List(_)));
         assert!(matches!(inner[2], Block::Quote(_)));
     }
@@ -1642,10 +1946,19 @@ mod tests {
 
     #[test]
     fn table_with_alignment() {
-        let b = parse("| Name | Count | Note |\n|:-----|------:|:----:|\n| a | 1 | x |\n| b | 2 | y |");
-        let Block::Table { head, aligns, rows } = &b[0] else { panic!("expected table") };
-        assert_eq!(head, &vec![vec![t("Name")], vec![t("Count")], vec![t("Note")]]);
-        assert_eq!(aligns, &vec![ColAlign::Left, ColAlign::Right, ColAlign::Center]);
+        let b =
+            parse("| Name | Count | Note |\n|:-----|------:|:----:|\n| a | 1 | x |\n| b | 2 | y |");
+        let Block::Table { head, aligns, rows } = &b[0] else {
+            panic!("expected table")
+        };
+        assert_eq!(
+            head,
+            &vec![vec![t("Name")], vec![t("Count")], vec![t("Note")]]
+        );
+        assert_eq!(
+            aligns,
+            &vec![ColAlign::Left, ColAlign::Right, ColAlign::Center]
+        );
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0][0], vec![t("a")]);
         assert_eq!(rows[1][1], vec![t("2")]);
@@ -1654,7 +1967,9 @@ mod tests {
     #[test]
     fn table_short_rows_are_padded() {
         let b = parse("a | b\n--|--\n1 |");
-        let Block::Table { rows, .. } = &b[0] else { panic!("expected table") };
+        let Block::Table { rows, .. } = &b[0] else {
+            panic!("expected table")
+        };
         assert_eq!(rows[0].len(), 2);
         assert_eq!(rows[0][1], Vec::<Inline>::new());
     }
@@ -1755,7 +2070,10 @@ $$
             }
             let w = if wide { 900.0 } else { 390.0 };
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(w, 1800.0))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(w, 1800.0),
+                )),
                 ..Default::default()
             };
             let mut out = ctx.run_ui(input, |ui| {
@@ -1775,7 +2093,10 @@ $$
                 "Count",
                 "\\int_0^1",
             ] {
-                assert!(text.contains(needle), "wide={wide}: missing {needle:?} in rendered text");
+                assert!(
+                    text.contains(needle),
+                    "wide={wide}: missing {needle:?} in rendered text"
+                );
             }
         }
     }
@@ -1784,9 +2105,24 @@ $$
     fn renders_edge_cases_without_panicking() {
         let ctx = egui::Context::default();
         crate::install_theme(&ctx);
-        for sample in ["", "   ", "[](https://x.y)", "```", "$$", "|", "- ", ">", "**", "[a](", "<https://x.y>"] {
+        for sample in [
+            "",
+            "   ",
+            "[](https://x.y)",
+            "```",
+            "$$",
+            "|",
+            "- ",
+            ">",
+            "**",
+            "[a](",
+            "<https://x.y>",
+        ] {
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(360.0, 900.0))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(360.0, 900.0),
+                )),
                 ..Default::default()
             };
             let mut out = ctx.run_ui(input, |ui| {
@@ -1804,7 +2140,10 @@ $$
         let link = "https://example.com/xy";
         let run = |events: Vec<egui::Event>| -> egui::FullOutput {
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(390.0, 400.0))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(390.0, 400.0),
+                )),
                 events,
                 ..Default::default()
             };
@@ -1848,6 +2187,10 @@ $$
                 }
             }
         }
-        assert_eq!(opened, vec![link.to_string()], "clicking the link opens its URL");
+        assert_eq!(
+            opened,
+            vec![link.to_string()],
+            "clicking the link opens its URL"
+        );
     }
 }

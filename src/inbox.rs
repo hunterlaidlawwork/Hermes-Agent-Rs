@@ -64,22 +64,39 @@ impl Drop for State {
 
 /// Parses an `inbox.list` result. Errors name the real problem.
 fn parse_list(v: &Value) -> Result<(Vec<Item>, usize), String> {
-    let arr = v.get("items").and_then(Value::as_array).ok_or("inbox.list: no \"items\" array in answer")?;
+    let arr = v
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or("inbox.list: no \"items\" array in answer")?;
     let items: Vec<Item> = arr
         .iter()
         .filter_map(|o| {
             let sid = o.get("session_id")?.as_str()?.to_string();
             Some(Item {
-                job_name: o.get("job_name").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("Scheduled run").to_string(),
+                job_name: o
+                    .get("job_name")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Scheduled run")
+                    .to_string(),
                 delivered_at: o.get("delivered_at").and_then(Value::as_f64).unwrap_or(0.0),
-                preview: o.get("preview").and_then(Value::as_str).unwrap_or("").trim().to_string(),
+                preview: o
+                    .get("preview")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
                 unread: o.get("unread").and_then(Value::as_bool).unwrap_or(false),
                 running: o.get("running").and_then(Value::as_bool).unwrap_or(false),
                 session_id: sid,
             })
         })
         .collect();
-    let unread = v.get("unread_count").and_then(Value::as_u64).map(|n| n as usize).unwrap_or_else(|| items.iter().filter(|i| i.unread).count());
+    let unread = v
+        .get("unread_count")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize)
+        .unwrap_or_else(|| items.iter().filter(|i| i.unread).count());
     Ok((items, unread))
 }
 
@@ -98,12 +115,19 @@ fn rel_time(now: f64, then: f64) -> String {
 }
 
 fn unix_now() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
 }
 
 /// A one-line, bounded body for a system notification.
 fn inbox_preview(text: &str, max_chars: usize) -> String {
-    let one = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let one = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
     if one.chars().count() <= max_chars {
         return one.to_string();
     }
@@ -115,7 +139,10 @@ fn inbox_preview(text: &str, max_chars: usize) -> String {
 /// Runs that FINISHED since the baseline AND are unread: the only ones worth a notification.
 /// Official store: `finished.filter(item => item.unread && !settled.has(id))`.
 fn fresh_finished<'a>(settled: &HashSet<String>, items: &'a [Item]) -> Vec<&'a Item> {
-    items.iter().filter(|i| !i.running && i.unread && !settled.contains(&i.session_id)).collect()
+    items
+        .iter()
+        .filter(|i| !i.running && i.unread && !settled.contains(&i.session_id))
+        .collect()
 }
 
 /// Union of finished ids seen so far (official store: `new Set([...settled, ...finished])`).
@@ -128,8 +155,18 @@ fn merge_finished(settled: &mut HashSet<String>, items: &[Item]) {
 /// (title, body) for one or several fresh results, worded like the official store.
 fn notice_text(fresh: &[&Item]) -> (String, String) {
     match fresh {
-        [one] => (one.job_name.clone(), if one.preview.is_empty() { NO_PREVIEW.into() } else { one.preview.clone() }),
-        many => (format!("{} new scheduled job results", many.len()), "Open the Inbox to read them.".into()),
+        [one] => (
+            one.job_name.clone(),
+            if one.preview.is_empty() {
+                NO_PREVIEW.into()
+            } else {
+                one.preview.clone()
+            },
+        ),
+        many => (
+            format!("{} new scheduled job results", many.len()),
+            "Open the Inbox to read them.".into(),
+        ),
     }
 }
 
@@ -180,7 +217,12 @@ impl HermesApp {
             return;
         }
         self.inbox.had_client = true;
-        if !self.inbox.unsupported && self.inbox.last_poll.map_or(true, |t| t.elapsed() >= POLL_EVERY) {
+        if !self.inbox.unsupported
+            && self
+                .inbox
+                .last_poll
+                .is_none_or(|t| t.elapsed() >= POLL_EVERY)
+        {
             self.inbox_fetch();
         }
         if let Some(rx) = &self.inbox.list_rx {
@@ -188,7 +230,11 @@ impl HermesApp {
                 self.inbox.list_rx = None;
                 match r.and_then(|v| parse_list(&v)) {
                     Ok((items, unread)) => self.inbox_apply(items, unread),
-                    Err(e) if e.contains("-32601") || e.to_lowercase().contains("method not found") || e.to_lowercase().contains("unknown method") => {
+                    Err(e)
+                        if e.contains("-32601")
+                            || e.to_lowercase().contains("method not found")
+                            || e.to_lowercase().contains("unknown method") =>
+                    {
                         self.inbox.unsupported = true;
                         self.inbox.loaded = true;
                         self.inbox.refresh_err = None;
@@ -243,7 +289,11 @@ impl HermesApp {
         // The poll is time based: make sure a frame arrives when it is due (the socket only
         // wakes us for answers).
         if !self.inbox.unsupported {
-            let wait = self.inbox.last_poll.map(|t| POLL_EVERY.saturating_sub(t.elapsed())).unwrap_or(Duration::ZERO);
+            let wait = self
+                .inbox
+                .last_poll
+                .map(|t| POLL_EVERY.saturating_sub(t.elapsed()))
+                .unwrap_or(Duration::ZERO);
             #[cfg(target_os = "android")]
             let wait = wait.min(Duration::from_secs(15)); // foreground heartbeat for the background watcher
             self.ctx.request_repaint_after(wait);
@@ -257,7 +307,11 @@ impl HermesApp {
                 it.unread = *want;
             }
         }
-        let unread = if self.inbox.read_rx.is_empty() { unread } else { items.iter().filter(|x| x.unread).count() };
+        let unread = if self.inbox.read_rx.is_empty() {
+            unread
+        } else {
+            items.iter().filter(|x| x.unread).count()
+        };
         match self.inbox.settled.take() {
             None => {
                 // First list: baseline only, nothing replays on launch/reconnect.
@@ -293,7 +347,13 @@ impl HermesApp {
     }
 
     fn inbox_mark_all_read(&mut self) {
-        let sids: Vec<String> = self.inbox.items.iter().filter(|i| i.unread).map(|i| i.session_id.clone()).collect();
+        let sids: Vec<String> = self
+            .inbox
+            .items
+            .iter()
+            .filter(|i| i.unread)
+            .map(|i| i.session_id.clone())
+            .collect();
         for sid in sids {
             self.inbox_set_read(&sid, true);
         }
@@ -311,7 +371,11 @@ impl HermesApp {
                 self.inbox.attn_ready = true;
                 self.inbox.seen_approval = approval;
                 self.inbox.was_busy = self.busy;
-                self.inbox.seen_status = if failed { self.status.clone() } else { String::new() };
+                self.inbox.seen_status = if failed {
+                    self.status.clone()
+                } else {
+                    String::new()
+                };
             }
             return;
         }
@@ -324,7 +388,14 @@ impl HermesApp {
         let finished = self.inbox.was_busy && !self.busy;
         if failed {
             if self.inbox.seen_status != self.status {
-                android::notify(if finished { "Turn failed" } else { "Hermes error" }, &inbox_preview(&self.status, 160));
+                android::notify(
+                    if finished {
+                        "Turn failed"
+                    } else {
+                        "Hermes error"
+                    },
+                    &inbox_preview(&self.status, 160),
+                );
                 self.inbox.seen_status = self.status.clone();
             }
         } else if finished {
@@ -346,7 +417,12 @@ impl HermesApp {
         self.status_line(ui);
         let wide = self.wide;
         if self.client.is_none() {
-            ui.label(RichText::new("Not connected. Connect to your gateway to see finished scheduled runs.").color(MUTED));
+            ui.label(
+                RichText::new(
+                    "Not connected. Connect to your gateway to see finished scheduled runs.",
+                )
+                .color(MUTED),
+            );
             return;
         }
         let mut mark_all = false;
@@ -359,7 +435,11 @@ impl HermesApp {
             ui.label(RichText::new(sub).color(if wide { D_SUB } else { MUTED }));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let busy = self.inbox.list_rx.is_some();
-                let b = ui.add_enabled(!busy, egui::Button::new(if busy { "Refreshing…" } else { "Refresh" }).min_size(egui::vec2(88.0, if wide { 28.0 } else { 44.0 })));
+                let b = ui.add_enabled(
+                    !busy,
+                    egui::Button::new(if busy { "Refreshing…" } else { "Refresh" })
+                        .min_size(egui::vec2(88.0, if wide { 28.0 } else { 44.0 })),
+                );
                 if b.clicked() {
                     self.inbox_fetch();
                 }
@@ -367,7 +447,13 @@ impl HermesApp {
         });
         if self.inbox.unread > 0 && !self.inbox.unsupported {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(egui::Button::new("Mark all read").min_size(egui::vec2(0.0, if wide { 28.0 } else { 44.0 }))).clicked() {
+                if ui
+                    .add(
+                        egui::Button::new("Mark all read")
+                            .min_size(egui::vec2(0.0, if wide { 28.0 } else { 44.0 })),
+                    )
+                    .clicked()
+                {
                     mark_all = true;
                 }
             });
@@ -377,7 +463,11 @@ impl HermesApp {
         }
         if let Some(e) = &self.inbox.refresh_err {
             if self.inbox.loaded && !self.inbox.unsupported {
-                ui.label(RichText::new(format!("Last refresh failed: {e}")).color(Color32::LIGHT_RED).size(13.0));
+                ui.label(
+                    RichText::new(format!("Last refresh failed: {e}"))
+                        .color(Color32::LIGHT_RED)
+                        .size(13.0),
+                );
             }
         }
         ui.add_space(4.0);
@@ -388,9 +478,16 @@ impl HermesApp {
         }
         if !self.inbox.loaded {
             if let Some(e) = self.inbox.load_err.clone() {
-                ui.label(RichText::new("Couldn't load the inbox").size(18.0).color(if wide { D_FG } else { Color32::WHITE }));
+                ui.label(
+                    RichText::new("Couldn't load the inbox")
+                        .size(18.0)
+                        .color(if wide { D_FG } else { Color32::WHITE }),
+                );
                 ui.label(RichText::new(format!("Failed: {e}")).color(Color32::LIGHT_RED));
-                if ui.add(egui::Button::new("Retry").min_size(egui::vec2(88.0, 44.0))).clicked() {
+                if ui
+                    .add(egui::Button::new("Retry").min_size(egui::vec2(88.0, 44.0)))
+                    .clicked()
+                {
                     self.inbox.load_err = None;
                     self.inbox_fetch();
                 }
@@ -404,10 +501,17 @@ impl HermesApp {
         }
         if self.inbox.items.is_empty() {
             ui.add_space(24.0);
-            ui.label(RichText::new("No results yet").size(18.0).color(if wide { D_FG } else { Color32::WHITE }));
+            ui.label(RichText::new("No results yet").size(18.0).color(if wide {
+                D_FG
+            } else {
+                Color32::WHITE
+            }));
             ui.label(RichText::new("This Inbox shows results that this profile's scheduled jobs send here. Check a job's delivery settings and recent runs in Routines.").color(if wide { D_SUB } else { MUTED }));
             ui.add_space(8.0);
-            if ui.add(egui::Button::new("Open Routines").min_size(egui::vec2(120.0, 44.0))).clicked() {
+            if ui
+                .add(egui::Button::new("Open Routines").min_size(egui::vec2(120.0, 44.0)))
+                .clicked()
+            {
                 self.open_screen(Screen::Routines);
             }
             return;
@@ -416,51 +520,115 @@ impl HermesApp {
         let now = unix_now();
         let mut open: Option<Item> = None;
         let mut toggle: Option<(String, bool)> = None;
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for it in &self.inbox.items {
-                let (fill, border, fg, sub) = if wide { (D_CARD, D_BORDER, D_FG, D_SUB) } else { (CARD, CARD, Color32::WHITE, MUTED) };
-                let w = ui.available_width();
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 76.0), Sense::click());
-                let p = ui.painter_at(rect);
-                p.rect_filled(rect, 12.0, if resp.is_pointer_button_down_on() || resp.hovered() { if wide { D_ACTIVE } else { BUBBLE } } else { fill });
-                p.rect_stroke(rect, 12.0, Stroke::new(1.0, border), egui::StrokeKind::Inside);
-                if it.unread {
-                    p.circle_filled(egui::pos2(rect.left() + 14.0, rect.top() + 22.0), 4.0, if wide { D_PRIMARY } else { ACCENT });
-                }
-                let left = rect.left() + 28.0;
-                let when = rel_time(now, it.delivered_at);
-                let when_g = p.layout_no_wrap(when, FontId::proportional(13.0), sub);
-                let when_w = when_g.size().x;
-                p.galley(egui::pos2(rect.right() - 12.0 - when_w, rect.top() + 12.0), when_g, sub);
-                let mut name_right = rect.right() - 20.0 - when_w;
-                if it.running {
-                    let g = p.layout_no_wrap("Running".into(), FontId::proportional(12.0), Color32::from_rgb(240, 190, 80));
-                    name_right -= g.size().x + 14.0;
-                    let r = egui::Rect::from_min_size(egui::pos2(name_right + 6.0, rect.top() + 11.0), egui::vec2(g.size().x + 10.0, 18.0));
-                    p.rect_stroke(r, 9.0, Stroke::new(1.0, Color32::from_rgb(240, 190, 80)), egui::StrokeKind::Inside);
-                    p.galley(egui::pos2(r.left() + 5.0, r.top() + 2.0), g, Color32::WHITE);
-                }
-                let mut name = egui::text::LayoutJob::simple(it.job_name.clone(), FontId::proportional(16.0), if it.unread { fg } else { sub }, (name_right - left).max(40.0));
-                name.wrap.max_rows = 1;
-                name.wrap.break_anywhere = true;
-                p.galley(egui::pos2(left, rect.top() + 10.0), p.layout_job(name), fg);
-                let text = if it.preview.is_empty() { NO_PREVIEW.to_string() } else { it.preview.clone() };
-                let mut prev = egui::text::LayoutJob::simple(text, FontId::proportional(13.5), sub, (rect.right() - 12.0 - left).max(40.0));
-                prev.wrap.max_rows = 2;
-                prev.wrap.break_anywhere = true;
-                p.galley(egui::pos2(left, rect.top() + 34.0), p.layout_job(prev), sub);
-                if resp.clicked() {
-                    open = Some(it.clone());
-                }
-                resp.context_menu(|ui| {
-                    if ui.button(if it.unread { "Mark read" } else { "Mark unread" }).clicked() {
-                        toggle = Some((it.session_id.clone(), it.unread));
-                        ui.close();
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                for it in &self.inbox.items {
+                    let (fill, border, fg, sub) = if wide {
+                        (D_CARD, D_BORDER, D_FG, D_SUB)
+                    } else {
+                        (CARD, CARD, Color32::WHITE, MUTED)
+                    };
+                    let w = ui.available_width();
+                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 76.0), Sense::click());
+                    let p = ui.painter_at(rect);
+                    p.rect_filled(
+                        rect,
+                        12.0,
+                        if resp.is_pointer_button_down_on() || resp.hovered() {
+                            if wide {
+                                D_ACTIVE
+                            } else {
+                                BUBBLE
+                            }
+                        } else {
+                            fill
+                        },
+                    );
+                    p.rect_stroke(
+                        rect,
+                        12.0,
+                        Stroke::new(1.0, border),
+                        egui::StrokeKind::Inside,
+                    );
+                    if it.unread {
+                        p.circle_filled(
+                            egui::pos2(rect.left() + 14.0, rect.top() + 22.0),
+                            4.0,
+                            if wide { D_PRIMARY } else { ACCENT },
+                        );
                     }
-                });
-                ui.add_space(6.0);
-            }
-        });
+                    let left = rect.left() + 28.0;
+                    let when = rel_time(now, it.delivered_at);
+                    let when_g = p.layout_no_wrap(when, FontId::proportional(13.0), sub);
+                    let when_w = when_g.size().x;
+                    p.galley(
+                        egui::pos2(rect.right() - 12.0 - when_w, rect.top() + 12.0),
+                        when_g,
+                        sub,
+                    );
+                    let mut name_right = rect.right() - 20.0 - when_w;
+                    if it.running {
+                        let g = p.layout_no_wrap(
+                            "Running".into(),
+                            FontId::proportional(12.0),
+                            Color32::from_rgb(240, 190, 80),
+                        );
+                        name_right -= g.size().x + 14.0;
+                        let r = egui::Rect::from_min_size(
+                            egui::pos2(name_right + 6.0, rect.top() + 11.0),
+                            egui::vec2(g.size().x + 10.0, 18.0),
+                        );
+                        p.rect_stroke(
+                            r,
+                            9.0,
+                            Stroke::new(1.0, Color32::from_rgb(240, 190, 80)),
+                            egui::StrokeKind::Inside,
+                        );
+                        p.galley(egui::pos2(r.left() + 5.0, r.top() + 2.0), g, Color32::WHITE);
+                    }
+                    let mut name = egui::text::LayoutJob::simple(
+                        it.job_name.clone(),
+                        FontId::proportional(16.0),
+                        if it.unread { fg } else { sub },
+                        (name_right - left).max(40.0),
+                    );
+                    name.wrap.max_rows = 1;
+                    name.wrap.break_anywhere = true;
+                    p.galley(egui::pos2(left, rect.top() + 10.0), p.layout_job(name), fg);
+                    let text = if it.preview.is_empty() {
+                        NO_PREVIEW.to_string()
+                    } else {
+                        it.preview.clone()
+                    };
+                    let mut prev = egui::text::LayoutJob::simple(
+                        text,
+                        FontId::proportional(13.5),
+                        sub,
+                        (rect.right() - 12.0 - left).max(40.0),
+                    );
+                    prev.wrap.max_rows = 2;
+                    prev.wrap.break_anywhere = true;
+                    p.galley(egui::pos2(left, rect.top() + 34.0), p.layout_job(prev), sub);
+                    if resp.clicked() {
+                        open = Some(it.clone());
+                    }
+                    resp.context_menu(|ui| {
+                        if ui
+                            .button(if it.unread {
+                                "Mark read"
+                            } else {
+                                "Mark unread"
+                            })
+                            .clicked()
+                        {
+                            toggle = Some((it.session_id.clone(), it.unread));
+                            ui.close();
+                        }
+                    });
+                    ui.add_space(6.0);
+                }
+            });
         if let Some((sid, was_unread)) = toggle {
             self.inbox_set_read(&sid, was_unread);
         }
@@ -470,10 +638,19 @@ impl HermesApp {
             }
             if it.running {
                 // The gateway refuses a prompt on a still-executing cron run (cron_session_read_only).
-                self.status = "This scheduled run is still going; it stays read-only until it finishes.".into();
+                self.status =
+                    "This scheduled run is still going; it stays read-only until it finishes."
+                        .into();
             }
             // Same door as the sidebar: resume the run's session. A finished run continues as a chat.
-            let row = SessionRow { id: it.session_id.clone(), title: it.job_name.clone(), preview: it.preview.clone(), count: 0, profile: String::new(), last_active: 0.0 };
+            let row = SessionRow {
+                id: it.session_id.clone(),
+                title: it.job_name.clone(),
+                preview: it.preview.clone(),
+                count: 0,
+                profile: String::new(),
+                last_active: 0.0,
+            };
             self.resume(&row);
         }
     }
@@ -497,7 +674,8 @@ struct Watch {
 impl Watch {
     fn idle_for(&self) -> bool {
         let now = self.start.elapsed().as_millis() as u64;
-        now.saturating_sub(self.last_tick_ms.load(std::sync::atomic::Ordering::Relaxed)) >= WATCH_IDLE_MS
+        now.saturating_sub(self.last_tick_ms.load(std::sync::atomic::Ordering::Relaxed))
+            >= WATCH_IDLE_MS
     }
 }
 
@@ -535,7 +713,11 @@ fn inbox_bg_loop(base: String, token: String, w: std::sync::Arc<Watch>) {
             }
             if Instant::now() >= next_poll {
                 next_poll = Instant::now() + POLL_EVERY;
-                match client.call_wait("inbox.list", json!({"limit": LIST_LIMIT}), Duration::from_secs(20)) {
+                match client.call_wait(
+                    "inbox.list",
+                    json!({"limit": LIST_LIMIT}),
+                    Duration::from_secs(20),
+                ) {
                     Ok(v) => {
                         if let Ok((items, _)) = parse_list(&v) {
                             if let Some(prev) = &settled {
@@ -574,7 +756,8 @@ impl HermesApp {
             return;
         }
         if let Some(w) = &self.inbox.bg {
-            w.last_tick_ms.store(w.start.elapsed().as_millis() as u64, Ordering::Relaxed);
+            w.last_tick_ms
+                .store(w.start.elapsed().as_millis() as u64, Ordering::Relaxed);
             return;
         }
         let w = std::sync::Arc::new(Watch {
@@ -593,7 +776,14 @@ mod tests {
     use super::*;
 
     fn item(id: &str, running: bool) -> Item {
-        Item { session_id: id.into(), job_name: "job".into(), delivered_at: 1.0, preview: "p".into(), unread: true, running }
+        Item {
+            session_id: id.into(),
+            job_name: "job".into(),
+            delivered_at: 1.0,
+            preview: "p".into(),
+            unread: true,
+            running,
+        }
     }
 
     #[test]
@@ -626,7 +816,10 @@ mod tests {
 
     #[test]
     fn unread_falls_back_to_counting() {
-        let (_, unread) = parse_list(&json!({"items": [{"session_id": "a", "unread": true}, {"session_id": "b"}]})).unwrap();
+        let (_, unread) = parse_list(
+            &json!({"items": [{"session_id": "a", "unread": true}, {"session_id": "b"}]}),
+        )
+        .unwrap();
         assert_eq!(unread, 1);
     }
 
@@ -658,7 +851,10 @@ mod tests {
     #[test]
     fn settled_keeps_old_ids() {
         let mut s: HashSet<String> = ["a".into()].into();
-        merge_finished(&mut s, &[item("a", false), item("b", true), item("c", false)]);
+        merge_finished(
+            &mut s,
+            &[item("a", false), item("b", true), item("c", false)],
+        );
         assert!(s.contains("a") && s.contains("c"));
         assert!(!s.contains("b")); // still running: not settled until it finishes
     }
@@ -670,7 +866,13 @@ mod tests {
         a.preview.clear();
         assert_eq!(notice_text(&[&a]).1, NO_PREVIEW);
         let b = item("b", false);
-        assert_eq!(notice_text(&[&a, &b]), ("2 new scheduled job results".to_string(), "Open the Inbox to read them.".to_string()));
+        assert_eq!(
+            notice_text(&[&a, &b]),
+            (
+                "2 new scheduled job results".to_string(),
+                "Open the Inbox to read them.".to_string()
+            )
+        );
     }
 
     #[test]

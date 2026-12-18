@@ -19,6 +19,9 @@ use super::*;
 
 use std::collections::{HashSet, VecDeque};
 
+/// One profile group in the library sidebar: (profile name, chats as (id, title, item indexes)).
+type ChatGroup = (String, Vec<(String, String, Vec<usize>)>);
+
 /// Official ARTIFACT_MESSAGE_PAGE_SIZE.
 const PAGE: usize = 100;
 /// Official loadArtifactsForSessions stops only on a short page / 32 MB JSON cap; 20 pages (2000
@@ -170,7 +173,9 @@ fn enc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -191,7 +196,10 @@ fn rest_delete(base: &str, token: &str, path: &str, body: &Value) -> Result<Valu
         .send_json(body)
         .map_err(|e| format!("network: {e}"))?;
     let status = resp.status();
-    let v: Value = resp.body_mut().read_json().map_err(|e| format!("HTTP {status}: unreadable body ({e})"))?;
+    let v: Value = resp
+        .body_mut()
+        .read_json()
+        .map_err(|e| format!("HTTP {status}: unreadable body ({e})"))?;
     if status.is_success() {
         Ok(v)
     } else {
@@ -207,7 +215,12 @@ fn get_bytes(base: &str, token: &str, path: &str) -> Result<Vec<u8>, String> {
         .build()
         .into();
     let url = format!("{}{path}", base.trim().trim_end_matches('/'));
-    read_bytes(agent.get(&url).header("X-Hermes-Session-Token", token).call())
+    read_bytes(
+        agent
+            .get(&url)
+            .header("X-Hermes-Session-Token", token)
+            .call(),
+    )
 }
 
 #[cfg(not(target_os = "android"))]
@@ -227,23 +240,31 @@ fn read_bytes(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Resul
     let status = resp.status();
     if !status.is_success() {
         let body = resp.body_mut().read_to_string().unwrap_or_default();
-        return Err(format!("HTTP {status}: {}", body.trim().chars().take(200).collect::<String>()));
+        return Err(format!(
+            "HTTP {status}: {}",
+            body.trim().chars().take(200).collect::<String>()
+        ));
     }
-    resp.body_mut().read_to_vec().map_err(|e| format!("unreadable body ({e})"))
+    resp.body_mut()
+        .read_to_vec()
+        .map_err(|e| format!("unreadable body ({e})"))
 }
 
 // ── artifact extraction: Rust port of artifact-utils.ts ─────────────────────────────────────
 
 const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"];
 const FILE_EXTS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "pdf", "txt", "json", "md", "csv", "xls", "xlsx", "doc", "docx", "ppt", "pptx",
-    "html", "zip", "tar", "gz", "avi", "flac", "m4a", "mkv", "mp3", "ogg", "opus", "wav", "webm", "mp4", "mov",
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "pdf", "txt", "json", "md", "csv", "xls",
+    "xlsx", "doc", "docx", "ppt", "pptx", "html", "zip", "tar", "gz", "avi", "flac", "m4a", "mkv",
+    "mp3", "ogg", "opus", "wav", "webm", "mp4", "mov",
 ];
 /// MEDIA_DELIVERY_EXTS from lib/chat-messages/parts.ts (anchors an unquoted path with spaces).
 const MEDIA_EXTS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "svg", "mp4", "mov", "avi", "mkv", "webm", "3gp", "mp3", "m2a", "wav", "ogg", "opus", "m4a",
-    "flac", "pdf", "docx", "doc", "odt", "rtf", "txt", "md", "epub", "xlsx", "xls", "ods", "csv", "tsv", "json", "xml", "yaml", "yml", "kmz", "kml",
-    "geojson", "gpx", "pptx", "ppt", "odp", "key", "zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "apk", "ipa", "html", "htm",
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "svg", "mp4", "mov", "avi", "mkv", "webm",
+    "3gp", "mp3", "m2a", "wav", "ogg", "opus", "m4a", "flac", "pdf", "docx", "doc", "odt", "rtf",
+    "txt", "md", "epub", "xlsx", "xls", "ods", "csv", "tsv", "json", "xml", "yaml", "yml", "kmz",
+    "kml", "geojson", "gpx", "pptx", "ppt", "odp", "key", "zip", "tar", "gz", "tgz", "bz2", "xz",
+    "7z", "rar", "apk", "ipa", "html", "htm",
 ];
 
 fn has_ext(value: &str, exts: &[&str]) -> bool {
@@ -271,7 +292,12 @@ fn is_artifact_file_path(p: &str) -> bool {
     if p.starts_with("file:") || p.starts_with('/') || p.starts_with("~/") || p.starts_with("~\\") {
         return true;
     }
-    if p.starts_with("./") || p.starts_with(".\\") || p.starts_with("../") || p.starts_with("..\\") || p.starts_with("\\\\") {
+    if p.starts_with("./")
+        || p.starts_with(".\\")
+        || p.starts_with("../")
+        || p.starts_with("..\\")
+        || p.starts_with("\\\\")
+    {
         return true;
     }
     let b = p.as_bytes();
@@ -281,7 +307,10 @@ fn is_artifact_file_path(p: &str) -> bool {
 fn is_windows_path(p: &str) -> bool {
     p.starts_with("\\\\") || {
         let b = p.as_bytes();
-        b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'/' || b[2] == b'\\')
+        b.len() >= 3
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && (b[2] == b'/' || b[2] == b'\\')
     }
 }
 
@@ -291,12 +320,16 @@ fn is_drive_abs(s: &str) -> bool {
 }
 
 fn looks_like_path_or_url(value: &str) -> bool {
-    value.starts_with("http://") || value.starts_with("https://") || value.starts_with("data:image/") || is_artifact_file_path(value)
+    value.starts_with("http://")
+        || value.starts_with("https://")
+        || value.starts_with("data:image/")
+        || is_artifact_file_path(value)
 }
 
 fn artifact_path_for_filtering(value: &str) -> String {
     let lower = value.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("file://") {
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("file://")
+    {
         if let Some((_, rest)) = lower.split_once("://") {
             if let Some((_, path)) = rest.split_once('/') {
                 return format!("/{}", percent_decode(path)).to_ascii_lowercase();
@@ -310,12 +343,17 @@ fn artifact_path_for_filtering(value: &str) -> String {
 /// pip's own traffic is not an artifact the agent produced for the user (#52972).
 fn is_python_package_download(value: &str) -> bool {
     let path = artifact_path_for_filtering(value);
-    let pip_cache = path.contains("/.cache/pip/") || path.contains("/library/caches/pip/") || path.contains("/appdata/local/pip/cache/");
+    let pip_cache = path.contains("/.cache/pip/")
+        || path.contains("/library/caches/pip/")
+        || path.contains("/appdata/local/pip/cache/");
     let wheel = path.ends_with(".whl") || path.ends_with(".whl.metadata");
     let http = value.starts_with("http://") || value.starts_with("https://");
     let index_dist = http && {
         let tail = path.split("/packages/").nth(1).unwrap_or("");
-        (tail.ends_with(".tar.gz") || tail.ends_with(".tar.bz2") || tail.ends_with(".zip") || tail.ends_with(".egg"))
+        (tail.ends_with(".tar.gz")
+            || tail.ends_with(".tar.bz2")
+            || tail.ends_with(".zip")
+            || tail.ends_with(".egg"))
             && !tail.contains('/')
     };
     pip_cache || wheel || index_dist
@@ -325,7 +363,10 @@ fn looks_like_artifact(value: &str, explicit: bool) -> bool {
     if !explicit && is_python_package_download(value) {
         return false;
     }
-    if value.starts_with("http://") || value.starts_with("https://") || value.starts_with("data:image/") {
+    if value.starts_with("http://")
+        || value.starts_with("https://")
+        || value.starts_with("data:image/")
+    {
         return true;
     }
     if !looks_like_path_or_url(value) {
@@ -356,12 +397,17 @@ fn artifact_label(value: &str) -> String {
         let after = value.split_once("://").map(|(_, r)| r).unwrap_or(value);
         let path = after.split(['?', '#']).next().unwrap_or(after);
         let path = path.find('/').map(|i| &path[i..]).unwrap_or("");
-        if let Some(last) = path.split('/').filter(|s| !s.is_empty()).next_back() {
+        if let Some(last) = path.split('/').rfind(|s| !s.is_empty()) {
             return percent_decode(last);
         }
         return after.to_string();
     }
-    percent_decode(value.split(['/', '\\']).filter(|s| !s.is_empty()).next_back().unwrap_or(value))
+    percent_decode(
+        value
+            .split(['/', '\\'])
+            .rfind(|s| !s.is_empty())
+            .unwrap_or(value),
+    )
 }
 
 fn percent_decode(s: &str) -> String {
@@ -395,14 +441,20 @@ fn normalize_value(value: &str) -> String {
     let mut t = value.trim().to_string();
     for _ in 0..3 {
         let mut it = t.chars();
-        let (Some(first), Some(last)) = (it.next(), t.chars().next_back()) else { break };
+        let (Some(first), Some(last)) = (it.next(), t.chars().next_back()) else {
+            break;
+        };
         if t.len() >= 2 && first == last && matches!(first, '"' | '\'' | '`') {
-            t = t[first.len_utf8()..t.len() - last.len_utf8()].trim().to_string();
+            t = t[first.len_utf8()..t.len() - last.len_utf8()]
+                .trim()
+                .to_string();
             continue;
         }
         break;
     }
-    t.trim_end_matches(['`', '*']).trim_end_matches([')', ',', '.', ';']).to_string()
+    t.trim_end_matches(['`', '*'])
+        .trim_end_matches([')', ',', '.', ';'])
+        .to_string()
 }
 
 /// `file://` URLs, `.`/`..` segments and doubled slashes collapse so one file lists once.
@@ -420,7 +472,11 @@ fn artifact_identity(value: &str) -> String {
     if !windows && !path.starts_with('/') {
         return path;
     }
-    let norm = if windows { path.replace('\\', "/") } else { path.clone() };
+    let norm = if windows {
+        path.replace('\\', "/")
+    } else {
+        path.clone()
+    };
     let mut parts: Vec<&str> = Vec::new();
     for part in norm.split('/') {
         if part == ".." {
@@ -438,13 +494,19 @@ fn artifact_identity(value: &str) -> String {
 }
 
 fn is_plausible_media_path(value: &str) -> bool {
-    value.contains('/') || value.contains('\\') || value.char_indices().any(|(i, c)| c == '.' && value[i + 1..].chars().next().is_some_and(|n| n != '.'))
+    value.contains('/')
+        || value.contains('\\')
+        || value
+            .char_indices()
+            .any(|(i, c)| c == '.' && value[i + 1..].chars().next().is_some_and(|n| n != '.'))
 }
 
 fn split_trailing_punctuation(value: &str) -> (String, String) {
     let mut end = value.len();
     while end > 0 {
-        let Some(ch) = value[..end].chars().next_back() else { break };
+        let Some(ch) = value[..end].chars().next_back() else {
+            break;
+        };
         if !".,;:!?".contains(ch) {
             break;
         }
@@ -471,7 +533,10 @@ fn unquote_media_path(value: &str) -> String {
 }
 
 fn media_capture(line: &str) -> String {
-    let bare: String = line.chars().take_while(|c| !c.is_whitespace() && *c != '`' && *c != '"').collect();
+    let bare: String = line
+        .chars()
+        .take_while(|c| !c.is_whitespace() && *c != '`' && *c != '"')
+        .collect();
     if line.starts_with("~/") || line.starts_with('/') || is_drive_abs(line) {
         let lower = line.to_ascii_lowercase();
         let mut best: Option<String> = None;
@@ -482,7 +547,11 @@ fn media_capture(line: &str) -> String {
             let after = &lower[i + 1..];
             for ext in MEDIA_EXTS {
                 if let Some(rest) = after.strip_prefix(ext) {
-                    let ok = rest.is_empty() || rest.chars().next().is_some_and(|c| " \t`\"'*_,;:)]}|".contains(c));
+                    let ok = rest.is_empty()
+                        || rest
+                            .chars()
+                            .next()
+                            .is_some_and(|c| " \t`\"'*_,;:)]}|".contains(c));
                     if ok {
                         best = Some(line[..i + 1 + ext.len()].to_string());
                     }
@@ -504,7 +573,9 @@ fn media_tag_values(text: &str) -> Vec<String> {
         let at = from + pos;
         from = at + 6;
         let rest = text[at + 6..].trim_start_matches([' ', '\t']);
-        let Some(first) = rest.chars().next() else { break };
+        let Some(first) = rest.chars().next() else {
+            break;
+        };
         let value = if matches!(first, '`' | '"' | '\'') {
             let line = rest.split(['\n', '\r']).next().unwrap_or(rest);
             match line[1..].find(first) {
@@ -569,7 +640,10 @@ fn url_refs(text: &str) -> Vec<String> {
             from = at + 4;
             continue;
         };
-        let end = rest[scheme..].find(|c: char| c.is_whitespace() || "<>\"')`".contains(c)).map(|k| k + scheme).unwrap_or(rest.len());
+        let end = rest[scheme..]
+            .find(|c: char| c.is_whitespace() || "<>\"')`".contains(c))
+            .map(|k| k + scheme)
+            .unwrap_or(rest.len());
         if end > scheme {
             out.push(rest[..end].to_string());
         }
@@ -584,7 +658,11 @@ fn bare_path_refs(text: &str) -> Vec<(String, usize)> {
     let bytes = text.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
-        let boundary = i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'\n' | b'\r' | b'(' | b'"' | b'\'' | b'`');
+        let boundary = i == 0
+            || matches!(
+                bytes[i - 1],
+                b' ' | b'\t' | b'\n' | b'\r' | b'(' | b'"' | b'\'' | b'`'
+            );
         if boundary {
             let rest = &text[i..];
             let start_ok = rest.starts_with('/')
@@ -597,7 +675,9 @@ fn bare_path_refs(text: &str) -> Vec<(String, usize)> {
                 || rest.starts_with("\\\\")
                 || is_drive_abs(rest);
             if start_ok {
-                let end = rest.find(|c: char| c.is_whitespace() || "\"'`<>".contains(c)).unwrap_or(rest.len());
+                let end = rest
+                    .find(|c: char| c.is_whitespace() || "\"'`<>".contains(c))
+                    .unwrap_or(rest.len());
                 if end > 0 {
                     out.push((rest[..end].to_string(), i));
                     i += end;
@@ -663,8 +743,10 @@ fn collect_from_text(text: &str, produced: bool, push: &mut impl FnMut(String, b
             continue;
         }
         let value = decode_media_href(href);
-        let delivered = value != *href || value.starts_with("http://") || value.starts_with("https://");
-        if looks_like_artifact(&value, false) && (delivered || produced || created_at(text, *start)) {
+        let delivered =
+            value != *href || value.starts_with("http://") || value.starts_with("https://");
+        if looks_like_artifact(&value, false) && (delivered || produced || created_at(text, *start))
+        {
             push(value, false);
         }
     }
@@ -684,7 +766,7 @@ fn collect_from_text(text: &str, produced: bool, push: &mut impl FnMut(String, b
 fn unquote_media_value(value: &str) -> String {
     let trimmed = value.trim();
     if let Some(q) = trimmed.chars().next() {
-        if trimmed.len() >= 2 && trimmed.chars().next_back() == Some(q) && matches!(q, '"' | '\'' | '`') {
+        if trimmed.len() >= 2 && trimmed.ends_with(q) && matches!(q, '"' | '\'' | '`') {
             return trimmed[1..trimmed.len() - 1].to_string();
         }
     }
@@ -723,7 +805,17 @@ fn is_producer_tool(name: &str) -> bool {
     name.split('_').any(|seg| {
         matches!(
             seg,
-            "create" | "creation" | "download" | "export" | "generate" | "generation" | "render" | "save" | "speech" | "tts" | "write"
+            "create"
+                | "creation"
+                | "download"
+                | "export"
+                | "generate"
+                | "generation"
+                | "render"
+                | "save"
+                | "speech"
+                | "tts"
+                | "write"
         )
     })
 }
@@ -847,7 +939,11 @@ fn walk_strings(value: &Value, path: &str, out: &mut Vec<(String, String)>) {
         }
         Value::Object(map) => {
             for (k, v) in map {
-                let p = if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
+                let p = if path.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{path}.{k}")
+                };
                 walk_strings(v, &p, out);
             }
         }
@@ -885,11 +981,12 @@ fn collect_tool_message(msg: &Value, push: &mut impl FnMut(String, bool)) {
 
     if let Some(content) = msg.get("content") {
         if content.is_object() || content.is_array() {
-            let structured = if !content.is_array() && content["_multimodal"].as_bool() == Some(true) {
-                content.get("meta").cloned()
-            } else {
-                Some(content.clone())
-            };
+            let structured =
+                if !content.is_array() && content["_multimodal"].as_bool() == Some(true) {
+                    content.get("meta").cloned()
+                } else {
+                    Some(content.clone())
+                };
             if let Some(s) = structured {
                 payloads.push(s);
             }
@@ -900,15 +997,28 @@ fn collect_tool_message(msg: &Value, push: &mut impl FnMut(String, bool)) {
         let mut strings = Vec::new();
         walk_strings(parsed, "tool_result", &mut strings);
         for (key_path, value) in strings {
-            let segments: Vec<&str> = key_path.split('.').filter(|s| !s.is_empty() && !s.chars().all(|c| c.is_ascii_digit())).collect();
-            let shell_output = terminal && segments.iter().any(|s| matches!(s.to_ascii_lowercase().as_str(), "output" | "stdout" | "path"));
-            let explicit_key = segments.iter().any(|s| strong_tool_artifact_key(s)) || (producer && segments.iter().any(|s| producer_tool_artifact_key(s)));
+            let segments: Vec<&str> = key_path
+                .split('.')
+                .filter(|s| !s.is_empty() && !s.chars().all(|c| c.is_ascii_digit()))
+                .collect();
+            let shell_output = terminal
+                && segments.iter().any(|s| {
+                    matches!(
+                        s.to_ascii_lowercase().as_str(),
+                        "output" | "stdout" | "path"
+                    )
+                });
+            let explicit_key = segments.iter().any(|s| strong_tool_artifact_key(s))
+                || (producer && segments.iter().any(|s| producer_tool_artifact_key(s)));
             if !shell_output && !explicit_key {
                 continue;
             }
             if shell_output {
                 let single = normalize_value(&value);
-                let last = segments.last().map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+                let last = segments
+                    .last()
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
                 if last == "path" && is_artifact_file_path(&single) {
                     push(single, false);
                 } else if !value.is_empty() {
@@ -937,8 +1047,13 @@ fn normalize_ts(v: Option<f64>) -> Option<f64> {
 }
 
 fn message_ts(msg: &Value, chat: &Chat) -> f64 {
-    let raw = msg.get("timestamp").and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok())));
-    normalize_ts(raw).or_else(|| normalize_ts(Some(chat.last_active))).unwrap_or(0.0)
+    let raw = msg.get("timestamp").and_then(|v| {
+        v.as_f64()
+            .or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()))
+    });
+    normalize_ts(raw)
+        .or_else(|| normalize_ts(Some(chat.last_active)))
+        .unwrap_or(0.0)
 }
 
 /// Collect every artifact of one chat from its transcript rows (official `collectArtifactsForSession`).
@@ -1015,8 +1130,16 @@ fn parse_sessions(v: &Value) -> Vec<Chat> {
                     p
                 }
             };
-            let last_active = s["last_active"].as_f64().or_else(|| s["started_at"].as_f64()).unwrap_or(0.0);
-            Some(Chat { id, title, profile, last_active })
+            let last_active = s["last_active"]
+                .as_f64()
+                .or_else(|| s["started_at"].as_f64())
+                .unwrap_or(0.0);
+            Some(Chat {
+                id,
+                title,
+                profile,
+                last_active,
+            })
         })
         .collect()
 }
@@ -1029,7 +1152,10 @@ fn parse_messages(v: &Value) -> (Vec<Value>, usize, bool) {
         .or_else(|| v["data"].as_array())
         .cloned()
         .unwrap_or_default();
-    let limit = v["pagination"]["limit"].as_u64().map(|n| n as usize).unwrap_or(PAGE);
+    let limit = v["pagination"]["limit"]
+        .as_u64()
+        .map(|n| n as usize)
+        .unwrap_or(PAGE);
     let has_more = v["pagination"]["has_more"].as_bool();
     (rows, limit, has_more == Some(true))
 }
@@ -1077,41 +1203,80 @@ fn fmt_time(ts: f64) -> String {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     let (y, m, d) = civil_from_days(days);
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02} UTC", rem / 3600, (rem % 3600) / 60)
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02} UTC",
+        rem / 3600,
+        (rem % 3600) / 60
+    )
 }
 
 fn lib_tab(ui: &mut egui::Ui, label: &str, active: bool, wide: bool) -> egui::Response {
     let text = RichText::new(label).size(if wide { 15.0 } else { 17.0 });
     let text = if active {
-        text.color(if wide { D_HEAD } else { Color32::WHITE }).strong()
+        text.color(if wide { D_HEAD } else { Color32::WHITE })
+            .strong()
     } else {
         text.color(if wide { D_SUB } else { MUTED })
     };
     let b = egui::Button::new(text)
-        .fill(if active { if wide { D_ACTIVE } else { BUBBLE } } else { Color32::TRANSPARENT })
+        .fill(if active {
+            if wide {
+                D_ACTIVE
+            } else {
+                BUBBLE
+            }
+        } else {
+            Color32::TRANSPARENT
+        })
         .stroke(if active {
-            Stroke::new(1.0, if wide { D_PRIMARY } else { ACCENT.gamma_multiply(0.6) })
+            Stroke::new(
+                1.0,
+                if wide {
+                    D_PRIMARY
+                } else {
+                    ACCENT.gamma_multiply(0.6)
+                },
+            )
         } else {
             Stroke::NONE
         })
         .corner_radius(10)
-        .min_size(egui::vec2(if wide { 110.0 } else { 0.0 }, if wide { 34.0 } else { 44.0 }));
+        .min_size(egui::vec2(
+            if wide { 110.0 } else { 0.0 },
+            if wide { 34.0 } else { 44.0 },
+        ));
     ui.add(b)
 }
 
 fn lib_btn(ui: &mut egui::Ui, label: &str, wide: bool) -> egui::Response {
     ui.add(
-        egui::Button::new(RichText::new(label).size(if wide { 14.0 } else { 17.0 }))
-            .min_size(egui::vec2(if wide { 0.0 } else { 76.0 }, if wide { 28.0 } else { 44.0 })),
+        egui::Button::new(RichText::new(label).size(if wide { 14.0 } else { 17.0 })).min_size(
+            egui::vec2(
+                if wide { 0.0 } else { 76.0 },
+                if wide { 28.0 } else { 44.0 },
+            ),
+        ),
     )
 }
 
 fn lib_chip(ui: &mut egui::Ui, label: &str, active: bool, wide: bool) -> egui::Response {
     let text = RichText::new(label).size(if wide { 13.0 } else { 15.0 });
-    let text = if active { text.color(Color32::WHITE) } else { text.color(if wide { D_SUB } else { MUTED }) };
+    let text = if active {
+        text.color(Color32::WHITE)
+    } else {
+        text.color(if wide { D_SUB } else { MUTED })
+    };
     let b = egui::Button::new(text)
-        .fill(if active { ACCENT.gamma_multiply(0.35) } else { Color32::TRANSPARENT })
-        .stroke(if active { Stroke::new(1.0, ACCENT) } else { Stroke::new(1.0, Color32::from_gray(60)) })
+        .fill(if active {
+            ACCENT.gamma_multiply(0.35)
+        } else {
+            Color32::TRANSPARENT
+        })
+        .stroke(if active {
+            Stroke::new(1.0, ACCENT)
+        } else {
+            Stroke::new(1.0, Color32::from_gray(60))
+        })
         .corner_radius(16)
         .min_size(egui::vec2(0.0, if wide { 26.0 } else { 44.0 }));
     ui.add(b)
@@ -1121,19 +1286,46 @@ fn lib_chip(ui: &mut egui::Ui, label: &str, active: bool, wide: bool) -> egui::R
 fn lib_item_row(ui: &mut egui::Ui, it: &Item, wide: bool, now: f64) -> egui::Response {
     let h = if wide { 52.0 } else { 68.0 };
     let (r, p) = ui.allocate_painter(egui::vec2(ui.available_width(), h), Sense::click());
-    let (fg, sub, fill) = if wide { (D_FG, D_SUB, D_CARD) } else { (Color32::WHITE, MUTED, CARD) };
+    let (fg, sub, fill) = if wide {
+        (D_FG, D_SUB, D_CARD)
+    } else {
+        (Color32::WHITE, MUTED, CARD)
+    };
     if r.is_pointer_button_down_on() || r.hovered() {
-        p.rect_filled(r.rect, 10.0, if wide { D_ACTIVE } else { Color32::from_gray(24) });
+        p.rect_filled(
+            r.rect,
+            10.0,
+            if wide {
+                D_ACTIVE
+            } else {
+                Color32::from_gray(24)
+            },
+        );
     }
     let tag = it.kind.tag();
     let tag_col = match it.kind {
-        Kind::Image => if wide { D_PRIMARY } else { ACCENT },
+        Kind::Image => {
+            if wide {
+                D_PRIMARY
+            } else {
+                ACCENT
+            }
+        }
         Kind::File => Color32::from_rgb(90, 150, 190),
         Kind::Link => Color32::from_rgb(120, 170, 120),
     };
-    let tag_rect = egui::Rect::from_min_size(egui::pos2(r.rect.left() + 8.0, r.rect.center().y - 11.0), egui::vec2(48.0, 22.0));
+    let tag_rect = egui::Rect::from_min_size(
+        egui::pos2(r.rect.left() + 8.0, r.rect.center().y - 11.0),
+        egui::vec2(48.0, 22.0),
+    );
     p.rect_filled(tag_rect, 6.0, fill);
-    p.text(tag_rect.center(), Align2::CENTER_CENTER, tag, FontId::new(11.0, FontFamily::Proportional), tag_col);
+    p.text(
+        tag_rect.center(),
+        Align2::CENTER_CENTER,
+        tag,
+        FontId::new(11.0, FontFamily::Proportional),
+        tag_col,
+    );
     let x = r.rect.left() + 66.0;
     let right_w = 72.0;
     let width = (r.rect.right() - x - right_w).max(40.0);
@@ -1146,14 +1338,35 @@ fn lib_item_row(ui: &mut egui::Ui, it: &Item, wide: bool, now: f64) -> egui::Res
     };
     if wide {
         one(&it.label, FontId::new(15.0, bold()), fg, r.rect.top() + 6.0);
-        one(&it.value, FontId::new(12.0, FontFamily::Proportional), sub, r.rect.top() + 27.0);
+        one(
+            &it.value,
+            FontId::new(12.0, FontFamily::Proportional),
+            sub,
+            r.rect.top() + 27.0,
+        );
     } else {
-        one(&it.label, FontId::new(18.0, bold()), fg, r.rect.top() + 10.0);
-        one(&it.value, FontId::new(14.0, FontFamily::Proportional), sub, r.rect.top() + 36.0);
+        one(
+            &it.label,
+            FontId::new(18.0, bold()),
+            fg,
+            r.rect.top() + 10.0,
+        );
+        one(
+            &it.value,
+            FontId::new(14.0, FontFamily::Proportional),
+            sub,
+            r.rect.top() + 36.0,
+        );
     }
     let ago = fmt_ago(it.ts, now);
     if !ago.is_empty() {
-        p.text(egui::pos2(r.rect.right() - 8.0, r.rect.center().y), Align2::RIGHT_CENTER, ago, FontId::new(12.0, FontFamily::Proportional), sub);
+        p.text(
+            egui::pos2(r.rect.right() - 8.0, r.rect.center().y),
+            Align2::RIGHT_CENTER,
+            ago,
+            FontId::new(12.0, FontFamily::Proportional),
+            sub,
+        );
     }
     r
 }
@@ -1173,17 +1386,23 @@ fn file_path_of(value: &str) -> String {
 /// `resolveMediaDisplaySrc`: data URLs stay; http(s) goes through the gateway proxy (works when
 /// the client cannot reach the CDN); local paths through the authenticated fs bridge.
 fn decode_data_url(url: &str) -> Result<Vec<u8>, String> {
-    let (head, b64) = url.split_once(',').ok_or_else(|| "not a data URL".to_string())?;
+    let (head, b64) = url
+        .split_once(',')
+        .ok_or_else(|| "not a data URL".to_string())?;
     if !head.contains(";base64") {
         return Err("data URL is not base64".into());
     }
     use base64::Engine as _;
     base64::engine::general_purpose::STANDARD
-        .decode(b64.trim().split_whitespace().collect::<String>())
+        .decode(b64.split_whitespace().collect::<String>())
         .map_err(|e| format!("base64: {e}"))
 }
 
-fn make_texture(ctx: &egui::Context, bytes: &[u8], name: &str) -> Result<egui::TextureHandle, String> {
+fn make_texture(
+    ctx: &egui::Context,
+    bytes: &[u8],
+    name: &str,
+) -> Result<egui::TextureHandle, String> {
     let img = image::load_from_memory(bytes).map_err(|e| format!("image: {e}"))?;
     let rgba = img.to_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
@@ -1224,15 +1443,28 @@ fn open_external(url: &str) -> bool {
 fn share_text(text: &str) -> bool {
     use jni::objects::{JObject, JValue};
     let ctx = ndk_context::android_context();
-    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else { return false };
-    let Ok(mut env) = vm.attach_current_thread() else { return false };
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }) else {
+        return false;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return false;
+    };
     let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
     let run = (|| -> jni::errors::Result<()> {
         let intent_cls = env.find_class("android/content/Intent")?;
         let action = env.new_string("android.intent.action.SEND")?;
-        let intent = env.new_object(&intent_cls, "(Ljava/lang/String;)V", &[JValue::Object(&action)])?;
+        let intent = env.new_object(
+            &intent_cls,
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&action)],
+        )?;
         let typ = env.new_string("text/plain")?;
-        env.call_method(&intent, "setType", "(Ljava/lang/String;)Landroid/content/Intent;", &[JValue::Object(&typ)])?;
+        env.call_method(
+            &intent,
+            "setType",
+            "(Ljava/lang/String;)Landroid/content/Intent;",
+            &[JValue::Object(&typ)],
+        )?;
         let key = env.new_string("android.intent.extra.TEXT")?;
         let val = env.new_string(text)?;
         env.call_method(
@@ -1249,7 +1481,12 @@ fn share_text(text: &str) -> bool {
             &[JValue::Object(&intent), JValue::Object(&title)],
         )?;
         let chooser_obj = chooser.l()?;
-        env.call_method(&activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&chooser_obj)])?;
+        env.call_method(
+            &activity,
+            "startActivity",
+            "(Landroid/content/Intent;)V",
+            &[JValue::Object(&chooser_obj)],
+        )?;
         Ok(())
     })();
     run.is_ok()
@@ -1273,7 +1510,11 @@ fn downloads_dir() -> std::path::PathBuf {
 
 #[cfg(not(target_os = "android"))]
 fn save_name(label: &str) -> String {
-    let cleaned: String = label.chars().filter(|c| !c.is_control() && *c != '/' && *c != '\\').take(120).collect();
+    let cleaned: String = label
+        .chars()
+        .filter(|c| !c.is_control() && *c != '/' && *c != '\\')
+        .take(120)
+        .collect();
     if cleaned.trim().is_empty() {
         "artifact".to_string()
     } else {
@@ -1287,8 +1528,16 @@ fn unique_path(path: &std::path::Path) -> std::path::PathBuf {
     if !path.exists() {
         return path.to_path_buf();
     }
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("artifact").to_string();
-    let ext = path.extension().and_then(|e| e.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("artifact")
+        .to_string();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
     let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
     for n in 1..1000 {
         let cand = dir.join(format!("{stem}-{n}{ext}"));
@@ -1304,7 +1553,11 @@ fn unique_path(path: &std::path::Path) -> std::path::PathBuf {
 impl HermesApp {
     /// Called each time the user navigates to this screen: index once, keep results on revisit.
     pub(crate) fn library_open(&mut self) {
-        if self.library.items.is_empty() && !self.library.loading && self.library.list_rx.is_none() && self.library.chats_total == 0 {
+        if self.library.items.is_empty()
+            && !self.library.loading
+            && self.library.list_rx.is_none()
+            && self.library.chats_total == 0
+        {
             self.lib_refresh();
         }
     }
@@ -1428,8 +1681,13 @@ impl HermesApp {
                     Ok(_) if action.as_deref() == Some("delete") => {
                         if let Some(it) = self.library.pv.item.clone() {
                             let id = artifact_identity(&it.value);
-                            self.library.seen.remove(&format!("{}:{}", it.session_id, id));
-                            self.library.items.retain(|x| !(x.session_id == it.session_id && artifact_identity(&x.value) == id));
+                            self.library
+                                .seen
+                                .remove(&format!("{}:{}", it.session_id, id));
+                            self.library.items.retain(|x| {
+                                !(x.session_id == it.session_id
+                                    && artifact_identity(&x.value) == id)
+                            });
                             self.library.note = format!("Deleted {}", it.label);
                         }
                         self.library.pv = Preview::default();
@@ -1491,7 +1749,9 @@ impl HermesApp {
             }
         }
         // `order=oldest` pages carry no has_more on the webapp; a full page means there may be more.
-        let more = !rows.is_empty() && rows.len() >= limit && (has_more || v["pagination"]["has_more"].is_null());
+        let more = !rows.is_empty()
+            && rows.len() >= limit
+            && (has_more || v["pagination"]["has_more"].is_null());
         if more && self.library.pages + 1 < MAX_PAGES {
             self.library.offset += rows.len();
             self.library.pages += 1;
@@ -1506,15 +1766,24 @@ impl HermesApp {
     fn lib_apply_preview(&mut self, v: &Value) {
         match self.library.pv.mode {
             PvMode::Image => {
-                let url = v["dataUrl"].as_str().or_else(|| v["data_url"].as_str()).or_else(|| v.as_str());
+                let url = v["dataUrl"]
+                    .as_str()
+                    .or_else(|| v["data_url"].as_str())
+                    .or_else(|| v.as_str());
                 match url {
-                    Some(u) if !u.is_empty() => match decode_data_url(u).and_then(|b| make_texture(&self.ctx, &b, "lib-preview")) {
+                    Some(u) if !u.is_empty() => match decode_data_url(u)
+                        .and_then(|b| make_texture(&self.ctx, &b, "lib-preview"))
+                    {
                         Ok(t) => self.library.pv.tex = Some(t),
                         Err(e) => self.library.pv.err = e,
                     },
                     _ => {
                         let detail = text_of(&v["detail"]);
-                        self.library.pv.err = if detail.is_empty() { "no image data in the reply".into() } else { detail };
+                        self.library.pv.err = if detail.is_empty() {
+                            "no image data in the reply".into()
+                        } else {
+                            detail
+                        };
                     }
                 }
             }
@@ -1527,7 +1796,11 @@ impl HermesApp {
                     self.library.pv.truncated = v["truncated"].as_bool().unwrap_or(false);
                     if self.library.pv.text.is_none() {
                         let detail = text_of(&v["detail"]);
-                        self.library.pv.err = if detail.is_empty() { "no text in the reply".into() } else { detail };
+                        self.library.pv.err = if detail.is_empty() {
+                            "no text in the reply".into()
+                        } else {
+                            detail
+                        };
                     }
                 }
             }
@@ -1536,15 +1809,20 @@ impl HermesApp {
     }
 
     fn lib_open_preview(&mut self, idx: usize) {
-        let Some(item) = self.library.items.get(idx).cloned() else { return };
-        let mut pv = Preview::default();
-        pv.item = Some(item.clone());
-        pv.mode = match item.kind {
+        let Some(item) = self.library.items.get(idx).cloned() else {
+            return;
+        };
+        let mode = match item.kind {
             Kind::Image => PvMode::Image,
             Kind::File => PvMode::Text,
             Kind::Link => PvMode::Link,
         };
-        pv.loading = true;
+        let mut pv = Preview {
+            item: Some(item.clone()),
+            mode,
+            loading: true,
+            ..Default::default()
+        };
         self.library.note.clear();
         let rx = match pv.mode {
             PvMode::Image if item.value.starts_with("data:image/") => {
@@ -1552,8 +1830,14 @@ impl HermesApp {
                 pv.loading = false;
                 None
             }
-            PvMode::Image if item.value.starts_with("http://") || item.value.starts_with("https://") => {
-                let rx = self.rest("GET", format!("/api/media/proxy?url={}", enc(&item.value)), None);
+            PvMode::Image
+                if item.value.starts_with("http://") || item.value.starts_with("https://") =>
+            {
+                let rx = self.rest(
+                    "GET",
+                    format!("/api/media/proxy?url={}", enc(&item.value)),
+                    None,
+                );
                 Some(rx)
             }
             PvMode::Image => {
@@ -1589,7 +1873,10 @@ impl HermesApp {
     }
 
     fn lib_open_target(&self, item: &Item) -> String {
-        if item.value.starts_with("http://") || item.value.starts_with("https://") || item.value.starts_with("data:") {
+        if item.value.starts_with("http://")
+            || item.value.starts_with("https://")
+            || item.value.starts_with("data:")
+        {
             item.value.clone()
         } else if cfg!(target_os = "android") {
             // The file lives on the gateway machine; the browser can fetch it with the token
@@ -1620,7 +1907,11 @@ impl HermesApp {
             return;
         }
         let body = json!({"path": file_path_of(&item.value), "recursive": false});
-        let (base, token, ctx) = (self.settings.base_url.clone(), self.settings.token.trim().to_string(), self.ctx.clone());
+        let (base, token, ctx) = (
+            self.settings.base_url.clone(),
+            self.settings.token.trim().to_string(),
+            self.ctx.clone(),
+        );
         let (tx, rx) = channel::<Result<Value, String>>();
         std::thread::spawn(move || {
             let _ = tx.send(rest_delete(&base, &token, "/api/files", &body));
@@ -1634,7 +1925,11 @@ impl HermesApp {
     #[cfg(not(target_os = "android"))]
     fn lib_save(&mut self, item: &Item) {
         let item = item.clone();
-        let (base, token, ctx) = (self.settings.base_url.clone(), self.settings.token.trim().to_string(), self.ctx.clone());
+        let (base, token, ctx) = (
+            self.settings.base_url.clone(),
+            self.settings.token.trim().to_string(),
+            self.ctx.clone(),
+        );
         let (tx, rx) = channel::<Result<String, String>>();
         std::thread::spawn(move || {
             let r = (|| -> Result<String, String> {
@@ -1652,9 +1947,11 @@ impl HermesApp {
                     get_bytes(&base, &token, &path)?
                 };
                 let dir = downloads_dir();
-                std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+                std::fs::create_dir_all(&dir)
+                    .map_err(|e| format!("create {}: {e}", dir.display()))?;
                 let path = unique_path(&dir.join(save_name(&item.label)));
-                std::fs::write(&path, &bytes).map_err(|e| format!("write {}: {e}", path.display()))?;
+                std::fs::write(&path, &bytes)
+                    .map_err(|e| format!("write {}: {e}", path.display()))?;
                 Ok(format!("Saved to {}", path.display()))
             })();
             let _ = tx.send(r);
@@ -1668,7 +1965,10 @@ impl HermesApp {
     fn lib_save(&mut self, item: &Item) {
         // The phone cannot write the user's Downloads folder: hand the authenticated gateway
         // download URL to the system browser, which downloads it.
-        let target = if item.value.starts_with("http://") || item.value.starts_with("https://") || item.value.starts_with("data:") {
+        let target = if item.value.starts_with("http://")
+            || item.value.starts_with("https://")
+            || item.value.starts_with("data:")
+        {
             item.value.clone()
         } else {
             format!(
@@ -1690,7 +1990,9 @@ impl HermesApp {
         let loading = self.library.loading;
         let mut refresh = false;
         ui.horizontal(|ui| {
-            if lib_btn(ui, if loading { "Refreshing…" } else { "Refresh" }, wide).clicked() && !loading {
+            if lib_btn(ui, if loading { "Refreshing…" } else { "Refresh" }, wide).clicked()
+                && !loading
+            {
                 refresh = true;
             }
             if loading {
@@ -1701,14 +2003,22 @@ impl HermesApp {
                 } else {
                     format!("Indexing recent session artifacts — {done} of {total} chats")
                 };
-                ui.label(RichText::new(msg).color(MUTED).size(if wide { 14.0 } else { 15.0 }));
+                ui.label(
+                    RichText::new(msg)
+                        .color(MUTED)
+                        .size(if wide { 14.0 } else { 15.0 }),
+                );
             }
         });
         if refresh {
             self.lib_refresh();
             return;
         }
-        ui.add(egui::TextEdit::singleline(&mut self.library.query).hint_text("Search artifacts...").desired_width(f32::INFINITY));
+        ui.add(
+            egui::TextEdit::singleline(&mut self.library.query)
+                .hint_text("Search artifacts...")
+                .desired_width(f32::INFINITY),
+        );
 
         let (mut all_n, mut img_n, mut file_n, mut link_n) = (0, 0, 0, 0);
         for it in &self.library.items {
@@ -1724,22 +2034,54 @@ impl HermesApp {
             if lib_chip(ui, &format!("All ({all_n})"), filter == Filter::All, wide).clicked() {
                 filter = Filter::All;
             }
-            if lib_chip(ui, &format!("Images ({img_n})"), filter == Filter::Image, wide).clicked() {
+            if lib_chip(
+                ui,
+                &format!("Images ({img_n})"),
+                filter == Filter::Image,
+                wide,
+            )
+            .clicked()
+            {
                 filter = Filter::Image;
             }
-            if lib_chip(ui, &format!("Files ({file_n})"), filter == Filter::File, wide).clicked() {
+            if lib_chip(
+                ui,
+                &format!("Files ({file_n})"),
+                filter == Filter::File,
+                wide,
+            )
+            .clicked()
+            {
                 filter = Filter::File;
             }
-            if lib_chip(ui, &format!("Links ({link_n})"), filter == Filter::Link, wide).clicked() {
+            if lib_chip(
+                ui,
+                &format!("Links ({link_n})"),
+                filter == Filter::Link,
+                wide,
+            )
+            .clicked()
+            {
                 filter = Filter::Link;
             }
         });
         self.library.filter = filter;
 
         let sub = if wide { D_SUB } else { MUTED };
-        ui.label(RichText::new(format!("{all_n} items")).color(sub).size(13.0));
+        ui.label(
+            RichText::new(format!("{all_n} items"))
+                .color(sub)
+                .size(13.0),
+        );
         if self.library.failures > 0 {
-            ui.label(RichText::new(format!("Skipped {} chats that could not be read.", self.library.failures)).color(sub).size(13.0));
+            ui.label(
+                RichText::new(format!(
+                    "Skipped {} chats that could not be read.",
+                    self.library.failures
+                ))
+                .color(sub)
+                .size(13.0),
+            );
         }
         if !self.library.note.is_empty() {
             ui.label(RichText::new(&self.library.note).color(sub).size(14.0));
@@ -1756,18 +2098,39 @@ impl HermesApp {
         let q = self.library.query.trim().to_lowercase();
         if self.library.items.is_empty() {
             if loading {
-                ui.add(egui::Label::new(RichText::new("Loading the library…").color(sub).size(15.0)));
+                ui.add(egui::Label::new(
+                    RichText::new("Loading the library…").color(sub).size(15.0),
+                ));
             } else if !q.is_empty() {
-                ui.label(RichText::new("No matches").font(FontId::new(20.0, bold())).color(if wide { D_HEAD } else { Color32::WHITE }));
-                ui.label(RichText::new(format!("Nothing here matches “{q}”.")).color(sub).size(15.0));
+                ui.label(
+                    RichText::new("No matches")
+                        .font(FontId::new(20.0, bold()))
+                        .color(if wide { D_HEAD } else { Color32::WHITE }),
+                );
+                ui.label(
+                    RichText::new(format!("Nothing here matches “{q}”."))
+                        .color(sub)
+                        .size(15.0),
+                );
                 if lib_btn(ui, "Clear search", wide).clicked() {
                     self.library.query.clear();
                 }
             } else {
-                ui.label(RichText::new("No artifacts found").font(FontId::new(20.0, bold())).color(if wide { D_HEAD } else { Color32::WHITE }));
+                ui.label(
+                    RichText::new("No artifacts found")
+                        .font(FontId::new(20.0, bold()))
+                        .color(if wide { D_HEAD } else { Color32::WHITE }),
+                );
                 ui.label(RichText::new("Generated images and file outputs will appear here as sessions produce them.").color(sub).size(15.0));
                 if self.library.chats_total > 0 {
-                    ui.label(RichText::new(format!("Checked {} recent chats.", self.library.chats_total)).color(sub).size(13.0));
+                    ui.label(
+                        RichText::new(format!(
+                            "Checked {} recent chats.",
+                            self.library.chats_total
+                        ))
+                        .color(sub)
+                        .size(13.0),
+                    );
                 }
             }
             return;
@@ -1795,10 +2158,14 @@ impl HermesApp {
         });
         let total_n = idx.len();
 
-        let mut groups: Vec<(String, Vec<(String, String, Vec<usize>)>)> = Vec::new();
+        let mut groups: Vec<ChatGroup> = Vec::new();
         for i in idx {
             let it = &self.library.items[i];
-            let profile = if it.profile.is_empty() { "default".to_string() } else { it.profile.clone() };
+            let profile = if it.profile.is_empty() {
+                "default".to_string()
+            } else {
+                it.profile.clone()
+            };
             let g = match groups.iter_mut().find(|(name, _)| *name == profile) {
                 Some(g) => g,
                 None => {
@@ -1808,13 +2175,23 @@ impl HermesApp {
             };
             match g.1.iter_mut().find(|(sid, _, _)| *sid == it.session_id) {
                 Some(c) => c.2.push(i),
-                None => g.1.push((it.session_id.clone(), it.session_title.clone(), vec![i])),
+                None => {
+                    g.1.push((it.session_id.clone(), it.session_title.clone(), vec![i]))
+                }
             }
         }
 
         if total_n == 0 {
-            ui.label(RichText::new("No matches").font(FontId::new(20.0, bold())).color(if wide { D_HEAD } else { Color32::WHITE }));
-            ui.label(RichText::new(format!("Nothing here matches “{q}”.")).color(sub).size(15.0));
+            ui.label(
+                RichText::new("No matches")
+                    .font(FontId::new(20.0, bold()))
+                    .color(if wide { D_HEAD } else { Color32::WHITE }),
+            );
+            ui.label(
+                RichText::new(format!("Nothing here matches “{q}”."))
+                    .color(sub)
+                    .size(15.0),
+            );
             if lib_btn(ui, "Clear search", wide).clicked() {
                 self.library.query.clear();
             }
@@ -1823,37 +2200,50 @@ impl HermesApp {
 
         let now = unix_now();
         let mut open: Option<usize> = None;
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for (profile, chats) in &groups {
-                let agent_n: usize = chats.iter().map(|(_, _, v)| v.len()).sum();
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(format!("{profile} · {agent_n} items · {} chats", chats.len()))
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                for (profile, chats) in &groups {
+                    let agent_n: usize = chats.iter().map(|(_, _, v)| v.len()).sum();
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "{profile} · {agent_n} items · {} chats",
+                            chats.len()
+                        ))
                         .font(FontId::new(if wide { 15.0 } else { 17.0 }, bold()))
                         .color(if wide { D_HEAD } else { Color32::WHITE }),
-                );
-                for (_, title, rows) in chats {
-                    let newest = rows.iter().filter_map(|&i| Some(self.library.items[i].ts)).fold(0.0f64, f64::max);
-                    let ago = fmt_ago(newest, now);
-                    ui.horizontal(|ui| {
-                        let tw = (ui.available_width() - 110.0).max(60.0);
-                        let mut job = egui::text::LayoutJob::simple(title.clone(), FontId::new(if wide { 14.0 } else { 16.0 }, bold()), sub, tw);
-                        job.wrap.max_rows = 1;
-                        job.wrap.break_anywhere = true;
-                        ui.add(egui::Label::new(job));
-                        if !ago.is_empty() {
-                            ui.label(RichText::new(ago).color(sub).size(12.0));
-                        }
-                    });
-                    for &i in rows {
-                        let it = &self.library.items[i];
-                        if lib_item_row(ui, it, wide, now).clicked() {
-                            open = Some(i);
+                    );
+                    for (_, title, rows) in chats {
+                        let newest = rows
+                            .iter()
+                            .map(|&i| self.library.items[i].ts)
+                            .fold(0.0f64, f64::max);
+                        let ago = fmt_ago(newest, now);
+                        ui.horizontal(|ui| {
+                            let tw = (ui.available_width() - 110.0).max(60.0);
+                            let mut job = egui::text::LayoutJob::simple(
+                                title.clone(),
+                                FontId::new(if wide { 14.0 } else { 16.0 }, bold()),
+                                sub,
+                                tw,
+                            );
+                            job.wrap.max_rows = 1;
+                            job.wrap.break_anywhere = true;
+                            ui.add(egui::Label::new(job));
+                            if !ago.is_empty() {
+                                ui.label(RichText::new(ago).color(sub).size(12.0));
+                            }
+                        });
+                        for &i in rows {
+                            let it = &self.library.items[i];
+                            if lib_item_row(ui, it, wide, now).clicked() {
+                                open = Some(i);
+                            }
                         }
                     }
                 }
-            }
-        });
+            });
         if let Some(i) = open {
             self.lib_open_preview(i);
         }
@@ -1861,7 +2251,9 @@ impl HermesApp {
 
     fn lib_preview_ui(&mut self, ui: &mut egui::Ui) {
         let wide = self.wide;
-        let Some(item) = self.library.pv.item.clone() else { return };
+        let Some(item) = self.library.pv.item.clone() else {
+            return;
+        };
         let sub = if wide { D_SUB } else { MUTED };
         let mut close = false;
         let mut act: Option<&'static str> = None;
@@ -1875,21 +2267,48 @@ impl HermesApp {
                     .color(if wide { D_HEAD } else { Color32::WHITE }),
             );
         });
-        let profile = if item.profile.is_empty() { "default" } else { &item.profile };
-        ui.label(RichText::new(format!("Chat: {} · Agent: {profile}", item.session_title)).color(sub).size(if wide { 13.0 } else { 14.0 }));
+        let profile = if item.profile.is_empty() {
+            "default"
+        } else {
+            &item.profile
+        };
+        ui.label(
+            RichText::new(format!("Chat: {} · Agent: {profile}", item.session_title))
+                .color(sub)
+                .size(if wide { 13.0 } else { 14.0 }),
+        );
         if item.ts > 0.0 {
-            ui.label(RichText::new(format!("Created: {}", fmt_time(item.ts))).color(sub).size(if wide { 13.0 } else { 14.0 }));
+            ui.label(
+                RichText::new(format!("Created: {}", fmt_time(item.ts)))
+                    .color(sub)
+                    .size(if wide { 13.0 } else { 14.0 }),
+            );
         }
         ui.add(
-            egui::Label::new(RichText::new(&item.value).monospace().color(sub).size(if wide { 12.0 } else { 14.0 }))
-                .wrap()
-                .selectable(true),
+            egui::Label::new(
+                RichText::new(&item.value)
+                    .monospace()
+                    .color(sub)
+                    .size(if wide { 12.0 } else { 14.0 }),
+            )
+            .wrap()
+            .selectable(true),
         );
         ui.horizontal_wrapped(|ui| {
             if !item.value.starts_with("data:") && lib_btn(ui, "Open", wide).clicked() {
                 act = Some("open");
             }
-            if lib_btn(ui, if item.kind == Kind::Link { "Copy URL" } else { "Copy path" }, wide).clicked() {
+            if lib_btn(
+                ui,
+                if item.kind == Kind::Link {
+                    "Copy URL"
+                } else {
+                    "Copy path"
+                },
+                wide,
+            )
+            .clicked()
+            {
                 act = Some("copy");
             }
             if !item.value.starts_with("data:") && lib_btn(ui, "Save", wide).clicked() {
@@ -1899,7 +2318,11 @@ impl HermesApp {
                 act = Some("share");
             }
             if item.kind == Kind::File {
-                let label = if self.library.pv.confirm_delete { "Confirm delete" } else { "Delete" };
+                let label = if self.library.pv.confirm_delete {
+                    "Confirm delete"
+                } else {
+                    "Delete"
+                };
                 if lib_btn(ui, label, wide).clicked() {
                     act = Some("delete");
                 }
@@ -1924,7 +2347,11 @@ impl HermesApp {
             Some("open") => self.lib_open(&item),
             Some("copy") => {
                 self.ctx.copy_text(item.value.clone());
-                self.library.note = if item.kind == Kind::Link { "Copied URL.".into() } else { "Copied path.".into() };
+                self.library.note = if item.kind == Kind::Link {
+                    "Copied URL.".into()
+                } else {
+                    "Copied path.".into()
+                };
             }
             Some("save") => self.lib_save(&item),
             Some("share") => {
@@ -1955,7 +2382,11 @@ impl HermesApp {
                         ui.label(RichText::new("Loading preview…").color(sub).size(15.0));
                     });
                 } else if !self.library.pv.err.is_empty() {
-                    ui.label(RichText::new(format!("Image unavailable: {}", self.library.pv.err)).color(RED).size(15.0));
+                    ui.label(
+                        RichText::new(format!("Image unavailable: {}", self.library.pv.err))
+                            .color(RED)
+                            .size(15.0),
+                    );
                 } else if let Some(tex) = self.library.pv.tex.clone() {
                     ui.horizontal_wrapped(|ui| {
                         if lib_btn(ui, "−", wide).clicked() {
@@ -1967,16 +2398,25 @@ impl HermesApp {
                         if lib_btn(ui, "Fit", wide).clicked() {
                             self.library.pv.zoom = 1.0;
                         }
-                        ui.label(RichText::new(format!("{:.0}%", self.library.pv.zoom * 100.0)).color(sub).size(13.0));
+                        ui.label(
+                            RichText::new(format!("{:.0}%", self.library.pv.zoom * 100.0))
+                                .color(sub)
+                                .size(13.0),
+                        );
                     });
                     let zoom = self.library.pv.zoom;
                     egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
                         let avail = ui.available_size();
                         let sz = tex.resolution_vec2();
-                        let fit = (avail.x / sz.x.max(1.0)).min(avail.y / sz.y.max(1.0)).min(1.0);
+                        let fit = (avail.x / sz.x.max(1.0))
+                            .min(avail.y / sz.y.max(1.0))
+                            .min(1.0);
                         let scale = (fit * zoom).max(0.05);
                         let draw = egui::vec2((sz.x * scale).max(1.0), (sz.y * scale).max(1.0));
-                        ui.add(egui::Image::new(egui::load::SizedTexture::new(tex.id(), draw)).fit_to_exact_size(draw));
+                        ui.add(
+                            egui::Image::new(egui::load::SizedTexture::new(tex.id(), draw))
+                                .fit_to_exact_size(draw),
+                        );
                     });
                 } else {
                     ui.label(RichText::new("No image data.").color(sub).size(15.0));
@@ -1989,25 +2429,49 @@ impl HermesApp {
                         ui.label(RichText::new("Loading preview…").color(sub).size(15.0));
                     });
                 } else if self.library.pv.err.is_empty() && self.library.pv.binary {
-                    ui.label(RichText::new("Binary file — no text preview. Use Open or Save.").color(sub).size(15.0));
+                    ui.label(
+                        RichText::new("Binary file — no text preview. Use Open or Save.")
+                            .color(sub)
+                            .size(15.0),
+                    );
                 } else if !self.library.pv.err.is_empty() && self.library.pv.text.is_none() {
-                    ui.label(RichText::new(format!("Failed: {}", self.library.pv.err)).color(RED).size(15.0));
+                    ui.label(
+                        RichText::new(format!("Failed: {}", self.library.pv.err))
+                            .color(RED)
+                            .size(15.0),
+                    );
                 } else if let Some(text) = self.library.pv.text.clone() {
                     if is_html_path(&item.value) {
-                        ui.label(RichText::new("HTML source. Open it to see the rendered page.").color(sub).size(13.0));
+                        ui.label(
+                            RichText::new("HTML source. Open it to see the rendered page.")
+                                .color(sub)
+                                .size(13.0),
+                        );
                     }
                     if self.library.pv.truncated {
-                        ui.label(RichText::new("Preview truncated by the gateway; the file is larger.").color(sub).size(13.0));
+                        ui.label(
+                            RichText::new("Preview truncated by the gateway; the file is larger.")
+                                .color(sub)
+                                .size(13.0),
+                        );
                     }
                     egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(text).monospace().size(13.0)).wrap().selectable(true));
+                        ui.add(
+                            egui::Label::new(RichText::new(text).monospace().size(13.0))
+                                .wrap()
+                                .selectable(true),
+                        );
                     });
                 } else {
                     ui.label(RichText::new("No preview.").color(sub).size(15.0));
                 }
             }
             PvMode::Link => {
-                ui.label(RichText::new("Link artifact. Use Open to view it in the browser.").color(sub).size(15.0));
+                ui.label(
+                    RichText::new("Link artifact. Use Open to view it in the browser.")
+                        .color(sub)
+                        .size(15.0),
+                );
             }
         }
     }
@@ -2018,7 +2482,12 @@ mod tests {
     use super::*;
 
     fn chat() -> Chat {
-        Chat { id: "s1".into(), title: "Test chat".into(), profile: "default".into(), last_active: 1_700_000_000.0 }
+        Chat {
+            id: "s1".into(),
+            title: "Test chat".into(),
+            profile: "default".into(),
+            last_active: 1_700_000_000.0,
+        }
     }
 
     fn values(items: &[Item]) -> Vec<String> {
@@ -2037,17 +2506,29 @@ mod tests {
         assert!(v.contains(&"/tmp/chart.png".to_string()), "{v:?}");
         assert!(v.contains(&"/tmp/report.pdf".to_string()), "{v:?}");
         assert!(v.contains(&"https://cdn.test/a.jpg".to_string()), "{v:?}");
-        assert!(v.contains(&"https://example.com/x.pdf".to_string()), "{v:?}");
-        assert!(v.contains(&"https://example.com/guide".to_string()), "{v:?}");
+        assert!(
+            v.contains(&"https://example.com/x.pdf".to_string()),
+            "{v:?}"
+        );
+        assert!(
+            v.contains(&"https://example.com/guide".to_string()),
+            "{v:?}"
+        );
         let chart = items.iter().find(|i| i.value == "/tmp/chart.png").unwrap();
         assert_eq!(chart.kind, Kind::Image);
         assert_eq!(chart.label, "chart.png");
         assert_eq!(chart.session_title, "Test chat");
         assert_eq!(chart.ts, 1_700_000_100.0);
-        let pic = items.iter().find(|i| i.value == "https://cdn.test/a.jpg").unwrap();
+        let pic = items
+            .iter()
+            .find(|i| i.value == "https://cdn.test/a.jpg")
+            .unwrap();
         assert_eq!(pic.kind, Kind::Image);
         assert_eq!(pic.label, "a.jpg");
-        let guide = items.iter().find(|i| i.value == "https://example.com/guide").unwrap();
+        let guide = items
+            .iter()
+            .find(|i| i.value == "https://example.com/guide")
+            .unwrap();
         assert_eq!(guide.kind, Kind::Link);
     }
 
@@ -2142,10 +2623,16 @@ mod tests {
         assert_eq!(artifact_kind("/a/b/report.pdf"), Kind::File);
         assert_eq!(artifact_kind("https://example.com/pdf"), Kind::Link);
         assert_eq!(artifact_label("/a/b/report.pdf"), "report.pdf");
-        assert_eq!(artifact_label("https://example.com/docs/guide?v=1"), "guide");
+        assert_eq!(
+            artifact_label("https://example.com/docs/guide?v=1"),
+            "guide"
+        );
         assert_eq!(artifact_identity("/a/b/../c/./d.png"), "/a/c/d.png");
         assert_eq!(artifact_identity("file:///home/u/x.png"), "/home/u/x.png");
-        assert_eq!(artifact_identity("https://example.com/x"), "https://example.com/x");
+        assert_eq!(
+            artifact_identity("https://example.com/x"),
+            "https://example.com/x"
+        );
     }
 
     #[test]
@@ -2171,7 +2658,8 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(limit, 100);
         assert!(!has_more);
-        let api = json!({"data": [{"role": "user"}], "pagination": {"limit": 50, "has_more": true}});
+        let api =
+            json!({"data": [{"role": "user"}], "pagination": {"limit": 50, "has_more": true}});
         let (rows, limit, has_more) = parse_messages(&api);
         assert_eq!(rows.len(), 1);
         assert_eq!(limit, 50);
@@ -2201,10 +2689,14 @@ mod tests {
 
     #[test]
     fn audio_and_video_media_previews_are_files() {
-        let msg = json!({"role": "assistant", "content": "Saved to /tmp/voice.ogg\nMEDIA:/tmp/clip.mp4"});
+        let msg =
+            json!({"role": "assistant", "content": "Saved to /tmp/voice.ogg\nMEDIA:/tmp/clip.mp4"});
         let items = collect_for_session(&chat(), &[msg]);
         let v = values(&items);
-        assert!(v.contains(&"/tmp/voice.ogg".to_string()) || v.contains(&"/tmp/clip.mp4".to_string()), "{v:?}");
+        assert!(
+            v.contains(&"/tmp/voice.ogg".to_string()) || v.contains(&"/tmp/clip.mp4".to_string()),
+            "{v:?}"
+        );
         assert!(items.iter().all(|i| i.kind != Kind::Image));
     }
 }

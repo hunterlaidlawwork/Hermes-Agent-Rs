@@ -47,7 +47,9 @@ impl Store {
             let dir = config_dir()
                 .map(|d| d.join("secrets"))
                 .unwrap_or_else(|| PathBuf::from("/data/data/ai.hermes.mobile/files/secrets"));
-            Self { kind: Kind::File(dir) }
+            Self {
+                kind: Kind::File(dir),
+            }
         }
         #[cfg(not(target_os = "android"))]
         {
@@ -57,17 +59,26 @@ impl Store {
 
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn file(dir: PathBuf) -> Self {
-        Self { kind: Kind::File(dir) }
+        Self {
+            kind: Kind::File(dir),
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn memory() -> Self {
-        Self { kind: Kind::Memory(Arc::new(Mutex::new(HashMap::new()))) }
+        Self {
+            kind: Kind::Memory(Arc::new(Mutex::new(HashMap::new()))),
+        }
     }
 
     pub(crate) fn get(&self, account: &str) -> Option<String> {
         match &self.kind {
-            Kind::Memory(map) => map.lock().ok()?.get(account).cloned().filter(|v| !v.is_empty()),
+            Kind::Memory(map) => map
+                .lock()
+                .ok()?
+                .get(account)
+                .cloned()
+                .filter(|v| !v.is_empty()),
             Kind::File(dir) => read_private(dir, account),
             Kind::Os => {
                 #[cfg(not(target_os = "android"))]
@@ -79,7 +90,7 @@ impl Store {
                         Err(e) => log::warn!("keyring read {account} failed: {e}"),
                     }
                     // Keychain unavailable or entry missing: use the 0600 fallback if present.
-                    return config_dir().and_then(|d| read_private(&d.join("secrets"), account));
+                    config_dir().and_then(|d| read_private(&d.join("secrets"), account))
                 }
                 #[cfg(target_os = "android")]
                 {
@@ -92,7 +103,9 @@ impl Store {
     pub(crate) fn set(&self, account: &str, value: &str) -> Result<(), String> {
         match &self.kind {
             Kind::Memory(map) => {
-                map.lock().map_err(|_| "secret store lock poisoned".to_string())?.insert(account.to_string(), value.to_string());
+                map.lock()
+                    .map_err(|_| "secret store lock poisoned".to_string())?
+                    .insert(account.to_string(), value.to_string());
                 Ok(())
             }
             Kind::File(dir) => write_private(dir, account, value).map_err(|e| e.to_string()),
@@ -100,7 +113,8 @@ impl Store {
                 #[cfg(not(target_os = "android"))]
                 {
                     let dir = config_dir().map(|d| d.join("secrets"));
-                    match keyring::Entry::new(SERVICE, account).and_then(|e| e.set_password(value)) {
+                    match keyring::Entry::new(SERVICE, account).and_then(|e| e.set_password(value))
+                    {
                         Ok(()) => {
                             // Drop any stale fallback copy so there is only one copy of the secret.
                             if let Some(dir) = &dir {
@@ -109,9 +123,15 @@ impl Store {
                             Ok(())
                         }
                         Err(e) => {
-                            log::warn!("keyring write {account} failed ({e}); using 0600 file fallback");
-                            let dir = dir.ok_or_else(|| format!("keychain failed ({e}) and no config dir"))?;
-                            write_private(&dir, account, value).map_err(|io| format!("keychain failed ({e}); file fallback failed: {io}"))
+                            log::warn!(
+                                "keyring write {account} failed ({e}); using 0600 file fallback"
+                            );
+                            let dir = dir.ok_or_else(|| {
+                                format!("keychain failed ({e}) and no config dir")
+                            })?;
+                            write_private(&dir, account, value).map_err(|io| {
+                                format!("keychain failed ({e}); file fallback failed: {io}")
+                            })
                         }
                     }
                 }
@@ -136,7 +156,9 @@ impl Store {
             Kind::Os => {
                 #[cfg(not(target_os = "android"))]
                 {
-                    let kr = match keyring::Entry::new(SERVICE, account).and_then(|e| e.delete_credential()) {
+                    let kr = match keyring::Entry::new(SERVICE, account)
+                        .and_then(|e| e.delete_credential())
+                    {
                         Ok(()) => Ok(()),
                         Err(keyring::Error::NoEntry) => Ok(()),
                         Err(e) => Err(e),
@@ -174,7 +196,11 @@ pub(crate) fn config_dir() -> Option<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        home_dir().map(|h| h.join("Library").join("Application Support").join("hermes-mobile"))
+        home_dir().map(|h| {
+            h.join("Library")
+                .join("Application Support")
+                .join("hermes-mobile")
+        })
     }
     #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
     {
@@ -194,19 +220,40 @@ fn android_files_dir() -> Option<PathBuf> {
     let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
     let mut env = vm.attach_current_thread().ok()?;
     let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
-    let f = env.call_method(&activity, "getFilesDir", "()Ljava/io/File;", &[]).ok()?.l().ok()?;
+    let f = env
+        .call_method(&activity, "getFilesDir", "()Ljava/io/File;", &[])
+        .ok()?
+        .l()
+        .ok()?;
     if f.is_null() {
         return None;
     }
-    let path = env.call_method(&f, "getAbsolutePath", "()Ljava/lang/String;", &[]).ok()?.l().ok()?;
-    let s = env.call_method(&path, "toString", "()Ljava/lang/String;", &[]).ok()?.l().ok()?;
+    let path = env
+        .call_method(&f, "getAbsolutePath", "()Ljava/lang/String;", &[])
+        .ok()?
+        .l()
+        .ok()?;
+    let s = env
+        .call_method(&path, "toString", "()Ljava/lang/String;", &[])
+        .ok()?
+        .l()
+        .ok()?;
     let js = JString::from(s);
     let out: String = env.get_string(&js).ok()?.into();
     Some(PathBuf::from(out))
 }
 
 fn sanitize(account: &str) -> String {
-    account.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' }).collect()
+    account
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 fn secret_path(dir: &Path, account: &str) -> PathBuf {
@@ -214,7 +261,9 @@ fn secret_path(dir: &Path, account: &str) -> PathBuf {
 }
 
 fn read_private(dir: &Path, account: &str) -> Option<String> {
-    std::fs::read_to_string(secret_path(dir, account)).ok().filter(|v| !v.is_empty())
+    std::fs::read_to_string(secret_path(dir, account))
+        .ok()
+        .filter(|v| !v.is_empty())
 }
 
 fn write_private(dir: &Path, account: &str, value: &str) -> std::io::Result<()> {
@@ -281,13 +330,22 @@ pub(crate) fn adopt_gateway_token(store: &Store, legacy: &str) -> String {
 /// Moves the token into `store` and rewrites the file without it. Returns true when the file
 /// was migrated and rewritten clean.
 pub(crate) fn migrate_token_from_json(path: &Path, store: &Store) -> bool {
-    let Ok(text) = std::fs::read_to_string(path) else { return false };
-    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&text) else { return false };
-    let Some(obj) = v.as_object_mut() else { return false };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    let Some(obj) = v.as_object_mut() else {
+        return false;
+    };
     if !obj.contains_key("token") {
         return false;
     }
-    let tok = obj.remove("token").and_then(|t| t.as_str().map(|s| s.trim().to_string())).unwrap_or_default();
+    let tok = obj
+        .remove("token")
+        .and_then(|t| t.as_str().map(|s| s.trim().to_string()))
+        .unwrap_or_default();
     if !tok.is_empty() {
         if let Err(e) = store.set(GATEWAY_ACCOUNT, &tok) {
             // Keep the file untouched so the token is not lost if the store fails.
@@ -343,8 +401,14 @@ mod tests {
         store.set("gateway-token", "secret").unwrap();
         let path = dir.join("gateway-token.secret");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "secret");
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
     }
 
     #[test]
@@ -375,12 +439,19 @@ mod tests {
     fn json_migration_clears_plaintext_token() {
         let dir = temp_dir("json");
         let path = dir.join("prefs.json");
-        std::fs::write(&path, r#"{"preset":"noir","token":"sekrit-token","font_scale":1.0}"#).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"preset":"noir","token":"sekrit-token","font_scale":1.0}"#,
+        )
+        .unwrap();
         let store = Store::memory();
         assert!(migrate_token_from_json(&path, &store));
         assert_eq!(store.get(GATEWAY_ACCOUNT).as_deref(), Some("sekrit-token"));
         let after = std::fs::read_to_string(&path).unwrap();
-        assert!(!after.contains("sekrit-token"), "plaintext token must be gone: {after}");
+        assert!(
+            !after.contains("sekrit-token"),
+            "plaintext token must be gone: {after}"
+        );
         let v: serde_json::Value = serde_json::from_str(&after).unwrap();
         assert!(v.get("token").is_none());
         assert_eq!(v["preset"], "noir");

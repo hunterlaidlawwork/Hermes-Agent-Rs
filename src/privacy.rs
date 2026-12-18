@@ -30,7 +30,9 @@ struct Status {
 }
 
 fn num_of(v: &Value) -> f64 {
-    v.as_f64().or_else(|| v.as_i64().map(|n| n as f64)).unwrap_or(0.0)
+    v.as_f64()
+        .or_else(|| v.as_i64().map(|n| n as f64))
+        .unwrap_or(0.0)
 }
 
 fn u64_of(v: &Value) -> u64 {
@@ -95,7 +97,10 @@ fn telemetry_summary(st: &Status) -> String {
     if !st.telemetry_enabled && !st.telemetry_send {
         "off (enabled=false, send=false)".to_string()
     } else {
-        format!("ON (enabled={}, send={})", st.telemetry_enabled, st.telemetry_send)
+        format!(
+            "ON (enabled={}, send={})",
+            st.telemetry_enabled, st.telemetry_send
+        )
     }
 }
 
@@ -111,8 +116,16 @@ fn updates_summary(st: &Status) -> String {
 }
 
 fn hit_line(hit: &BlockedHit) -> String {
-    let caller = if hit.caller.is_empty() { "unknown caller" } else { &hit.caller };
-    let reason = if hit.reason.is_empty() { "blocked" } else { &hit.reason };
+    let caller = if hit.caller.is_empty() {
+        "unknown caller"
+    } else {
+        &hit.caller
+    };
+    let reason = if hit.reason.is_empty() {
+        "blocked"
+    } else {
+        &hit.reason
+    };
     format!("{} — {} ({})", hit.host, caller, reason)
 }
 
@@ -412,12 +425,18 @@ mod tests {
         let st = parse_status(&sample());
         assert!(st.ok && st.enabled);
         assert!(!st.telemetry_enabled && !st.telemetry_send);
-        assert_eq!(st.telemetry_endpoint, "https://telemetry.nousresearch.com/v1/telemetry");
+        assert_eq!(
+            st.telemetry_endpoint,
+            "https://telemetry.nousresearch.com/v1/telemetry"
+        );
         assert!(!st.update_check);
         assert_eq!(st.plugins_check_hours, 0.0);
         assert!(!st.plugins_auto_apply);
         assert_eq!(st.blocked_hosts_count, 38);
-        assert_eq!(st.allowed_hosts, vec!["*.ts.net", "127.0.0.1", "openrouter.ai"]);
+        assert_eq!(
+            st.allowed_hosts,
+            vec!["*.ts.net", "127.0.0.1", "openrouter.ai"]
+        );
         assert!(st.pending_keys.is_empty());
         assert_eq!(st.last_blocked.len(), 1);
         let hit = &st.last_blocked[0];

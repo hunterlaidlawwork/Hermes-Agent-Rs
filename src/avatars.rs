@@ -35,7 +35,11 @@ pub(crate) fn texture(ctx: &egui::Context, seed: &str, px: u32) -> Option<egui::
     let size = [pix.width() as usize, pix.height() as usize];
     // tiny-skia stores premultiplied RGBA8; the generator paints an opaque white background.
     let image = egui::ColorImage::from_rgba_premultiplied(size, pix.data());
-    let handle = ctx.load_texture(format!("ink-avatar:{seed}:{px}"), image, egui::TextureOptions::LINEAR);
+    let handle = ctx.load_texture(
+        format!("ink-avatar:{seed}:{px}"),
+        image,
+        egui::TextureOptions::LINEAR,
+    );
     lock(cache()).insert(key, handle.clone());
     Some(handle)
 }
@@ -43,7 +47,8 @@ pub(crate) fn texture(ctx: &egui::Context, seed: &str, px: u32) -> Option<egui::
 /// PNG bytes of the same deterministic portrait — used by the Agents screen to set a profile
 /// avatar through `profiles.set_asset` (which accepts PNG/JPEG/WebP ≤ 2 MB).
 pub(crate) fn png(seed: &str, px: u32) -> Result<Vec<u8>, String> {
-    let spec = bot_avatars::render::AvatarSpec::new(seed, "").map_err(|e| format!("avatar seed: {e}"))?;
+    let spec =
+        bot_avatars::render::AvatarSpec::new(seed, "").map_err(|e| format!("avatar seed: {e}"))?;
     let px = px.clamp(bot_avatars::render::MIN_SIZE, bot_avatars::render::MAX_SIZE);
     bot_avatars::render::render_png(&spec, px)
 }
@@ -59,8 +64,16 @@ pub(crate) fn b64(bytes: &[u8]) -> String {
         let n = (b0 << 16) | (b1 << 8) | b2;
         out.push(T[((n >> 18) & 63) as usize] as char);
         out.push(T[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
-        out.push(if chunk.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            T[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            T[(n & 63) as usize] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -96,7 +109,10 @@ mod tests {
         let a = texture(&ctx, "eni", 64).expect("ink avatar texture");
         let b = texture(&ctx, "ENI", 64).expect("seeded cache hit");
         assert_eq!(a.id(), b.id(), "same seed reuses the cached texture");
-        assert_eq!(a.size_vec2(), egui::vec2(64.0, 64.0));
-        assert!(texture(&ctx, "  ", 64).is_none(), "blank seed has no avatar");
+        assert_eq!(a.resolution_vec2(), egui::vec2(64.0, 64.0));
+        assert!(
+            texture(&ctx, "  ", 64).is_none(),
+            "blank seed has no avatar"
+        );
     }
 }

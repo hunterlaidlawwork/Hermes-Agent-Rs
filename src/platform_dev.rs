@@ -18,6 +18,9 @@ const MAX_PHONE_SKILL: usize = 200_000;
 const MAC_HINT: &str = "Build and run on a Mac or a macOS CI runner (macos-latest).";
 
 const RED: Color32 = Color32::from_rgb(248, 81, 73);
+
+/// Background result of a local `platform-dev` run: exit code, stdout, stderr.
+type LocalRx = Option<(Want, Receiver<Result<(i32, String, String), String>>)>;
 const BLUE: Color32 = Color32::from_rgb(88, 166, 255);
 const GREEN: Color32 = Color32::from_rgb(63, 185, 80);
 
@@ -136,7 +139,7 @@ pub(crate) struct State {
     info: String,
     error: String,
     // async: local process (want, receiver of (exit code, stdout, stderr))
-    local_rx: Option<(Want, Receiver<Result<(i32, String, String), String>>)>,
+    local_rx: LocalRx,
     // async: phone shell.exec (want, answer)
     sh_rx: Option<(Want, Answer)>,
     pc: PcJob,
@@ -195,7 +198,13 @@ fn expand_tilde(p: &str) -> String {
 /// Desktop argv tokens: expand a leading `~` (Command does not go through a shell).
 fn expand_tilde_tokens(argv: Vec<String>) -> Vec<String> {
     argv.into_iter()
-        .map(|t| if t.starts_with('~') { expand_tilde(&t) } else { t })
+        .map(|t| {
+            if t.starts_with('~') {
+                expand_tilde(&t)
+            } else {
+                t
+            }
+        })
         .collect()
 }
 
@@ -208,14 +217,20 @@ fn phone_arg(t: &str) -> String {
     if t.starts_with('~') {
         return phone_path(t);
     }
-    if t.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '=' | ':' | ',' | '+' | '@')) {
+    if t.chars().all(|c| {
+        c.is_ascii_alphanumeric()
+            || matches!(c, '-' | '_' | '.' | '/' | '=' | ':' | ',' | '+' | '@')
+    }) {
         return t.to_string();
     }
     shell_sq(t)
 }
 
 fn join_phone_args(args: &[String]) -> String {
-    args.iter().map(|a| phone_arg(a)).collect::<Vec<_>>().join(" ")
+    args.iter()
+        .map(|a| phone_arg(a))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Phone wrapper: prefer the installed binary, fall back to PATH, merge stderr into stdout.
@@ -234,9 +249,7 @@ fn phone_skill_start_cmd(job: &str, platform: &str) -> String {
 }
 
 fn skill_chunk_cmd(job: &str, from: usize, to: usize) -> String {
-    format!(
-        "base64 \"$HOME/.cache/platform-dev/{job}\" | sed -n '{from},{to}p'"
-    )
+    format!("base64 \"$HOME/.cache/platform-dev/{job}\" | sed -n '{from},{to}p'")
 }
 
 fn skill_err_cmd(job: &str) -> String {
@@ -354,7 +367,12 @@ fn android_install_argv(apk: &str, serial: &str) -> Vec<String> {
 }
 
 fn android_logcat_argv(serial: &str) -> Vec<String> {
-    let mut v = vec!["android".into(), "logcat".into(), "--lines".into(), "80".into()];
+    let mut v = vec![
+        "android".into(),
+        "logcat".into(),
+        "--lines".into(),
+        "80".into(),
+    ];
     if !serial.trim().is_empty() {
         v.extend(["--serial".into(), serial.trim().to_string()]);
     }
@@ -362,7 +380,12 @@ fn android_logcat_argv(serial: &str) -> Vec<String> {
 }
 
 fn android_shot_argv(out: &str, serial: &str) -> Vec<String> {
-    let mut v = vec!["android".into(), "shot".into(), "--out".into(), out.trim().to_string()];
+    let mut v = vec![
+        "android".into(),
+        "shot".into(),
+        "--out".into(),
+        out.trim().to_string(),
+    ];
     if !serial.trim().is_empty() {
         v.extend(["--serial".into(), serial.trim().to_string()]);
     }
@@ -378,11 +401,22 @@ fn apple_sim_list_argv() -> Vec<String> {
 }
 
 fn apple_sim_boot_argv(udid: &str) -> Vec<String> {
-    vec!["apple".into(), "sim".into(), "boot".into(), udid.trim().to_string(), "--wait".into()]
+    vec![
+        "apple".into(),
+        "sim".into(),
+        "boot".into(),
+        udid.trim().to_string(),
+        "--wait".into(),
+    ]
 }
 
 fn apple_sim_shot_argv(out: &str, udid: &str) -> Vec<String> {
-    let mut v = vec!["apple".into(), "sim".into(), "screenshot".into(), out.trim().to_string()];
+    let mut v = vec![
+        "apple".into(),
+        "sim".into(),
+        "screenshot".into(),
+        out.trim().to_string(),
+    ];
     if !udid.trim().is_empty() {
         v.extend(["--udid".into(), udid.trim().to_string()]);
     }
@@ -390,7 +424,12 @@ fn apple_sim_shot_argv(out: &str, udid: &str) -> Vec<String> {
 }
 
 fn apple_sim_install_argv(app: &str, udid: &str) -> Vec<String> {
-    let mut v = vec!["apple".into(), "sim".into(), "install".into(), app.trim().to_string()];
+    let mut v = vec![
+        "apple".into(),
+        "sim".into(),
+        "install".into(),
+        app.trim().to_string(),
+    ];
     if !udid.trim().is_empty() {
         v.extend(["--udid".into(), udid.trim().to_string()]);
     }
@@ -398,7 +437,12 @@ fn apple_sim_install_argv(app: &str, udid: &str) -> Vec<String> {
 }
 
 fn apple_sim_launch_argv(bundle: &str, udid: &str) -> Vec<String> {
-    let mut v = vec!["apple".into(), "sim".into(), "launch".into(), bundle.trim().to_string()];
+    let mut v = vec![
+        "apple".into(),
+        "sim".into(),
+        "launch".into(),
+        bundle.trim().to_string(),
+    ];
     if !udid.trim().is_empty() {
         v.extend(["--udid".into(), udid.trim().to_string()]);
     }
@@ -434,7 +478,12 @@ fn windows_cross_argv(dir: &str) -> Vec<String> {
 }
 
 fn windows_wine_argv(exe: &str) -> Vec<String> {
-    vec!["windows".into(), "run-wine".into(), exe.trim().to_string(), "--dry-run".into()]
+    vec![
+        "windows".into(),
+        "run-wine".into(),
+        exe.trim().to_string(),
+        "--dry-run".into(),
+    ]
 }
 
 fn linux_vm_list_argv() -> Vec<String> {
@@ -459,7 +508,13 @@ fn linux_vm_create_argv(name: &str, iso: &str) -> Vec<String> {
 }
 
 fn linux_vm_run_argv(name: &str, iso: &str) -> Vec<String> {
-    let mut v = vec!["linux".into(), "vm".into(), "run".into(), "--name".into(), name.trim().to_string()];
+    let mut v = vec![
+        "linux".into(),
+        "vm".into(),
+        "run".into(),
+        "--name".into(),
+        name.trim().to_string(),
+    ];
     if !iso.trim().is_empty() {
         v.extend(["--iso".into(), iso.trim().to_string()]);
     }
@@ -502,19 +557,37 @@ fn doctor_rows(v: &Value) -> Vec<(String, bool, String)> {
 
     let a = &v["android"];
     let android_ok = avail(&a["adb"]) == "ok" && avail(&a["emulator"]) == "ok";
-    let avds: Vec<&str> = a["avds"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+    let avds: Vec<&str> = a["avds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.as_str())
+        .collect();
     let mut ad = format!(
         "sdk {} · adb {} · emulator {} · ndk {} · build-tools {} · avds {} ({}) · scrcpy {}",
         str_or_missing(&a["sdk"]),
         avail(&a["adb"]),
         avail(&a["emulator"]),
-        if avail(&a["ndk"]) == "ok" { str_or_missing(&a["ndk"]) } else { "missing".into() },
+        if avail(&a["ndk"]) == "ok" {
+            str_or_missing(&a["ndk"])
+        } else {
+            "missing".into()
+        },
         str_or_missing(&a["latest_build_tools"]),
-        if avds.is_empty() { "none".to_string() } else { avds.join(", ") },
+        if avds.is_empty() {
+            "none".to_string()
+        } else {
+            avds.join(", ")
+        },
         str_or_missing(&a["avds_source"]),
         avail(&a["scrcpy"]),
     );
-    let platforms: Vec<&str> = a["platforms"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+    let platforms: Vec<&str> = a["platforms"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.as_str())
+        .collect();
     if !platforms.is_empty() {
         ad.push_str(&format!(" · platforms {}", platforms.join(",")));
     }
@@ -545,7 +618,11 @@ fn doctor_rows(v: &Value) -> Vec<(String, bool, String)> {
     let mut wd = format!(
         "target {} ({}) · mingw gcc {} · mingw ld {} · wine {} · qemu {}",
         str_or_missing(&w["rust_target"]),
-        if w["rust_target_installed"].as_bool() == Some(true) { "installed" } else { "not installed" },
+        if w["rust_target_installed"].as_bool() == Some(true) {
+            "installed"
+        } else {
+            "not installed"
+        },
         avail(&w["mingw_gcc"]),
         avail(&w["mingw_ld"]),
         avail(&w["wine"]),
@@ -564,7 +641,11 @@ fn doctor_rows(v: &Value) -> Vec<(String, bool, String)> {
         "qemu-system {} · qemu-img {} · kvm {} · flatpak {} · appimagetool {} · systemctl {}",
         avail(&l["qemu_system"]),
         avail(&l["qemu_img"]),
-        if l["kvm"].as_bool() == Some(true) { "available" } else { "missing" },
+        if l["kvm"].as_bool() == Some(true) {
+            "available"
+        } else {
+            "missing"
+        },
         avail(&l["flatpak"]),
         avail(&l["appimagetool"]),
         avail(&l["systemctl"]),
@@ -604,7 +685,12 @@ fn parse_json(s: &str) -> Result<Value, String> {
 
 /// Fact text for the "requires macOS host with Xcode" (exit 3) case.
 fn sim_fact(v: &Value, stderr: &str) -> String {
-    let mut r = v.get("reason").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let mut r = v
+        .get("reason")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if r.is_empty() {
         r = stderr.trim().to_string();
     }
@@ -653,7 +739,11 @@ fn setup_gnu_fact(v: &Value) -> Option<String> {
 
 fn setup_gnu_fact_text(stdout: &str, stderr: &str) -> String {
     let mut s = String::from("Windows GNU toolchain is not ready on this host.");
-    let t = if !stderr.trim().is_empty() { stderr.trim() } else { stdout.trim() };
+    let t = if !stderr.trim().is_empty() {
+        stderr.trim()
+    } else {
+        stdout.trim()
+    };
     if !t.is_empty() {
         s.push('\n');
         s.push_str(&truncate_chars(t, 400));
@@ -746,7 +836,11 @@ fn apply_result(s: &mut State, want: Want, code: i32, stdout: &str, stderr: &str
         Want::Avds => match parse_json(out) {
             Ok(v) => {
                 if s.avd.trim().is_empty() {
-                    if let Some(first) = v["avds"].as_array().and_then(|a| a.first()).and_then(|x| x.as_str()) {
+                    if let Some(first) = v["avds"]
+                        .as_array()
+                        .and_then(|a| a.first())
+                        .and_then(|x| x.as_str())
+                    {
                         s.avd = first.to_string();
                     }
                 }
@@ -797,7 +891,9 @@ fn apply_result(s: &mut State, want: Want, code: i32, stdout: &str, stderr: &str
                         s.sim_list = Some(v);
                         s.error.clear();
                     }
-                    Err(e) => s.error = format!("Failed: apple sim list --json: {e}{}", err_suffix(err)),
+                    Err(e) => {
+                        s.error = format!("Failed: apple sim list --json: {e}{}", err_suffix(err))
+                    }
                 }
             }
         }
@@ -805,8 +901,9 @@ fn apply_result(s: &mut State, want: Want, code: i32, stdout: &str, stderr: &str
             if code == 1 {
                 match parse_json(out) {
                     Ok(v) => {
-                        s.info = setup_gnu_fact(&v)
-                            .unwrap_or_else(|| "Windows GNU toolchain is not ready on this host.".into());
+                        s.info = setup_gnu_fact(&v).unwrap_or_else(|| {
+                            "Windows GNU toolchain is not ready on this host.".into()
+                        });
                         s.win = Some(v);
                     }
                     Err(_) => s.info = setup_gnu_fact_text(out, err),
@@ -823,7 +920,10 @@ fn apply_result(s: &mut State, want: Want, code: i32, stdout: &str, stderr: &str
                         s.win = Some(v);
                         s.error.clear();
                     }
-                    Err(e) => s.error = format!("Failed: windows setup-gnu --json: {e}{}", err_suffix(err)),
+                    Err(e) => {
+                        s.error =
+                            format!("Failed: windows setup-gnu --json: {e}{}", err_suffix(err))
+                    }
                 }
             }
         }
@@ -928,6 +1028,7 @@ fn action_btn(
     ui.add(b).clicked()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn chip_btn(
     ui: &mut egui::Ui,
     label: &str,
@@ -983,7 +1084,11 @@ fn field_label(ui: &mut egui::Ui, sub: Color32, text: &str) {
 fn kv(ui: &mut egui::Ui, k: &str, v: &str, sub: Color32, fg: Color32) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(k).color(sub).size(13.0));
-        ui.add(egui::Label::new(RichText::new(v).color(fg).size(13.0)).wrap().selectable(true));
+        ui.add(
+            egui::Label::new(RichText::new(v).color(fg).size(13.0))
+                .wrap()
+                .selectable(true),
+        );
     });
 }
 
@@ -1001,7 +1106,9 @@ fn render_tools(ui: &mut egui::Ui, t: &Value, sub: Color32, fg: Color32) {
     }
     for n in t["notes"].as_array().into_iter().flatten() {
         if let Some(s) = n.as_str() {
-            ui.add(egui::Label::new(RichText::new(format!("note: {s}")).color(sub).size(13.0)).wrap());
+            ui.add(
+                egui::Label::new(RichText::new(format!("note: {s}")).color(sub).size(13.0)).wrap(),
+            );
         }
     }
 }
@@ -1043,7 +1150,10 @@ impl HermesApp {
             return false;
         };
         let cmd = phone_cmd(&join_phone_args(args));
-        self.platform_dev.sh_rx = Some((want, c.call("shell.exec", json!({"session_id": sid, "command": cmd}))));
+        self.platform_dev.sh_rx = Some((
+            want,
+            c.call("shell.exec", json!({"session_id": sid, "command": cmd})),
+        ));
         true
     }
 
@@ -1051,8 +1161,10 @@ impl HermesApp {
         let (Some(c), Some(sid)) = (&self.client, self.util_sid.clone()) else {
             return false;
         };
-        self.platform_dev
-            .sh_rx = Some((Want::SkillPrint, c.call("shell.exec", json!({"session_id": sid, "command": cmd}))));
+        self.platform_dev.sh_rx = Some((
+            Want::SkillPrint,
+            c.call("shell.exec", json!({"session_id": sid, "command": cmd})),
+        ));
         true
     }
 
@@ -1088,7 +1200,8 @@ impl HermesApp {
         let to = (from + CHUNK_LINES - 1).min(self.platform_dev.pc.total);
         let cmd = skill_chunk_cmd(&job, from, to);
         if !self.platform_dev_pc_send(cmd) {
-            self.platform_dev.error = "Failed: lost the gateway session while reading the skill".into();
+            self.platform_dev.error =
+                "Failed: lost the gateway session while reading the skill".into();
             self.platform_dev.pc.step = PcStep::Idle;
         }
     }
@@ -1134,7 +1247,8 @@ impl HermesApp {
                         self.platform_dev.error = format!("Failed: {}", missing_bin_msg());
                         self.platform_dev.pc.step = PcStep::Idle;
                     } else if code == 0 && size == 0 {
-                        self.platform_dev.error = "Failed: skill print returned no text on the PC".into();
+                        self.platform_dev.error =
+                            "Failed: skill print returned no text on the PC".into();
                         self.platform_dev.pc.step = PcStep::Idle;
                     } else if code == 0 && size > MAX_PHONE_SKILL {
                         self.platform_dev.error = format!(
@@ -1193,7 +1307,8 @@ impl HermesApp {
                     }
                 }
                 Err(e) => {
-                    self.platform_dev.error = format!("Failed: reading the skill from the PC failed: {e}");
+                    self.platform_dev.error =
+                        format!("Failed: reading the skill from the PC failed: {e}");
                     self.platform_dev.pc.step = PcStep::Idle;
                 }
             },
@@ -1283,7 +1398,8 @@ impl HermesApp {
 
         if cfg!(target_os = "android") {
             if self.conn != Conn::On || self.client.is_none() {
-                self.platform_dev.error = "Failed: not connected — connect to the gateway first.".into();
+                self.platform_dev.error =
+                    "Failed: not connected — connect to the gateway first.".into();
                 return;
             }
             if self.util_sid.is_none() {
@@ -1299,12 +1415,14 @@ impl HermesApp {
             if want == Want::SkillPrint {
                 let p = args.last().cloned().unwrap_or_else(|| "android".into());
                 if !self.platform_dev_pc_start(&p) {
-                    self.platform_dev.error = "Failed: not connected — connect to the gateway first.".into();
+                    self.platform_dev.error =
+                        "Failed: not connected — connect to the gateway first.".into();
                 }
                 return;
             }
             if !self.platform_dev_sh(&args, want) {
-                self.platform_dev.error = "Failed: not connected — connect to the gateway first.".into();
+                self.platform_dev.error =
+                    "Failed: not connected — connect to the gateway first.".into();
             }
             return;
         }
@@ -1330,15 +1448,24 @@ impl HermesApp {
         let wide = self.wide;
         let busy = self.platform_dev.busy || self.platform_dev_busy();
         if busy {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(500));
         }
         self.status_line(ui);
 
         let card_bg = if wide { D_CARD } else { CARD };
-        let fg = if wide { D_FG } else { Color32::from_rgb(236, 236, 238) };
+        let fg = if wide {
+            D_FG
+        } else {
+            Color32::from_rgb(236, 236, 238)
+        };
         let sub = if wide { D_SUB } else { MUTED };
         let accent = if wide { D_PRIMARY } else { ACCENT };
-        let border = if wide { D_BORDER } else { Color32::from_gray(52) };
+        let border = if wide {
+            D_BORDER
+        } else {
+            Color32::from_gray(52)
+        };
 
         let mut action: Option<(Want, Vec<String>)> = None;
         let mut new_tab: Option<Tab> = None;
@@ -1346,7 +1473,14 @@ impl HermesApp {
         let mut send: Option<String> = None;
 
         ui.horizontal_wrapped(|ui| {
-            for t in [Tab::Status, Tab::Android, Tab::Apple, Tab::Windows, Tab::Linux, Tab::Skills] {
+            for t in [
+                Tab::Status,
+                Tab::Android,
+                Tab::Apple,
+                Tab::Windows,
+                Tab::Linux,
+                Tab::Skills,
+            ] {
                 let selected = self.platform_dev.tab == t;
                 if chip_btn(ui, t.label(), selected, phone, accent, card_bg, border, fg) {
                     new_tab = Some(t);
@@ -2199,17 +2333,35 @@ mod tests {
         assert!(rows[0].2.contains("build-tools 36.1.0"), "{}", rows[0].2);
         assert_eq!(rows[1].0, "Apple");
         assert!(!rows[1].1);
-        assert!(rows[1].2.contains("requires a macOS host with Xcode"), "{}", rows[1].2);
-        assert!(rows[1].2.contains("scaffolding works on any host"), "{}", rows[1].2);
+        assert!(
+            rows[1].2.contains("requires a macOS host with Xcode"),
+            "{}",
+            rows[1].2
+        );
+        assert!(
+            rows[1].2.contains("scaffolding works on any host"),
+            "{}",
+            rows[1].2
+        );
         assert_eq!(rows[2].0, "Windows");
         assert!(rows[2].1);
         assert!(rows[2].2.contains("mingw gcc ok"), "{}", rows[2].2);
-        assert!(rows[2].2.contains("target x86_64-pc-windows-gnu (installed)"), "{}", rows[2].2);
+        assert!(
+            rows[2]
+                .2
+                .contains("target x86_64-pc-windows-gnu (installed)"),
+            "{}",
+            rows[2].2
+        );
         assert_eq!(rows[3].0, "Linux");
         assert!(rows[3].1);
         assert!(rows[3].2.contains("kvm available"), "{}", rows[3].2);
         assert!(rows[3].2.contains("appimagetool missing"), "{}", rows[3].2);
-        assert!(rows[3].2.contains("notes: appimagetool not found"), "{}", rows[3].2);
+        assert!(
+            rows[3].2.contains("notes: appimagetool not found"),
+            "{}",
+            rows[3].2
+        );
     }
 
     #[test]
@@ -2220,7 +2372,11 @@ mod tests {
         assert_eq!(rows[0], ("android".to_string(), true, "aarch64-linux-android (rust target installed) — sdk found, 1 AVD(s), 1 system image(s)".to_string()));
         assert_eq!(rows[1].0, "apple");
         assert!(!rows[1].1);
-        assert!(rows[1].2.contains("xcodebuild + xcrun simctl"), "{}", rows[1].2);
+        assert!(
+            rows[1].2.contains("xcodebuild + xcrun simctl"),
+            "{}",
+            rows[1].2
+        );
     }
 
     #[test]
@@ -2230,32 +2386,135 @@ mod tests {
         assert_eq!(android_avds_argv(), vec!["android", "list-avds", "--json"]);
         assert_eq!(android_devices_argv(), vec!["android", "devices", "--json"]);
         assert_eq!(android_ndk_argv(), vec!["android", "ndk-env", "--json"]);
-        assert_eq!(android_boot_argv("lb33", false), vec!["android", "boot", "lb33", "--headless", "--wait", "180"]);
-        assert_eq!(android_boot_argv("lb33", true), vec!["android", "boot", "lb33", "--headless", "--dry-run"]);
-        assert_eq!(android_install_argv("/tmp/a.apk", "emulator-5554"), vec!["android", "install", "/tmp/a.apk", "--serial", "emulator-5554"]);
-        assert_eq!(android_install_argv("/tmp/a.apk", ""), vec!["android", "install", "/tmp/a.apk"]);
-        assert_eq!(android_logcat_argv(""), vec!["android", "logcat", "--lines", "80"]);
-        assert_eq!(android_logcat_argv("R5CY"), vec!["android", "logcat", "--lines", "80", "--serial", "R5CY"]);
-        assert_eq!(android_shot_argv("/tmp/s.png", ""), vec!["android", "shot", "--out", "/tmp/s.png"]);
-        assert_eq!(android_shot_argv("/tmp/s.png", "R5CY"), vec!["android", "shot", "--out", "/tmp/s.png", "--serial", "R5CY"]);
+        assert_eq!(
+            android_boot_argv("lb33", false),
+            vec!["android", "boot", "lb33", "--headless", "--wait", "180"]
+        );
+        assert_eq!(
+            android_boot_argv("lb33", true),
+            vec!["android", "boot", "lb33", "--headless", "--dry-run"]
+        );
+        assert_eq!(
+            android_install_argv("/tmp/a.apk", "emulator-5554"),
+            vec![
+                "android",
+                "install",
+                "/tmp/a.apk",
+                "--serial",
+                "emulator-5554"
+            ]
+        );
+        assert_eq!(
+            android_install_argv("/tmp/a.apk", ""),
+            vec!["android", "install", "/tmp/a.apk"]
+        );
+        assert_eq!(
+            android_logcat_argv(""),
+            vec!["android", "logcat", "--lines", "80"]
+        );
+        assert_eq!(
+            android_logcat_argv("R5CY"),
+            vec!["android", "logcat", "--lines", "80", "--serial", "R5CY"]
+        );
+        assert_eq!(
+            android_shot_argv("/tmp/s.png", ""),
+            vec!["android", "shot", "--out", "/tmp/s.png"]
+        );
+        assert_eq!(
+            android_shot_argv("/tmp/s.png", "R5CY"),
+            vec!["android", "shot", "--out", "/tmp/s.png", "--serial", "R5CY"]
+        );
         assert_eq!(apple_check_argv(), vec!["apple", "check", "--json"]);
-        assert_eq!(apple_sim_list_argv(), vec!["apple", "sim", "list", "--json"]);
-        assert_eq!(apple_sim_boot_argv("UDID-1"), vec!["apple", "sim", "boot", "UDID-1", "--wait"]);
-        assert_eq!(apple_sim_shot_argv("/tmp/s.png", "U"), vec!["apple", "sim", "screenshot", "/tmp/s.png", "--udid", "U"]);
-        assert_eq!(apple_sim_shot_argv("/tmp/s.png", ""), vec!["apple", "sim", "screenshot", "/tmp/s.png"]);
-        assert_eq!(apple_sim_install_argv("/tmp/A.app", ""), vec!["apple", "sim", "install", "/tmp/A.app"]);
-        assert_eq!(apple_sim_launch_argv("com.x", "U"), vec!["apple", "sim", "launch", "com.x", "--udid", "U"]);
-        assert_eq!(apple_scaffold_argv("ios-swiftui", "MyApp", "~/projects"), vec!["apple", "scaffold", "ios-swiftui", "MyApp", "--out", "~/projects"]);
-        assert_eq!(windows_setup_argv(false), vec!["windows", "setup-gnu", "--json"]);
-        assert_eq!(windows_setup_argv(true), vec!["windows", "setup-gnu", "--install"]);
-        assert_eq!(windows_cross_argv("/p"), vec!["windows", "cross", "--dir", "/p", "--release", "--dry-run"]);
-        assert_eq!(windows_cross_argv(""), vec!["windows", "cross", "--release", "--dry-run"]);
-        assert_eq!(windows_wine_argv("/p/a.exe"), vec!["windows", "run-wine", "/p/a.exe", "--dry-run"]);
+        assert_eq!(
+            apple_sim_list_argv(),
+            vec!["apple", "sim", "list", "--json"]
+        );
+        assert_eq!(
+            apple_sim_boot_argv("UDID-1"),
+            vec!["apple", "sim", "boot", "UDID-1", "--wait"]
+        );
+        assert_eq!(
+            apple_sim_shot_argv("/tmp/s.png", "U"),
+            vec!["apple", "sim", "screenshot", "/tmp/s.png", "--udid", "U"]
+        );
+        assert_eq!(
+            apple_sim_shot_argv("/tmp/s.png", ""),
+            vec!["apple", "sim", "screenshot", "/tmp/s.png"]
+        );
+        assert_eq!(
+            apple_sim_install_argv("/tmp/A.app", ""),
+            vec!["apple", "sim", "install", "/tmp/A.app"]
+        );
+        assert_eq!(
+            apple_sim_launch_argv("com.x", "U"),
+            vec!["apple", "sim", "launch", "com.x", "--udid", "U"]
+        );
+        assert_eq!(
+            apple_scaffold_argv("ios-swiftui", "MyApp", "~/projects"),
+            vec![
+                "apple",
+                "scaffold",
+                "ios-swiftui",
+                "MyApp",
+                "--out",
+                "~/projects"
+            ]
+        );
+        assert_eq!(
+            windows_setup_argv(false),
+            vec!["windows", "setup-gnu", "--json"]
+        );
+        assert_eq!(
+            windows_setup_argv(true),
+            vec!["windows", "setup-gnu", "--install"]
+        );
+        assert_eq!(
+            windows_cross_argv("/p"),
+            vec!["windows", "cross", "--dir", "/p", "--release", "--dry-run"]
+        );
+        assert_eq!(
+            windows_cross_argv(""),
+            vec!["windows", "cross", "--release", "--dry-run"]
+        );
+        assert_eq!(
+            windows_wine_argv("/p/a.exe"),
+            vec!["windows", "run-wine", "/p/a.exe", "--dry-run"]
+        );
         assert_eq!(linux_vm_list_argv(), vec!["linux", "vm", "list", "--json"]);
-        assert_eq!(linux_vm_check_argv(), vec!["linux", "vm", "check", "--json"]);
-        assert_eq!(linux_vm_create_argv("win11", "~/a.iso"), vec!["linux", "vm", "create", "--name", "win11", "--iso", "~/a.iso", "--dry-run"]);
-        assert_eq!(linux_vm_run_argv("win11", "~/a.iso"), vec!["linux", "vm", "run", "--name", "win11", "--iso", "~/a.iso", "--dry-run"]);
-        assert_eq!(linux_vm_run_argv("win11", ""), vec!["linux", "vm", "run", "--name", "win11", "--dry-run"]);
+        assert_eq!(
+            linux_vm_check_argv(),
+            vec!["linux", "vm", "check", "--json"]
+        );
+        assert_eq!(
+            linux_vm_create_argv("win11", "~/a.iso"),
+            vec![
+                "linux",
+                "vm",
+                "create",
+                "--name",
+                "win11",
+                "--iso",
+                "~/a.iso",
+                "--dry-run"
+            ]
+        );
+        assert_eq!(
+            linux_vm_run_argv("win11", "~/a.iso"),
+            vec![
+                "linux",
+                "vm",
+                "run",
+                "--name",
+                "win11",
+                "--iso",
+                "~/a.iso",
+                "--dry-run"
+            ]
+        );
+        assert_eq!(
+            linux_vm_run_argv("win11", ""),
+            vec!["linux", "vm", "run", "--name", "win11", "--dry-run"]
+        );
         assert_eq!(skill_list_argv(), vec!["skill", "list", "--json"]);
         assert_eq!(skill_argv("apple"), vec!["skill", "print", "apple"]);
         assert_eq!(skill_cmd("ios"), "skill print ios");
@@ -2272,7 +2531,12 @@ mod tests {
             "android install '/tmp/my app.apk'"
         );
         assert_eq!(
-            join_phone_args(&["android".into(), "shot".into(), "--out".into(), "~/.cache/platform-dev/shot-1.png".into()]),
+            join_phone_args(&[
+                "android".into(),
+                "shot".into(),
+                "--out".into(),
+                "~/.cache/platform-dev/shot-1.png".into()
+            ]),
             "android shot --out \"$HOME\"/'.cache/platform-dev/shot-1.png'"
         );
         let cmd = phone_cmd(&join_phone_args(&skill_argv("android")));
@@ -2283,13 +2547,24 @@ mod tests {
     #[test]
     fn phone_skill_chunk_commands() {
         let start = phone_skill_start_cmd("skill-7.txt", "android");
-        assert!(start.contains("\"$P\" skill print android > \"$D/skill-7.txt\" 2> \"$D/skill-7.txt.err\""), "{start}");
-        assert!(start.contains("echo \"EXIT=$?\"; wc -c < \"$D/skill-7.txt\""), "{start}");
+        assert!(
+            start.contains(
+                "\"$P\" skill print android > \"$D/skill-7.txt\" 2> \"$D/skill-7.txt.err\""
+            ),
+            "{start}"
+        );
+        assert!(
+            start.contains("echo \"EXIT=$?\"; wc -c < \"$D/skill-7.txt\""),
+            "{start}"
+        );
         assert_eq!(
             skill_chunk_cmd("skill-7.txt", 1, 45),
             "base64 \"$HOME/.cache/platform-dev/skill-7.txt\" | sed -n '1,45p'"
         );
-        assert_eq!(skill_err_cmd("skill-7.txt"), "tail -c 350 \"$HOME/.cache/platform-dev/skill-7.txt.err\" 2>/dev/null || true");
+        assert_eq!(
+            skill_err_cmd("skill-7.txt"),
+            "tail -c 350 \"$HOME/.cache/platform-dev/skill-7.txt.err\" 2>/dev/null || true"
+        );
         assert_eq!(parse_start("EXIT=0\n6735\n"), (0, 6735));
         assert_eq!(parse_start("EXIT=127\n0\n"), (127, 0));
         assert_eq!(parse_start(""), (-1, 0));
@@ -2313,9 +2588,16 @@ mod tests {
         assert_eq!(expand_tilde_with(" /abs/path ", "/home/u"), "/abs/path");
         let plain = expand_tilde_tokens(vec!["android".into(), "--out".into(), "/tmp/x".into()]);
         assert_eq!(plain, vec!["android", "--out", "/tmp/x"]);
-        let v = expand_tilde_tokens(vec!["--out".into(), "~/.cache/platform-dev/shot-1.png".into()]);
+        let v = expand_tilde_tokens(vec![
+            "--out".into(),
+            "~/.cache/platform-dev/shot-1.png".into(),
+        ]);
         assert!(!v[1].starts_with('~'), "{}", v[1]);
-        assert!(v[1].ends_with("/.cache/platform-dev/shot-1.png"), "{}", v[1]);
+        assert!(
+            v[1].ends_with("/.cache/platform-dev/shot-1.png"),
+            "{}",
+            v[1]
+        );
     }
 
     #[test]
@@ -2328,24 +2610,54 @@ mod tests {
         apply_result(&mut s, Want::Targets, 0, TARGETS, "");
         assert_eq!(targets_rows(s.targets.as_ref().unwrap()).len(), 4);
 
-        apply_result(&mut s, Want::Avds, 0, r#"{"sdk":"~/Android/Sdk","source":"emulator","avds":["lb33","lb34"]}"#, "");
+        apply_result(
+            &mut s,
+            Want::Avds,
+            0,
+            r#"{"sdk":"~/Android/Sdk","source":"emulator","avds":["lb33","lb34"]}"#,
+            "",
+        );
         assert!(s.avds.is_some());
         assert_eq!(s.avd, "lb33");
 
         apply_result(&mut s, Want::Devices, 0, DEVICES, "");
-        assert_eq!(s.devices.as_ref().unwrap()["devices"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            s.devices.as_ref().unwrap()["devices"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
 
         apply_result(&mut s, Want::NdkEnv, 0, NDK, "");
-        assert_eq!(s.ndk.as_ref().unwrap()["target"].as_str(), Some("aarch64-linux-android"));
+        assert_eq!(
+            s.ndk.as_ref().unwrap()["target"].as_str(),
+            Some("aarch64-linux-android")
+        );
         assert_eq!(s.ndk.as_ref().unwrap()["api"].as_u64(), Some(26));
 
-        apply_result(&mut s, Want::AppleCheck, 0, r#"{"available":false,"host":"linux","reason":"requires a macOS host with Xcode"}"#, "");
-        assert_eq!(s.apple.as_ref().unwrap()["available"].as_bool(), Some(false));
+        apply_result(
+            &mut s,
+            Want::AppleCheck,
+            0,
+            r#"{"available":false,"host":"linux","reason":"requires a macOS host with Xcode"}"#,
+            "",
+        );
+        assert_eq!(
+            s.apple.as_ref().unwrap()["available"].as_bool(),
+            Some(false)
+        );
 
         apply_result(&mut s, Want::VmList, 0, VM_LIST, "");
         assert_eq!(s.vm.as_ref().unwrap()["vms"].as_array().unwrap().len(), 1);
 
-        apply_result(&mut s, Want::VmCheck, 0, r#"{"kvm":true,"qemu_system":"/usr/bin/qemu-system-x86_64","notes":[]}"#, "");
+        apply_result(
+            &mut s,
+            Want::VmCheck,
+            0,
+            r#"{"kvm":true,"qemu_system":"/usr/bin/qemu-system-x86_64","notes":[]}"#,
+            "",
+        );
         assert_eq!(s.linux_check.as_ref().unwrap()["kvm"].as_bool(), Some(true));
 
         apply_result(&mut s, Want::SkillList, 0, SKILL_LIST, "");
@@ -2360,21 +2672,38 @@ mod tests {
         let mut s = State::default();
         apply_result(&mut s, Want::SimList, 3, SIM_LIST_LINUX, APPLE_STDERR);
         assert!(s.error.is_empty(), "{}", s.error);
-        assert!(s.info.contains("requires a macOS host with Xcode"), "{}", s.info);
+        assert!(
+            s.info.contains("requires a macOS host with Xcode"),
+            "{}",
+            s.info
+        );
         assert!(s.info.contains("macos-latest"), "{}", s.info);
-        assert_eq!(s.sim_list.as_ref().unwrap()["available"].as_bool(), Some(false));
+        assert_eq!(
+            s.sim_list.as_ref().unwrap()["available"].as_bool(),
+            Some(false)
+        );
         assert!(s.output.is_empty());
 
         let mut s2 = State::default();
         apply_result(&mut s2, Want::SimBoot, 3, "", APPLE_STDERR);
         assert!(s2.error.is_empty(), "{}", s2.error);
-        assert!(s2.info.contains("requires a macOS host with Xcode"), "{}", s2.info);
+        assert!(
+            s2.info.contains("requires a macOS host with Xcode"),
+            "{}",
+            s2.info
+        );
         assert!(s2.info.contains("macos-latest"), "{}", s2.info);
         assert!(s2.output.is_empty());
 
         // Non-JSON exit-3 stdout still becomes a fact.
         let mut s3 = State::default();
-        apply_result(&mut s3, Want::SimInstall, 3, "platform-dev: requires macOS", "");
+        apply_result(
+            &mut s3,
+            Want::SimInstall,
+            3,
+            "platform-dev: requires macOS",
+            "",
+        );
         assert!(s3.error.is_empty());
         assert!(s3.info.contains("requires macOS"), "{}", s3.info);
         assert!(s3.info.contains("macos-latest"));
@@ -2395,7 +2724,13 @@ mod tests {
         assert!(setup_gnu_fact(&json!({"ready": true, "notes": []})).is_none());
 
         let mut ok = State::default();
-        apply_result(&mut ok, Want::SetupGnu, 0, r#"{"ready":true,"notes":[],"rust_target":"x86_64-pc-windows-gnu","mingw_gcc":"/usr/bin/gcc"}"#, "");
+        apply_result(
+            &mut ok,
+            Want::SetupGnu,
+            0,
+            r#"{"ready":true,"notes":[],"rust_target":"x86_64-pc-windows-gnu","mingw_gcc":"/usr/bin/gcc"}"#,
+            "",
+        );
         assert!(ok.error.is_empty());
         assert!(ok.info.is_empty());
         assert_eq!(ok.win.as_ref().unwrap()["ready"].as_bool(), Some(true));
@@ -2410,35 +2745,75 @@ mod tests {
         assert_eq!(error_text(4, "", ""), "Failed: exit code 4");
 
         let mut missing = State::default();
-        apply_result(&mut missing, Want::Doctor, 127, "", "sh: 1: platform-dev: not found");
+        apply_result(
+            &mut missing,
+            Want::Doctor,
+            127,
+            "",
+            "sh: 1: platform-dev: not found",
+        );
         assert!(missing.error.starts_with("Failed: "), "{}", missing.error);
-        assert!(missing.error.contains("not installed on the PC"), "{}", missing.error);
+        assert!(
+            missing.error.contains("not installed on the PC"),
+            "{}",
+            missing.error
+        );
         assert!(missing.error.contains("install.sh"), "{}", missing.error);
     }
 
     #[test]
     fn text_commands_and_skill_print() {
         let mut s = State::default();
-        apply_result(&mut s, Want::Boot, 0, "booted emulator-5554 (AVD lb33)\n", "");
+        apply_result(
+            &mut s,
+            Want::Boot,
+            0,
+            "booted emulator-5554 (AVD lb33)\n",
+            "",
+        );
         assert_eq!(s.output_title, "Android boot");
         assert!(s.output.contains("booted emulator-5554"), "{}", s.output);
 
         s.skill_platform = "android".into();
-        apply_result(&mut s, Want::SkillPrint, 0, "# Android dev and emulation\n\nbody\n", "");
+        apply_result(
+            &mut s,
+            Want::SkillPrint,
+            0,
+            "# Android dev and emulation\n\nbody\n",
+            "",
+        );
         assert!(s.output_skill);
         assert_eq!(s.output_title, "Skill: android");
         assert!(s.output.contains("# Android dev and emulation"));
 
-        apply_result(&mut s, Want::Cross, 0, "cargo build --target x86_64-pc-windows-gnu", "");
+        apply_result(
+            &mut s,
+            Want::Cross,
+            0,
+            "cargo build --target x86_64-pc-windows-gnu",
+            "",
+        );
         assert!(!s.output_skill);
         assert_eq!(s.output_title, "Windows cross (dry-run)");
         assert!(s.output.contains("cargo build"));
 
-        apply_result(&mut s, Want::Scaffold, 0, "created MyApp/App.swift\nnext: open in Xcode", "");
+        apply_result(
+            &mut s,
+            Want::Scaffold,
+            0,
+            "created MyApp/App.swift\nnext: open in Xcode",
+            "",
+        );
         assert_eq!(s.output_title, "Apple scaffold");
 
         // A new failure replaces the error and keeps the raw output visible.
-        apply_result(&mut s, Want::Install, 1, "", "adb: failed to install: no space");
+        apply_result(
+            &mut s,
+            Want::Install,
+            1,
+            "",
+            "adb: failed to install: no space",
+        );
         assert_eq!(s.error, "Failed: adb: failed to install: no space");
         assert_eq!(s.output_title, "Android install");
     }

@@ -104,7 +104,11 @@ fn host_of(base: &str) -> String {
 
 fn hub_from_base(base: &str) -> String {
     let h = host_of(base);
-    let h = if h.is_empty() { "127.0.0.1".to_string() } else { h };
+    let h = if h.is_empty() {
+        "127.0.0.1".to_string()
+    } else {
+        h
+    };
     let h = if h.contains(':') { format!("[{h}]") } else { h };
     format!("http://{h}:{HUB_PORT}")
 }
@@ -126,7 +130,9 @@ fn parse_json_obj(s: &str) -> Option<Value> {
     if end <= start {
         return None;
     }
-    serde_json::from_str::<Value>(&t[start..=end]).ok().filter(|v| v.is_object())
+    serde_json::from_str::<Value>(&t[start..=end])
+        .ok()
+        .filter(|v| v.is_object())
 }
 
 /// Single-quote for sh, the way Files does it in lib.rs.
@@ -169,7 +175,11 @@ fn distill_cmd(root: &str, out: &str, scope: &str, packs: &[String]) -> String {
         q_path(out),
         shq(scope)
     );
-    let list: Vec<&str> = packs.iter().map(|p| p.trim()).filter(|p| !p.is_empty()).collect();
+    let list: Vec<&str> = packs
+        .iter()
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty())
+        .collect();
     if !list.is_empty() {
         c.push_str(&format!(" --packs {}", shq(&list.join(","))));
     }
@@ -177,11 +187,19 @@ fn distill_cmd(root: &str, out: &str, scope: &str, packs: &[String]) -> String {
 }
 
 fn traces_cmd(root: &str, out: &str) -> String {
-    format!("littlebit --root {} distill traces --out {}", q_path(root_or_default(root)), q_path(out))
+    format!(
+        "littlebit --root {} distill traces --out {}",
+        q_path(root_or_default(root)),
+        q_path(out)
+    )
 }
 
 fn model_lines(out: &str) -> Vec<String> {
-    out.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
+    out.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn base_name(p: &str) -> &str {
@@ -228,29 +246,61 @@ fn serving_lines(v: &Value) -> Vec<String> {
     let l = &v["linux"];
     let port = l["port"].as_u64().unwrap_or(0);
     if l["running"].as_bool() == Some(true) {
-        let pid = l["pid"].as_i64().map(|p| format!("pid {p}")).unwrap_or_else(|| "pid unknown".into());
-        out.push(format!("Local server running · {pid} · port {port} · {}", l["base_url"].as_str().unwrap_or("")).trim_end_matches(" · ").to_string());
+        let pid = l["pid"]
+            .as_i64()
+            .map(|p| format!("pid {p}"))
+            .unwrap_or_else(|| "pid unknown".into());
+        out.push(
+            format!(
+                "Local server running · {pid} · port {port} · {}",
+                l["base_url"].as_str().unwrap_or("")
+            )
+            .trim_end_matches(" · ")
+            .to_string(),
+        );
     } else if l["foreign"].as_bool() == Some(true) {
         let alias = l["foreign_alias"].as_str().unwrap_or("");
-        let who = if alias.is_empty() { "an unidentified process".to_string() } else { format!("model {alias}") };
-        out.push(format!("Port {port} is served by {who}, which littlebit did not start."));
+        let who = if alias.is_empty() {
+            "an unidentified process".to_string()
+        } else {
+            format!("model {alias}")
+        };
+        out.push(format!(
+            "Port {port} is served by {who}, which littlebit did not start."
+        ));
     } else {
         out.push(format!("Local server stopped (port {port})."));
     }
-    for (key, label) in [("model_path", "Model"), ("alias", "Alias"), ("log_file", "Log")] {
+    for (key, label) in [
+        ("model_path", "Model"),
+        ("alias", "Alias"),
+        ("log_file", "Log"),
+    ] {
         let val = l[key].as_str().unwrap_or("");
         if !val.is_empty() {
             out.push(format!("{label}: {val}"));
         }
     }
-    let loaded: Vec<&str> = l["loaded_models"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+    let loaded: Vec<&str> = l["loaded_models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.as_str())
+        .collect();
     if !loaded.is_empty() {
         out.push(format!("Loaded models: {}", loaded.join(", ")));
     }
     let b = &v["s25_ultra_bridge"];
     let bp = b["port"].as_u64().unwrap_or(0);
     if b["running"].as_bool() == Some(true) {
-        out.push(format!("S25 Ultra bridge running · port {bp} · {}", b["base_url"].as_str().unwrap_or("")).trim_end_matches(" · ").to_string());
+        out.push(
+            format!(
+                "S25 Ultra bridge running · port {bp} · {}",
+                b["base_url"].as_str().unwrap_or("")
+            )
+            .trim_end_matches(" · ")
+            .to_string(),
+        );
         let mn = b["model_name"].as_str().unwrap_or("");
         if !mn.is_empty() {
             out.push(format!("Bridge model: {mn}"));
@@ -266,10 +316,18 @@ fn result_head(kind: &str, v: &Value) -> String {
     match kind {
         K_SERVE => {
             if v["ok"].as_bool() == Some(true) {
-                let pid = v["pid"].as_i64().map(|p| format!("pid {p}")).unwrap_or_else(|| "pid unknown".into());
-                format!("Started {pid} · {}", v["base_url"].as_str().unwrap_or("")).trim_end_matches(" ·").to_string()
+                let pid = v["pid"]
+                    .as_i64()
+                    .map(|p| format!("pid {p}"))
+                    .unwrap_or_else(|| "pid unknown".into());
+                format!("Started {pid} · {}", v["base_url"].as_str().unwrap_or(""))
+                    .trim_end_matches(" ·")
+                    .to_string()
             } else {
-                format!("Not started: {}", v["error"].as_str().unwrap_or("hub gave no reason"))
+                format!(
+                    "Not started: {}",
+                    v["error"].as_str().unwrap_or("hub gave no reason")
+                )
             }
         }
         K_STOP => {
@@ -331,16 +389,34 @@ fn hub_out(label: String, kind: &str, body: &str, secs: u64) -> RunOut {
                     text.push_str(&format!("\nhint: {h}"));
                 }
             }
-            RunOut { label, ok, head, text, secs }
+            RunOut {
+                label,
+                ok,
+                head,
+                text,
+                secs,
+            }
         }
-        Err(_) => RunOut { label, ok: false, head: "Hub answered non-JSON.".into(), text: body.trim().to_string(), secs },
+        Err(_) => RunOut {
+            label,
+            ok: false,
+            head: "Hub answered non-JSON.".into(),
+            text: body.trim().to_string(),
+            secs,
+        },
     }
 }
 
 /// Result of a gateway `shell.exec` call: `{stdout, stderr, code}` or `{blocked, hint}`.
 fn shell_out(label: String, kind: &str, r: Result<Value, String>, secs: u64) -> RunOut {
     match r {
-        Err(e) => RunOut { label, ok: false, head: String::new(), text: e, secs },
+        Err(e) => RunOut {
+            label,
+            ok: false,
+            head: String::new(),
+            text: e,
+            secs,
+        },
         Ok(v) => {
             if v["blocked"].as_bool() == Some(true) {
                 return RunOut {
@@ -358,8 +434,17 @@ fn shell_out(label: String, kind: &str, r: Result<Value, String>, secs: u64) -> 
             let head = match &parsed {
                 Some(p) if code == 0 => result_head(kind, p),
                 _ => {
-                    let err = parsed.as_ref().and_then(|p| p["error"].as_str()).unwrap_or("").trim().to_string();
-                    let msg = if err.is_empty() { stderr.trim().to_string() } else { err };
+                    let err = parsed
+                        .as_ref()
+                        .and_then(|p| p["error"].as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let msg = if err.is_empty() {
+                        stderr.trim().to_string()
+                    } else {
+                        err
+                    };
                     if msg.is_empty() {
                         format!("exit code {code}")
                     } else {
@@ -367,7 +452,11 @@ fn shell_out(label: String, kind: &str, r: Result<Value, String>, secs: u64) -> 
                     }
                 }
             };
-            let ok = code == 0 && parsed.as_ref().map(|p| p["ok"].as_bool() != Some(false)).unwrap_or(true);
+            let ok = code == 0
+                && parsed
+                    .as_ref()
+                    .map(|p| p["ok"].as_bool() != Some(false))
+                    .unwrap_or(true);
             let mut text = stdout.trim().to_string();
             if !stderr.trim().is_empty() {
                 if !text.is_empty() {
@@ -376,7 +465,13 @@ fn shell_out(label: String, kind: &str, r: Result<Value, String>, secs: u64) -> 
                 text.push_str("stderr:\n");
                 text.push_str(stderr.trim());
             }
-            RunOut { label, ok, head, text, secs }
+            RunOut {
+                label,
+                ok,
+                head,
+                text,
+                secs,
+            }
         }
     }
 }
@@ -391,9 +486,19 @@ fn hub_error(status: u16, body: &str) -> String {
 }
 
 /// One call to the hub on a worker thread. Ok((http_ok, body)); HTTP errors are Err.
-fn hub_spawn(ctx: &egui::Context, hub: &str, method: &'static str, path: String, body: Option<Value>, wait: Duration) -> HubAnswer {
+fn hub_spawn(
+    ctx: &egui::Context,
+    hub: &str,
+    method: &'static str,
+    path: String,
+    body: Option<Value>,
+    wait: Duration,
+) -> HubAnswer {
     let (tx, rx) = std::sync::mpsc::channel();
-    let (ctx, url) = (ctx.clone(), format!("{}{path}", hub.trim().trim_end_matches('/')));
+    let (ctx, url) = (
+        ctx.clone(),
+        format!("{}{path}", hub.trim().trim_end_matches('/')),
+    );
     std::thread::spawn(move || {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(wait))
@@ -426,21 +531,43 @@ fn hub_spawn(ctx: &egui::Context, hub: &str, method: &'static str, path: String,
 fn show_out(ui: &mut egui::Ui, o: &RunOut, wide: bool, copy: &mut bool) {
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        let (word, c) = if o.ok { ("OK", Color32::LIGHT_GREEN) } else { ("FAILED", Color32::LIGHT_RED) };
-        ui.label(RichText::new(format!("{} - {word} after {}s", o.label, o.secs)).color(c).strong());
-        if ui.add_sized([80.0, 40.0], egui::Button::new("Copy")).clicked() {
+        let (word, c) = if o.ok {
+            ("OK", Color32::LIGHT_GREEN)
+        } else {
+            ("FAILED", Color32::LIGHT_RED)
+        };
+        ui.label(
+            RichText::new(format!("{} - {word} after {}s", o.label, o.secs))
+                .color(c)
+                .strong(),
+        );
+        if ui
+            .add_sized([80.0, 40.0], egui::Button::new("Copy"))
+            .clicked()
+        {
             *copy = true;
         }
     });
     if !o.head.is_empty() {
         ui.add(egui::Label::new(RichText::new(&o.head).size(14.0)).wrap());
     }
-    egui::Frame::new().fill(if wide { D_BG } else { Color32::BLACK }).corner_radius(10.0).inner_margin(8.0).show(ui, |ui| {
-        egui::ScrollArea::both().max_height(300.0).id_salt("littlebit_out").show(ui, |ui| {
-            let t = if o.text.trim().is_empty() { "(no output)" } else { o.text.as_str() };
-            ui.add(egui::Label::new(RichText::new(t).monospace().size(12.0)).extend());
+    egui::Frame::new()
+        .fill(if wide { D_BG } else { Color32::BLACK })
+        .corner_radius(10.0)
+        .inner_margin(8.0)
+        .show(ui, |ui| {
+            egui::ScrollArea::both()
+                .max_height(300.0)
+                .id_salt("littlebit_out")
+                .show(ui, |ui| {
+                    let t = if o.text.trim().is_empty() {
+                        "(no output)"
+                    } else {
+                        o.text.as_str()
+                    };
+                    ui.add(egui::Label::new(RichText::new(t).monospace().size(12.0)).extend());
+                });
         });
-    });
 }
 
 impl HermesApp {
@@ -462,10 +589,38 @@ impl HermesApp {
         let (ctx, hub) = (self.ctx.clone(), self.littlebit.hub.clone());
         let s = &mut self.littlebit;
         s.health = None;
-        s.health_rx = Some(hub_spawn(&ctx, &hub, "GET", "/api/health".into(), None, Duration::from_secs(5)));
-        s.srv_rx = Some(hub_spawn(&ctx, &hub, "GET", "/api/status".into(), None, Duration::from_secs(12)));
-        s.packs_rx = Some(hub_spawn(&ctx, &hub, "GET", "/api/reflex/packs".into(), None, Duration::from_secs(15)));
-        s.ledger_rx = Some(hub_spawn(&ctx, &hub, "GET", "/api/reflex/ledger".into(), None, Duration::from_secs(15)));
+        s.health_rx = Some(hub_spawn(
+            &ctx,
+            &hub,
+            "GET",
+            "/api/health".into(),
+            None,
+            Duration::from_secs(5),
+        ));
+        s.srv_rx = Some(hub_spawn(
+            &ctx,
+            &hub,
+            "GET",
+            "/api/status".into(),
+            None,
+            Duration::from_secs(12),
+        ));
+        s.packs_rx = Some(hub_spawn(
+            &ctx,
+            &hub,
+            "GET",
+            "/api/reflex/packs".into(),
+            None,
+            Duration::from_secs(15),
+        ));
+        s.ledger_rx = Some(hub_spawn(
+            &ctx,
+            &hub,
+            "GET",
+            "/api/reflex/ledger".into(),
+            None,
+            Duration::from_secs(15),
+        ));
         s.models_want = true;
         self.littlebit_load_models();
     }
@@ -481,7 +636,9 @@ impl HermesApp {
             self.littlebit.models_want = false;
             return;
         };
-        let Some(sid) = self.util_sid.clone() else { return }; // utility session not ready yet
+        let Some(sid) = self.util_sid.clone() else {
+            return;
+        }; // utility session not ready yet
         let cmd = models_cmd(&self.littlebit.root);
         let rx = c.call("shell.exec", json!({"session_id": sid, "command": cmd}));
         let s = &mut self.littlebit;
@@ -510,10 +667,20 @@ impl HermesApp {
                 }
             }
         }
-        let rx = hub_spawn(&self.ctx, &self.littlebit.hub, "POST", "/api/serve".into(), Some(body), Duration::from_secs(60));
+        let rx = hub_spawn(
+            &self.ctx,
+            &self.littlebit.hub,
+            "POST",
+            "/api/serve".into(),
+            Some(body),
+            Duration::from_secs(60),
+        );
         let s = &mut self.littlebit;
         s.serve_rx = Some(rx);
-        s.progress = Some(Progress { label: "Start model".into(), t0: Instant::now() });
+        s.progress = Some(Progress {
+            label: "Start model".into(),
+            t0: Instant::now(),
+        });
         s.out = None;
     }
 
@@ -532,10 +699,20 @@ impl HermesApp {
                 }
             }
         }
-        let rx = hub_spawn(&self.ctx, &self.littlebit.hub, "POST", "/api/stop".into(), Some(body), Duration::from_secs(20));
+        let rx = hub_spawn(
+            &self.ctx,
+            &self.littlebit.hub,
+            "POST",
+            "/api/stop".into(),
+            Some(body),
+            Duration::from_secs(20),
+        );
         let s = &mut self.littlebit;
         s.stop_rx = Some(rx);
-        s.progress = Some(Progress { label: "Stop server".into(), t0: Instant::now() });
+        s.progress = Some(Progress {
+            label: "Stop server".into(),
+            t0: Instant::now(),
+        });
         s.out = None;
     }
 
@@ -554,7 +731,10 @@ impl HermesApp {
         let s = &mut self.littlebit;
         s.install_rx = Some(rx);
         s.install_id = Some(id.to_string());
-        s.progress = Some(Progress { label: format!("Install {id}"), t0: Instant::now() });
+        s.progress = Some(Progress {
+            label: format!("Install {id}"),
+            t0: Instant::now(),
+        });
         s.out = None;
     }
 
@@ -562,10 +742,20 @@ impl HermesApp {
         if self.littlebit.progress.is_some() {
             return;
         }
-        let rx = hub_spawn(&self.ctx, &self.littlebit.hub, "POST", "/api/packs/verify".into(), Some(json!({})), Duration::from_secs(60));
+        let rx = hub_spawn(
+            &self.ctx,
+            &self.littlebit.hub,
+            "POST",
+            "/api/packs/verify".into(),
+            Some(json!({})),
+            Duration::from_secs(60),
+        );
         let s = &mut self.littlebit;
         s.verify_rx = Some(rx);
-        s.progress = Some(Progress { label: "Verify packs".into(), t0: Instant::now() });
+        s.progress = Some(Progress {
+            label: "Verify packs".into(),
+            t0: Instant::now(),
+        });
         s.out = None;
     }
 
@@ -590,9 +780,18 @@ impl HermesApp {
         let (cmd, label) = if traces {
             (traces_cmd(&self.littlebit.root, &out), "Distill traces")
         } else {
-            let packs: Vec<String> = self.littlebit.dist_packs.split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
+            let packs: Vec<String> = self
+                .littlebit
+                .dist_packs
+                .split(',')
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty())
+                .collect();
             let scope = ["all", "parts", "focused"][self.littlebit.scope.min(2)];
-            (distill_cmd(&self.littlebit.root, &out, scope, &packs), "Distill build")
+            (
+                distill_cmd(&self.littlebit.root, &out, scope, &packs),
+                "Distill build",
+            )
         };
         let rx = c.call("shell.exec", json!({"session_id": sid, "command": cmd}));
         let s = &mut self.littlebit;
@@ -601,7 +800,10 @@ impl HermesApp {
         } else {
             s.build_rx = Some(rx);
         }
-        s.progress = Some(Progress { label: label.to_string(), t0: Instant::now() });
+        s.progress = Some(Progress {
+            label: label.to_string(),
+            t0: Instant::now(),
+        });
         s.out = None;
     }
 
@@ -670,7 +872,10 @@ impl HermesApp {
                                 s.models_note = Some(if code != 0 && !err.is_empty() {
                                     format!("Failed: {err}")
                                 } else {
-                                    format!("No .gguf files under {}/models.", root_or_default(&s.root))
+                                    format!(
+                                        "No .gguf files under {}/models.",
+                                        root_or_default(&s.root)
+                                    )
                                 });
                             } else {
                                 s.models_note = None;
@@ -689,7 +894,13 @@ impl HermesApp {
                     let secs = s.progress.take().map_or(0, |p| p.t0.elapsed().as_secs());
                     s.out = Some(match r {
                         Ok((_, b)) => hub_out("Start model".into(), K_SERVE, &b, secs),
-                        Err(e) => RunOut { label: "Start model".into(), ok: false, head: String::new(), text: e, secs },
+                        Err(e) => RunOut {
+                            label: "Start model".into(),
+                            ok: false,
+                            head: String::new(),
+                            text: e,
+                            secs,
+                        },
                     });
                     reload = true;
                 }
@@ -700,7 +911,13 @@ impl HermesApp {
                     let secs = s.progress.take().map_or(0, |p| p.t0.elapsed().as_secs());
                     s.out = Some(match r {
                         Ok((_, b)) => hub_out("Stop server".into(), K_STOP, &b, secs),
-                        Err(e) => RunOut { label: "Stop server".into(), ok: false, head: String::new(), text: e, secs },
+                        Err(e) => RunOut {
+                            label: "Stop server".into(),
+                            ok: false,
+                            head: String::new(),
+                            text: e,
+                            secs,
+                        },
                     });
                     reload = true;
                 }
@@ -710,10 +927,20 @@ impl HermesApp {
                     s.install_rx = None;
                     let id = s.install_id.take().unwrap_or_default();
                     let secs = s.progress.take().map_or(0, |p| p.t0.elapsed().as_secs());
-                    let label = if id.is_empty() { "Install pack".to_string() } else { format!("Install {id}") };
+                    let label = if id.is_empty() {
+                        "Install pack".to_string()
+                    } else {
+                        format!("Install {id}")
+                    };
                     s.out = Some(match r {
                         Ok((_, b)) => hub_out(label, K_INSTALL, &b, secs),
-                        Err(e) => RunOut { label, ok: false, head: String::new(), text: e, secs },
+                        Err(e) => RunOut {
+                            label,
+                            ok: false,
+                            head: String::new(),
+                            text: e,
+                            secs,
+                        },
                     });
                     reload = true;
                 }
@@ -724,7 +951,13 @@ impl HermesApp {
                     let secs = s.progress.take().map_or(0, |p| p.t0.elapsed().as_secs());
                     s.out = Some(match r {
                         Ok((_, b)) => hub_out("Verify packs".into(), K_VERIFY, &b, secs),
-                        Err(e) => RunOut { label: "Verify packs".into(), ok: false, head: String::new(), text: e, secs },
+                        Err(e) => RunOut {
+                            label: "Verify packs".into(),
+                            ok: false,
+                            head: String::new(),
+                            text: e,
+                            secs,
+                        },
                     });
                 }
             }
@@ -756,16 +989,28 @@ impl HermesApp {
         self.status_line(ui);
         let wide = self.wide;
         let card = if wide { D_CARD } else { CARD };
-        let stroke = if wide { Stroke::new(1.0, D_BORDER) } else { Stroke::NONE };
+        let stroke = if wide {
+            Stroke::new(1.0, D_BORDER)
+        } else {
+            Stroke::NONE
+        };
         let sub = if wide { D_SUB } else { MUTED };
-        let loading = self.littlebit.health_rx.is_some() || self.littlebit.packs_rx.is_some() || self.littlebit.srv_rx.is_some();
+        let loading = self.littlebit.health_rx.is_some()
+            || self.littlebit.packs_rx.is_some()
+            || self.littlebit.srv_rx.is_some();
         let busy = self.littlebit.progress.is_some();
 
         // One action at a time; spinner stays visible above the scroll area.
         if let Some(p) = &self.littlebit.progress {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.add(egui::Label::new(RichText::new(format!("{} ... {}s", p.label, p.t0.elapsed().as_secs())).size(14.0)).wrap());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("{} ... {}s", p.label, p.t0.elapsed().as_secs()))
+                            .size(14.0),
+                    )
+                    .wrap(),
+                );
             });
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
@@ -1034,9 +1279,18 @@ mod tests {
 
     #[test]
     fn hub_url_from_gateway_address() {
-        assert_eq!(hub_from_base("http://127.0.0.1:9120/"), "http://127.0.0.1:11437");
-        assert_eq!(hub_from_base("https://your-pc.your-tailnet.ts.net"), "http://your-pc.your-tailnet.ts.net:11437");
-        assert_eq!(hub_from_base("http://user@10.0.0.5:9120/x"), "http://10.0.0.5:11437");
+        assert_eq!(
+            hub_from_base("http://127.0.0.1:9120/"),
+            "http://127.0.0.1:11437"
+        );
+        assert_eq!(
+            hub_from_base("https://your-pc.your-tailnet.ts.net"),
+            "http://your-pc.your-tailnet.ts.net:11437"
+        );
+        assert_eq!(
+            hub_from_base("http://user@10.0.0.5:9120/x"),
+            "http://10.0.0.5:11437"
+        );
         assert_eq!(hub_from_base("http://[::1]:9120"), "http://[::1]:11437");
         assert_eq!(hub_from_base(""), "http://127.0.0.1:11437");
     }
@@ -1085,7 +1339,10 @@ mod tests {
             "s25_ultra_bridge": {"running": false, "port": 11436}
         });
         let l = serving_lines(&v);
-        assert_eq!(l[0], "Local server running · pid 4321 · port 11435 · http://127.0.0.1:11435/v1");
+        assert_eq!(
+            l[0],
+            "Local server running · pid 4321 · port 11435 · http://127.0.0.1:11435/v1"
+        );
         assert!(l.contains(&"Model: /root/models/tiny.gguf".to_string()));
         assert!(l.contains(&"Loaded models: tiny".to_string()));
 
@@ -1094,20 +1351,37 @@ mod tests {
             "s25_ultra_bridge": {}
         });
         let l = serving_lines(&foreign);
-        assert_eq!(l[0], "Port 11435 is served by model some-model, which littlebit did not start.");
+        assert_eq!(
+            l[0],
+            "Port 11435 is served by model some-model, which littlebit did not start."
+        );
     }
 
     #[test]
     fn result_heads_use_only_returned_fields() {
-        let v: Value = serde_json::json!({"ok": true, "pid": 99, "base_url": "http://127.0.0.1:11435/v1"});
-        assert_eq!(result_head(K_SERVE, &v), "Started pid 99 · http://127.0.0.1:11435/v1");
-        let bad: Value = serde_json::json!({"ok": false, "error": "Model not found locally: x.gguf"});
-        assert_eq!(result_head(K_SERVE, &bad), "Not started: Model not found locally: x.gguf");
+        let v: Value =
+            serde_json::json!({"ok": true, "pid": 99, "base_url": "http://127.0.0.1:11435/v1"});
+        assert_eq!(
+            result_head(K_SERVE, &v),
+            "Started pid 99 · http://127.0.0.1:11435/v1"
+        );
+        let bad: Value =
+            serde_json::json!({"ok": false, "error": "Model not found locally: x.gguf"});
+        assert_eq!(
+            result_head(K_SERVE, &bad),
+            "Not started: Model not found locally: x.gguf"
+        );
 
         let stop: Value = serde_json::json!({"ok": true, "stopped": true, "pid": 77});
-        assert_eq!(result_head(K_STOP, &stop), "Stopped the server this installation started (pid 77).");
+        assert_eq!(
+            result_head(K_STOP, &stop),
+            "Stopped the server this installation started (pid 77)."
+        );
         let stop: Value = serde_json::json!({"ok": true, "stopped": false, "pid": null});
-        assert_eq!(result_head(K_STOP, &stop), "Nothing was running on that port.");
+        assert_eq!(
+            result_head(K_STOP, &stop),
+            "Nothing was running on that port."
+        );
 
         let inst: Value = serde_json::json!({"ok": true, "pack_id": "career", "installed_skills": [{"skill_id": "a"}, {"skill_id": "b"}], "examples_staged": 10, "examples_file": "/d/pack_career.jsonl"});
         assert_eq!(result_head(K_INSTALL, &inst), "2 skill(s) registered as learning from pack career · 10 example(s) staged to /d/pack_career.jsonl");
@@ -1118,16 +1392,26 @@ mod tests {
         assert_eq!(result_head(K_VERIFY, &ver), "3 pack(s) verified: all ok.");
 
         let b: Value = serde_json::json!({"ok": true, "total_examples": 412, "dataset_path": "/d/train.jsonl"});
-        assert_eq!(result_head(K_BUILD, &b), "Dataset build ok=true · 412 example(s) · /d/train.jsonl");
-        let t: Value = serde_json::json!({"ok": true, "exported_samples": 12, "out_jsonl": "/d/traces.jsonl"});
-        assert_eq!(result_head(K_TRACES, &t), "Trace export ok=true · 12 sample(s) · /d/traces.jsonl");
+        assert_eq!(
+            result_head(K_BUILD, &b),
+            "Dataset build ok=true · 412 example(s) · /d/train.jsonl"
+        );
+        let t: Value =
+            serde_json::json!({"ok": true, "exported_samples": 12, "out_jsonl": "/d/traces.jsonl"});
+        assert_eq!(
+            result_head(K_TRACES, &t),
+            "Trace export ok=true · 12 sample(s) · /d/traces.jsonl"
+        );
     }
 
     #[test]
     fn shell_paths_are_quoted_and_keep_tilde_expandable() {
         assert_eq!(shq("a b"), "'a b'");
         assert_eq!(shq("it's"), "'it'\\''s'");
-        assert_eq!(q_path("~/.local/share/littlebit"), "~/'.local/share/littlebit'");
+        assert_eq!(
+            q_path("~/.local/share/littlebit"),
+            "~/'.local/share/littlebit'"
+        );
         assert_eq!(q_path("~"), "~");
         assert_eq!(q_path("/opt/lb root"), "'/opt/lb root'");
         assert_eq!(root_or_default("  "), DEFAULT_ROOT);
@@ -1154,33 +1438,50 @@ mod tests {
         let ok = serde_json::json!({"code": 0, "stdout": "{\n  \"ok\": true,\n  \"total_examples\": 7,\n  \"dataset_path\": \"/d/train.jsonl\"\n}\n", "stderr": ""});
         let o = shell_out("Distill build".into(), K_BUILD, Ok(ok), 4);
         assert!(o.ok);
-        assert_eq!(o.head, "Dataset build ok=true · 7 example(s) · /d/train.jsonl");
+        assert_eq!(
+            o.head,
+            "Dataset build ok=true · 7 example(s) · /d/train.jsonl"
+        );
         assert!(o.text.contains("\"total_examples\": 7"));
 
         let fail = serde_json::json!({"code": 1, "stdout": "{\"ok\": false, \"error\": \"Hermes state.db not found at /h/state.db\"}", "stderr": ""});
         let o = shell_out("Distill build".into(), K_BUILD, Ok(fail), 1);
         assert!(!o.ok);
-        assert_eq!(o.head, "exit code 1: Hermes state.db not found at /h/state.db");
+        assert_eq!(
+            o.head,
+            "exit code 1: Hermes state.db not found at /h/state.db"
+        );
 
         let timed = serde_json::json!({"code": -1, "stdout": "", "stderr": "timeout"});
         let o = shell_out("Distill build".into(), K_BUILD, Ok(timed), 30);
         assert!(!o.ok);
         assert_eq!(o.head, "exit code -1: timeout");
 
-        let blocked = serde_json::json!({"blocked": true, "hint": "not allowed", "code": -1, "output": ""});
+        let blocked =
+            serde_json::json!({"blocked": true, "hint": "not allowed", "code": -1, "output": ""});
         let o = shell_out("Distill build".into(), K_BUILD, Ok(blocked), 0);
         assert!(!o.ok);
         assert_eq!(o.head, "Blocked by the gateway.");
         assert_eq!(o.text, "not allowed");
 
-        let err = shell_out("Distill build".into(), K_BUILD, Err("shell.exec: timed out".into()), 30);
+        let err = shell_out(
+            "Distill build".into(),
+            K_BUILD,
+            Err("shell.exec: timed out".into()),
+            30,
+        );
         assert!(!err.ok);
         assert_eq!(err.text, "shell.exec: timed out");
     }
 
     #[test]
     fn hub_result_and_error_bodies() {
-        let o = hub_out("Start model".into(), K_SERVE, "{\"ok\": true, \"pid\": 5, \"base_url\": \"http://127.0.0.1:11435/v1\"}", 7);
+        let o = hub_out(
+            "Start model".into(),
+            K_SERVE,
+            "{\"ok\": true, \"pid\": 5, \"base_url\": \"http://127.0.0.1:11435/v1\"}",
+            7,
+        );
         assert!(o.ok);
         assert_eq!(o.head, "Started pid 5 · http://127.0.0.1:11435/v1");
         let o = hub_out("Start model".into(), K_SERVE, "{\"ok\": false, \"error\": \"Runtime binary missing: /r/llama-server\", \"hint\": \"install it\"}", 0);
@@ -1190,7 +1491,10 @@ mod tests {
         assert!(!o.ok);
         assert_eq!(o.head, "Hub answered non-JSON.");
 
-        assert_eq!(hub_error(400, "{\"error\": \"Pack not found: x\"}"), "HTTP 400: Pack not found: x");
+        assert_eq!(
+            hub_error(400, "{\"error\": \"Pack not found: x\"}"),
+            "HTTP 400: Pack not found: x"
+        );
         assert_eq!(hub_error(404, "plain"), "HTTP 404: plain");
     }
 

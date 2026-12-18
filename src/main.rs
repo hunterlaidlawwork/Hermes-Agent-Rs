@@ -1,9 +1,15 @@
 //! Desktop build: the same app as the phone, with the sidebar layout once the window is wide.
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1180.0, 780.0]).with_min_inner_size([360.0, 560.0]),
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1180.0, 780.0])
+            .with_min_inner_size([360.0, 560.0]),
         persist_window: false,
         ..Default::default()
     };
-    eframe::run_native("Hermes", options, Box::new(|cc| Ok(Box::new(hermes_mobile::HermesApp::new(cc)))))
+    eframe::run_native(
+        "Hermes",
+        options,
+        Box::new(|cc| Ok(Box::new(hermes_mobile::HermesApp::new(cc)))),
+    )
 }

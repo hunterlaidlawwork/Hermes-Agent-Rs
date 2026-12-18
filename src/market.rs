@@ -37,7 +37,15 @@ struct Look {
 /// Phone = black + Lora + rounded cards; desktop = official violet palette (`self.wide`).
 fn look(wide: bool) -> Look {
     if wide {
-        Look { fg: D_FG, sub: D_SUB, card: D_CARD, border: D_BORDER, accent: D_PRIMARY, active: D_ACTIVE, bubble: D_PANEL }
+        Look {
+            fg: D_FG,
+            sub: D_SUB,
+            card: D_CARD,
+            border: D_BORDER,
+            accent: D_PRIMARY,
+            active: D_ACTIVE,
+            bubble: D_PANEL,
+        }
     } else {
         Look {
             fg: Color32::from_rgb(236, 236, 238),
@@ -54,7 +62,9 @@ fn look(wide: bool) -> Look {
 /// Tab / sub-tab pill. Touch height on phone (44) vs compact on desktop.
 fn pill(ui: &mut egui::Ui, label: &str, on: bool, l: Look, wide: bool) -> egui::Response {
     let h = if wide { 34.0 } else { 44.0 };
-    let text = RichText::new(label).size(if wide { 15.0 } else { 16.0 }).color(if on { Color32::WHITE } else { l.fg });
+    let text = RichText::new(label)
+        .size(if wide { 15.0 } else { 16.0 })
+        .color(if on { Color32::WHITE } else { l.fg });
     let b = egui::Button::new(text)
         .fill(if on { l.active } else { l.card })
         .stroke(Stroke::new(1.0, if on { l.accent } else { l.border }))
@@ -63,11 +73,22 @@ fn pill(ui: &mut egui::Ui, label: &str, on: bool, l: Look, wide: bool) -> egui::
     ui.add(b)
 }
 
-fn btn(ui: &mut egui::Ui, label: &str, on: bool, enabled: bool, l: Look, wide: bool) -> egui::Response {
+fn btn(
+    ui: &mut egui::Ui,
+    label: &str,
+    on: bool,
+    enabled: bool,
+    l: Look,
+    wide: bool,
+) -> egui::Response {
     let h = if wide { 30.0 } else { 44.0 };
     let text = RichText::new(label).size(if wide { 14.0 } else { 16.0 });
     let b = egui::Button::new(text)
-        .fill(if on { l.accent.gamma_multiply(0.45) } else { l.bubble })
+        .fill(if on {
+            l.accent.gamma_multiply(0.45)
+        } else {
+            l.bubble
+        })
         .stroke(Stroke::new(1.0, if on { l.accent } else { l.border }))
         .corner_radius(10)
         .min_size(egui::vec2(0.0, h));
@@ -75,10 +96,15 @@ fn btn(ui: &mut egui::Ui, label: &str, on: bool, enabled: bool, l: Look, wide: b
 }
 
 fn card(l: Look, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new().fill(l.card).stroke(Stroke::new(1.0, l.border)).corner_radius(14).inner_margin(12).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        add(ui);
-    });
+    egui::Frame::new()
+        .fill(l.card)
+        .stroke(Stroke::new(1.0, l.border))
+        .corner_radius(14)
+        .inner_margin(12)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui);
+        });
 }
 
 // ── data ─────────────────────────────────────────────────────────────────────────────────────
@@ -204,7 +230,11 @@ impl PolicyLayer {
     }
 
     fn disabled_tools(&self, slug: &str) -> Vec<String> {
-        self.tools.iter().find(|(c, _)| c == slug).map(|(_, t)| t.clone()).unwrap_or_default()
+        self.tools
+            .iter()
+            .find(|(c, _)| c == slug)
+            .map(|(_, t)| t.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -221,7 +251,9 @@ impl Policy {
     }
 
     fn member_revision(&self) -> Option<String> {
-        self.member().map(|l| l.revision.clone()).filter(|r| !r.is_empty())
+        self.member()
+            .map(|l| l.revision.clone())
+            .filter(|r| !r.is_empty())
     }
 
     fn member_enables(&self, slug: &str) -> bool {
@@ -230,11 +262,15 @@ impl Policy {
 
     /// An org or role layer blocks it: the per-agent switch cannot lift that.
     fn org_locks(&self, slug: &str) -> bool {
-        self.layers.iter().any(|l| l.kind != "member" && !l.allows(slug))
+        self.layers
+            .iter()
+            .any(|l| l.kind != "member" && !l.allows(slug))
     }
 
     fn member_disabled_tools(&self, slug: &str) -> Vec<String> {
-        self.member().map(|l| l.disabled_tools(slug)).unwrap_or_default()
+        self.member()
+            .map(|l| l.disabled_tools(slug))
+            .unwrap_or_default()
     }
 }
 
@@ -323,7 +359,12 @@ fn parse_hub(v: &Value) -> (Vec<HubItem>, u64, u64, u64) {
         })
         .filter(|i| !i.name.is_empty() || !i.identifier.is_empty())
         .collect();
-    (items, v["page"].as_u64().unwrap_or(1), v["total_pages"].as_u64().unwrap_or(1), v["total"].as_u64().unwrap_or(0))
+    (
+        items,
+        v["page"].as_u64().unwrap_or(1),
+        v["total_pages"].as_u64().unwrap_or(1),
+        v["total"].as_u64().unwrap_or(0),
+    )
 }
 
 /// `skills.manage {action: "inspect"}` → a readable preview of the SKILL.md (bounded).
@@ -331,7 +372,11 @@ fn parse_hub_info(v: &Value) -> String {
     let info = &v["info"];
     let desc = s_of(info, "description");
     let source = s_of(info, "source");
-    let tags: Vec<String> = arr(&info["tags"]).iter().map(text_of).filter(|t| !t.is_empty()).collect();
+    let tags: Vec<String> = arr(&info["tags"])
+        .iter()
+        .map(text_of)
+        .filter(|t| !t.is_empty())
+        .collect();
     let preview = s_of(info, "skill_md_preview");
     let mut out = String::new();
     if !desc.is_empty() {
@@ -366,7 +411,12 @@ fn parse_plugins(v: &Value) -> Vec<PluginItem> {
 fn parse_catalog(v: &Value) -> Vec<CatalogRow> {
     arr(&v["connectors"])
         .iter()
-        .map(|c| CatalogRow { slug: s_of(c, "slug"), name: s_of(c, "name"), description: s_of(c, "description"), category: s_of(c, "category") })
+        .map(|c| CatalogRow {
+            slug: s_of(c, "slug"),
+            name: s_of(c, "name"),
+            description: s_of(c, "description"),
+            category: s_of(c, "category"),
+        })
         .filter(|c| !c.slug.is_empty())
         .collect()
 }
@@ -393,7 +443,11 @@ fn join_connectors(cat: &[CatalogRow], list: &[ConnStateRow]) -> Vec<ConnView> {
             let st = list.iter().find(|l| l.connector == c.slug);
             ConnView {
                 slug: c.slug.clone(),
-                name: if c.name.is_empty() { c.slug.clone() } else { c.name.clone() },
+                name: if c.name.is_empty() {
+                    c.slug.clone()
+                } else {
+                    c.name.clone()
+                },
                 description: c.description.clone(),
                 category: c.category.clone(),
                 enabled: st.map(|s| s.enabled).unwrap_or(true),
@@ -439,13 +493,24 @@ fn parse_accounts(v: &Value) -> Vec<AcctRow> {
 fn parse_tools(v: &Value) -> Vec<ToolItem> {
     arr(&v["tools"])
         .iter()
-        .map(|t| ToolItem { slug: s_of(t, "slug"), name: s_of(t, "name"), description: s_of(t, "description"), facet: s_of(t, "facet") })
+        .map(|t| ToolItem {
+            slug: s_of(t, "slug"),
+            name: s_of(t, "name"),
+            description: s_of(t, "description"),
+            facet: s_of(t, "facet"),
+        })
         .filter(|t| !t.slug.is_empty() || !t.name.is_empty())
         .collect()
 }
 
 fn parse_policy(v: &Value) -> Policy {
-    let strings = |x: &Value| -> Vec<String> { arr(x).iter().map(text_of).filter(|s| !s.is_empty()).collect() };
+    let strings = |x: &Value| -> Vec<String> {
+        arr(x)
+            .iter()
+            .map(text_of)
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
     let layers = arr(&v["layers"])
         .iter()
         .map(|l| {
@@ -468,7 +533,11 @@ fn parse_policy(v: &Value) -> Policy {
         })
         .collect();
     let e = &v["effective"];
-    Policy { layers, effective_mode: s_of(e, "mode"), effective_revision: s_of(e, "revision") }
+    Policy {
+        layers,
+        effective_mode: s_of(e, "mode"),
+        effective_revision: s_of(e, "revision"),
+    }
 }
 
 fn parse_op(v: &Value) -> ConnectOp {
@@ -547,7 +616,8 @@ fn valid_alias(s: &str) -> bool {
     !b.is_empty()
         && b.len() <= 32
         && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
-        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }
 
 fn short(s: &str) -> String {
@@ -558,14 +628,22 @@ fn short(s: &str) -> String {
 fn enc(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()
 }
 
 // ── HTTP: the parent `rest_call` has no PUT, and skills toggle / toolset toggle need it ──────
-fn mkt_api(base: &str, token: &str, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
+fn mkt_api(
+    base: &str,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> Result<Value, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(30)))
         .http_status_as_error(false)
@@ -573,16 +651,34 @@ fn mkt_api(base: &str, token: &str, method: &str, path: &str, body: Option<Value
         .into();
     let url = format!("{}{path}", base.trim().trim_end_matches('/'));
     let resp = match (method, body) {
-        ("GET", _) => agent.get(&url).header("X-Hermes-Session-Token", token).call(),
-        ("POST", Some(b)) => agent.post(&url).header("X-Hermes-Session-Token", token).send_json(&b),
-        ("PUT", Some(b)) => agent.put(&url).header("X-Hermes-Session-Token", token).send_json(&b),
-        ("PATCH", Some(b)) => agent.patch(&url).header("X-Hermes-Session-Token", token).send_json(&b),
-        ("DELETE", _) => agent.delete(&url).header("X-Hermes-Session-Token", token).call(),
+        ("GET", _) => agent
+            .get(&url)
+            .header("X-Hermes-Session-Token", token)
+            .call(),
+        ("POST", Some(b)) => agent
+            .post(&url)
+            .header("X-Hermes-Session-Token", token)
+            .send_json(&b),
+        ("PUT", Some(b)) => agent
+            .put(&url)
+            .header("X-Hermes-Session-Token", token)
+            .send_json(&b),
+        ("PATCH", Some(b)) => agent
+            .patch(&url)
+            .header("X-Hermes-Session-Token", token)
+            .send_json(&b),
+        ("DELETE", _) => agent
+            .delete(&url)
+            .header("X-Hermes-Session-Token", token)
+            .call(),
         _ => return Err(format!("unsupported request {method} {path}")),
     };
     let mut resp = resp.map_err(|e| format!("network: {e}"))?;
     let status = resp.status();
-    let v: Value = resp.body_mut().read_json().map_err(|e| format!("HTTP {status}: unreadable body ({e})"))?;
+    let v: Value = resp
+        .body_mut()
+        .read_json()
+        .map_err(|e| format!("HTTP {status}: unreadable body ({e})"))?;
     if status.is_success() {
         Ok(v)
     } else {
@@ -690,11 +786,24 @@ impl HermesApp {
         let wide = self.wide;
         let l = look(wide);
         if self.conn != Conn::On || self.client.is_none() {
-            ui.add(egui::Label::new(RichText::new("Not connected to the gateway. Connect in Settings first.").color(l.sub).size(16.0)).wrap());
+            ui.add(
+                egui::Label::new(
+                    RichText::new("Not connected to the gateway. Connect in Settings first.")
+                        .color(l.sub)
+                        .size(16.0),
+                )
+                .wrap(),
+            );
             return;
         }
         ui.horizontal_wrapped(|ui| {
-            for (t, label) in [(Tab::Skills, "Skills"), (Tab::Plugins, "Plugins"), (Tab::Connectors, "Connectors"), (Tab::Messaging, "Messaging"), (Tab::Toolsets, "Toolsets")] {
+            for (t, label) in [
+                (Tab::Skills, "Skills"),
+                (Tab::Plugins, "Plugins"),
+                (Tab::Connectors, "Connectors"),
+                (Tab::Messaging, "Messaging"),
+                (Tab::Toolsets, "Toolsets"),
+            ] {
                 if pill(ui, label, self.mkt.tab == t, l, wide).clicked() && self.mkt.tab != t {
                     self.mkt.tab = t;
                 }
@@ -762,7 +871,11 @@ impl HermesApp {
 
     fn mkt_rest(&self, method: &'static str, path: String, body: Option<Value>) -> Answer {
         let (tx, rx) = channel();
-        let (base, token, ctx) = (self.settings.base_url.clone(), self.settings.token.trim().to_string(), self.ctx.clone());
+        let (base, token, ctx) = (
+            self.settings.base_url.clone(),
+            self.settings.token.trim().to_string(),
+            self.ctx.clone(),
+        );
         std::thread::spawn(move || {
             let _ = tx.send(mkt_api(&base, &token, method, &path, body));
             ctx.request_repaint();
@@ -786,7 +899,11 @@ impl HermesApp {
                 }
                 for pr in &self.profiles {
                     let on = cur.as_deref() == Some(pr.name.as_str());
-                    let label = if pr.display.is_empty() { pr.name.clone() } else { pr.display.clone() };
+                    let label = if pr.display.is_empty() {
+                        pr.name.clone()
+                    } else {
+                        pr.display.clone()
+                    };
                     if pill(ui, &label, on, l, wide).clicked() && !on {
                         pick = Some(Some(pr.name.clone()));
                     }
@@ -862,7 +979,8 @@ impl HermesApp {
 
     fn mkt_load_hub(&mut self, page: u64, append: bool) {
         let Some(c) = self.client.clone() else { return };
-        let params = self.mkt_params(json!({"action": "browse", "page": page, "page_size": HUB_PAGE_SIZE}));
+        let params =
+            self.mkt_params(json!({"action": "browse", "page": page, "page_size": HUB_PAGE_SIZE}));
         self.mkt.hub_append = append;
         self.mkt.hub_rx = Some(c.call("skills.manage", params));
     }
@@ -927,7 +1045,8 @@ impl HermesApp {
     // ── actions ──────────────────────────────────────────────────────────────────────────────
     fn mkt_toggle_skill(&mut self, name: &str, enabled: bool) {
         let path = format!("/api/skills/toggle{}", self.mkt_scope_q());
-        self.mkt.skill_toggle_rx = Some(self.mkt_rest("PUT", path, Some(json!({"name": name, "enabled": enabled}))));
+        self.mkt.skill_toggle_rx =
+            Some(self.mkt_rest("PUT", path, Some(json!({"name": name, "enabled": enabled}))));
     }
 
     fn mkt_pick_hub(&mut self, i: usize) {
@@ -938,7 +1057,9 @@ impl HermesApp {
         }
         self.mkt.hub_sel = Some(i);
         self.mkt.hub_preview.clear();
-        let Some(it) = self.mkt.hub_items.get(i).cloned() else { return };
+        let Some(it) = self.mkt.hub_items.get(i).cloned() else {
+            return;
+        };
         let Some(c) = self.client.clone() else { return };
         let params = self.mkt_params(json!({"action": "inspect", "query": it.identifier}));
         self.mkt.hub_inspect_rx = Some(c.call("skills.manage", params));
@@ -967,7 +1088,9 @@ impl HermesApp {
 
     fn mkt_connect(&mut self, slug: &str, reconnect: bool) {
         let Some(c) = self.client.clone() else { return };
-        let params = self.mkt_params(json!({"owner": {"type": "account"}, "connectors": [slug], "reconnect": reconnect}));
+        let params = self.mkt_params(
+            json!({"owner": {"type": "account"}, "connectors": [slug], "reconnect": reconnect}),
+        );
         self.mkt.conn_connect_rx = Some(c.call("connectors.connect", params));
         self.status = format!("Starting authorization for {slug}…");
     }
@@ -1033,7 +1156,10 @@ impl HermesApp {
                         if let Some(s) = self.mkt.skills.iter_mut().find(|s| s.name == name) {
                             s.enabled = on;
                         }
-                        self.status = format!("{name} {} for this profile.", if on { "enabled" } else { "disabled" });
+                        self.status = format!(
+                            "{name} {} for this profile.",
+                            if on { "enabled" } else { "disabled" }
+                        );
                     }
                     Err(e) => self.status = format!("Failed: skill toggle: {e}"),
                 }
@@ -1051,7 +1177,12 @@ impl HermesApp {
                         self.mkt.hub_total = total;
                         if append {
                             for it in items.drain(..) {
-                                if !self.mkt.hub_items.iter().any(|x| x.identifier == it.identifier && x.name == it.name) {
+                                if !self
+                                    .mkt
+                                    .hub_items
+                                    .iter()
+                                    .any(|x| x.identifier == it.identifier && x.name == it.name)
+                                {
                                     self.mkt.hub_items.push(it);
                                 }
                             }
@@ -1072,7 +1203,11 @@ impl HermesApp {
                 self.mkt.hub_preview = match r {
                     Ok(v) => {
                         let t = parse_hub_info(&v);
-                        if t.is_empty() { "No preview returned for this skill.".into() } else { t }
+                        if t.is_empty() {
+                            "No preview returned for this skill.".into()
+                        } else {
+                            t
+                        }
                     }
                     Err(e) => format!("Failed: inspect: {e}"),
                 };
@@ -1084,10 +1219,12 @@ impl HermesApp {
                 match r {
                     Ok(v) if v["installed"].as_bool() == Some(false) => {
                         let why: String = text_of(&v).chars().take(240).collect();
-                        self.status = format!("Failed: {} was not installed: {why}", self.mkt.installing);
+                        self.status =
+                            format!("Failed: {} was not installed: {why}", self.mkt.installing);
                     }
                     Ok(_) => {
-                        self.status = format!("Installed {} into this profile.", self.mkt.installing);
+                        self.status =
+                            format!("Installed {} into this profile.", self.mkt.installing);
                         // The installed list is now stale; reload it.
                         self.mkt.skills_loaded = false;
                         self.mkt_load_skills();
@@ -1123,7 +1260,8 @@ impl HermesApp {
                 match r {
                     Ok(v) => {
                         self.mkt.conn_catalog = parse_catalog(&v);
-                        self.mkt.conn_view = join_connectors(&self.mkt.conn_catalog, &self.mkt.conn_map);
+                        self.mkt.conn_view =
+                            join_connectors(&self.mkt.conn_catalog, &self.mkt.conn_map);
                     }
                     Err(e) => self.status = format!("Failed: connector catalog: {e}"),
                 }
@@ -1135,7 +1273,8 @@ impl HermesApp {
                 match r {
                     Ok(v) => {
                         self.mkt.conn_map = parse_conn_list(&v);
-                        self.mkt.conn_view = join_connectors(&self.mkt.conn_catalog, &self.mkt.conn_map);
+                        self.mkt.conn_view =
+                            join_connectors(&self.mkt.conn_catalog, &self.mkt.conn_map);
                     }
                     Err(e) => self.status = format!("Failed: connectors: {e}"),
                 }
@@ -1301,7 +1440,10 @@ impl HermesApp {
                         let changed = arr(&v["changed"]).len();
                         let unknown: Vec<String> = arr(&v["unknown"]).iter().map(text_of).collect();
                         if changed == 0 && !unknown.is_empty() {
-                            self.status = format!("Failed: toolset not recognised by the gateway: {}", unknown.join(", "));
+                            self.status = format!(
+                                "Failed: toolset not recognised by the gateway: {}",
+                                unknown.join(", ")
+                            );
                         } else {
                             self.status.clear();
                         }
@@ -1319,12 +1461,15 @@ impl HermesApp {
         let l = look(wide);
         ui.horizontal_wrapped(|ui| {
             for (s, label) in [(SkillSub::Installed, "Installed"), (SkillSub::Hub, "Hub")] {
-                if pill(ui, label, self.mkt.skills_sub == s, l, wide).clicked() && self.mkt.skills_sub != s {
+                if pill(ui, label, self.mkt.skills_sub == s, l, wide).clicked()
+                    && self.mkt.skills_sub != s
+                {
                     self.mkt.skills_sub = s;
                 }
             }
         });
-        if self.mkt.skills_sub == SkillSub::Hub && !self.mkt.hub_loaded && self.mkt.hub_rx.is_none() {
+        if self.mkt.skills_sub == SkillSub::Hub && !self.mkt.hub_loaded && self.mkt.hub_rx.is_none()
+        {
             self.mkt_load_hub(1, false);
         }
         match self.mkt.skills_sub {
@@ -1339,7 +1484,11 @@ impl HermesApp {
         let mut toggle: Option<(String, bool)> = None;
         let busy = self.mkt.skill_toggle_rx.is_some();
         {
-            ui.add(egui::TextEdit::singleline(&mut self.mkt.skill_q).hint_text("Filter skills by name, category or description").desired_width(f32::INFINITY));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.mkt.skill_q)
+                    .hint_text("Filter skills by name, category or description")
+                    .desired_width(f32::INFINITY),
+            );
             let q = self.mkt.skill_q.trim().to_lowercase();
             let n = self.mkt.skills.len();
             let off = self.mkt.skills.iter().filter(|s| !s.enabled).count();
@@ -1349,44 +1498,111 @@ impl HermesApp {
                 .iter()
                 .enumerate()
                 .filter(|(_, s)| {
-                    q.is_empty() || s.name.to_lowercase().contains(&q) || s.category.to_lowercase().contains(&q) || s.desc.to_lowercase().contains(&q)
+                    q.is_empty()
+                        || s.name.to_lowercase().contains(&q)
+                        || s.category.to_lowercase().contains(&q)
+                        || s.desc.to_lowercase().contains(&q)
                 })
                 .map(|(i, _)| i)
                 .collect();
             let capped = if idx.len() > 300 { " (first 300)" } else { "" };
-            ui.add(egui::Label::new(RichText::new(format!("{n} installed · {off} disabled · {} shown{capped}", idx.len())).color(l.sub).size(13.0)).wrap());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!(
+                        "{n} installed · {off} disabled · {} shown{capped}",
+                        idx.len()
+                    ))
+                    .color(l.sub)
+                    .size(13.0),
+                )
+                .wrap(),
+            );
             if n == 0 {
-                ui.add(egui::Label::new(RichText::new("No skills reported for this profile.").color(l.sub).size(15.0)).wrap());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("No skills reported for this profile.")
+                            .color(l.sub)
+                            .size(15.0),
+                    )
+                    .wrap(),
+                );
             }
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                for &i in idx.iter().take(300) {
-                    let s = &self.mkt.skills[i];
-                    card(l, ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.add(egui::Label::new(RichText::new(&s.name).font(FontId::new(if wide { 16.0 } else { 18.0 }, bold())).color(l.fg)).wrap());
-                                let mut meta = format!("{} · {}", if s.category.is_empty() { "general" } else { &s.category }, if s.provenance.is_empty() { "unknown" } else { &s.provenance });
-                                if s.usage > 0 {
-                                    meta.push_str(&format!(" · used {}", s.usage));
-                                }
-                                if s.locked {
-                                    meta.push_str(" · locked");
-                                }
-                                ui.add(egui::Label::new(RichText::new(meta).color(l.sub).size(13.0)).wrap());
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    for &i in idx.iter().take(300) {
+                        let s = &self.mkt.skills[i];
+                        card(l, ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&s.name)
+                                                .font(FontId::new(
+                                                    if wide { 16.0 } else { 18.0 },
+                                                    bold(),
+                                                ))
+                                                .color(l.fg),
+                                        )
+                                        .wrap(),
+                                    );
+                                    let mut meta = format!(
+                                        "{} · {}",
+                                        if s.category.is_empty() {
+                                            "general"
+                                        } else {
+                                            &s.category
+                                        },
+                                        if s.provenance.is_empty() {
+                                            "unknown"
+                                        } else {
+                                            &s.provenance
+                                        }
+                                    );
+                                    if s.usage > 0 {
+                                        meta.push_str(&format!(" · used {}", s.usage));
+                                    }
+                                    if s.locked {
+                                        meta.push_str(" · locked");
+                                    }
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(meta).color(l.sub).size(13.0),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if btn(
+                                        ui,
+                                        if s.enabled { "Enabled" } else { "Disabled" },
+                                        s.enabled,
+                                        !busy,
+                                        l,
+                                        wide,
+                                    )
+                                    .clicked()
+                                    {
+                                        toggle = Some((s.name.clone(), !s.enabled));
+                                    }
+                                });
                             });
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if btn(ui, if s.enabled { "Enabled" } else { "Disabled" }, s.enabled, !busy, l, wide).clicked() {
-                                    toggle = Some((s.name.clone(), !s.enabled));
-                                }
-                            });
+                            if !s.desc.is_empty() {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&s.desc).color(l.sub).size(if wide {
+                                            13.0
+                                        } else {
+                                            14.0
+                                        }),
+                                    )
+                                    .wrap(),
+                                );
+                            }
                         });
-                        if !s.desc.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(&s.desc).color(l.sub).size(if wide { 13.0 } else { 14.0 })).wrap());
-                        }
-                    });
-                    ui.add_space(6.0);
-                }
-            });
+                        ui.add_space(6.0);
+                    }
+                });
         }
         if let Some((name, on)) = toggle {
             self.mkt_toggle_skill(&name, on);
@@ -1407,7 +1623,8 @@ impl HermesApp {
                     refresh = true;
                 }
                 let more_on = self.mkt.hub_page < self.mkt.hub_pages && self.mkt.hub_rx.is_none();
-                let pages_label = format!("Load more ({}/{})", self.mkt.hub_page, self.mkt.hub_pages);
+                let pages_label =
+                    format!("Load more ({}/{})", self.mkt.hub_page, self.mkt.hub_pages);
                 if btn(ui, &pages_label, false, more_on, l, wide).clicked() {
                     more = true;
                 }
@@ -1415,8 +1632,23 @@ impl HermesApp {
                     ui.spinner();
                 }
             });
-            ui.add(egui::Label::new(RichText::new(format!("{} loaded of {} hub skills", self.mkt.hub_items.len(), self.mkt.hub_total)).color(l.sub).size(13.0)).wrap());
-            ui.add(egui::TextEdit::singleline(&mut self.mkt.hub_q).hint_text("Filter loaded hub skills (hub search is broken upstream)").desired_width(f32::INFINITY));
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!(
+                        "{} loaded of {} hub skills",
+                        self.mkt.hub_items.len(),
+                        self.mkt.hub_total
+                    ))
+                    .color(l.sub)
+                    .size(13.0),
+                )
+                .wrap(),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut self.mkt.hub_q)
+                    .hint_text("Filter loaded hub skills (hub search is broken upstream)")
+                    .desired_width(f32::INFINITY),
+            );
             let q = self.mkt.hub_q.trim().to_lowercase();
             let idx: Vec<usize> = self
                 .mkt
@@ -1424,48 +1656,116 @@ impl HermesApp {
                 .iter()
                 .enumerate()
                 .filter(|(_, i)| {
-                    q.is_empty() || i.name.to_lowercase().contains(&q) || i.description.to_lowercase().contains(&q) || i.identifier.to_lowercase().contains(&q)
+                    q.is_empty()
+                        || i.name.to_lowercase().contains(&q)
+                        || i.description.to_lowercase().contains(&q)
+                        || i.identifier.to_lowercase().contains(&q)
                 })
                 .map(|(i, _)| i)
                 .collect();
             if self.mkt.hub_items.is_empty() && self.mkt.hub_rx.is_none() {
-                ui.add(egui::Label::new(RichText::new("No hub items loaded yet.").color(l.sub).size(15.0)).wrap());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("No hub items loaded yet.")
+                            .color(l.sub)
+                            .size(15.0),
+                    )
+                    .wrap(),
+                );
             } else if idx.is_empty() {
                 ui.add(egui::Label::new(RichText::new("No loaded hub skill matches this filter. Load more pages or clear the filter.").color(l.sub).size(15.0)).wrap());
             }
             let sel = self.mkt.hub_sel;
             let preview = self.mkt.hub_preview.clone();
             let installing = self.mkt.installing.clone();
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                for &i in &idx {
-                    let it = &self.mkt.hub_items[i];
-                    card(l, ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let title = ui
-                                .add(egui::Label::new(RichText::new(if it.name.is_empty() { &it.identifier } else { &it.name }).font(FontId::new(if wide { 16.0 } else { 18.0 }, bold())).color(l.fg)).wrap().sense(Sense::click()))
-                                .on_hover_text("Show the SKILL.md preview");
-                            if title.clicked() {
-                                pick = Some(i);
-                            }
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let label = if !installing.is_empty() && installing == it.name { "Installing…".to_string() } else { "Install".to_string() };
-                                if btn(ui, &label, true, !busy, l, wide).clicked() {
-                                    install = Some(it.clone());
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    for &i in &idx {
+                        let it = &self.mkt.hub_items[i];
+                        card(l, ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let title = ui
+                                    .add(
+                                        egui::Label::new(
+                                            RichText::new(if it.name.is_empty() {
+                                                &it.identifier
+                                            } else {
+                                                &it.name
+                                            })
+                                            .font(FontId::new(
+                                                if wide { 16.0 } else { 18.0 },
+                                                bold(),
+                                            ))
+                                            .color(l.fg),
+                                        )
+                                        .wrap()
+                                        .sense(Sense::click()),
+                                    )
+                                    .on_hover_text("Show the SKILL.md preview");
+                                if title.clicked() {
+                                    pick = Some(i);
                                 }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let label = if !installing.is_empty() && installing == it.name {
+                                        "Installing…".to_string()
+                                    } else {
+                                        "Install".to_string()
+                                    };
+                                    if btn(ui, &label, true, !busy, l, wide).clicked() {
+                                        install = Some(it.clone());
+                                    }
+                                });
                             });
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "{} · {} · {}",
+                                        if it.source.is_empty() {
+                                            "hub"
+                                        } else {
+                                            &it.source
+                                        },
+                                        if it.trust.is_empty() {
+                                            "unrated"
+                                        } else {
+                                            &it.trust
+                                        },
+                                        it.identifier
+                                    ))
+                                    .color(l.sub)
+                                    .size(12.0),
+                                )
+                                .wrap(),
+                            );
+                            if !it.description.is_empty() {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&it.description).color(l.sub).size(if wide {
+                                            13.0
+                                        } else {
+                                            14.0
+                                        }),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                            if sel == Some(i) {
+                                let body = if preview.is_empty() {
+                                    "Loading preview…"
+                                } else {
+                                    &preview
+                                };
+                                ui.add(
+                                    egui::Label::new(RichText::new(body).monospace().size(12.0))
+                                        .wrap()
+                                        .selectable(true),
+                                );
+                            }
                         });
-                        ui.add(egui::Label::new(RichText::new(format!("{} · {} · {}", if it.source.is_empty() { "hub" } else { &it.source }, if it.trust.is_empty() { "unrated" } else { &it.trust }, it.identifier)).color(l.sub).size(12.0)).wrap());
-                        if !it.description.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(&it.description).color(l.sub).size(if wide { 13.0 } else { 14.0 })).wrap());
-                        }
-                        if sel == Some(i) {
-                            let body = if preview.is_empty() { "Loading preview…" } else { &preview };
-                            ui.add(egui::Label::new(RichText::new(body).monospace().size(12.0)).wrap().selectable(true));
-                        }
-                    });
-                    ui.add_space(6.0);
-                }
-            });
+                        ui.add_space(6.0);
+                    }
+                });
         }
         if refresh {
             self.mkt.hub_items.clear();
@@ -1493,35 +1793,105 @@ impl HermesApp {
         let busy = self.mkt.plugin_toggle_rx.is_some();
         {
             let on = self.mkt.plugins.iter().filter(|p| p.enabled).count();
-            ui.add(egui::TextEdit::singleline(&mut self.mkt.plugin_q).hint_text("Filter plugins").desired_width(f32::INFINITY));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.mkt.plugin_q)
+                    .hint_text("Filter plugins")
+                    .desired_width(f32::INFINITY),
+            );
             let q = self.mkt.plugin_q.trim().to_lowercase();
             let n = self.mkt.plugins.len();
-            ui.add(egui::Label::new(RichText::new(format!("{n} plugins · {on} enabled")).color(l.sub).size(13.0)).wrap());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!("{n} plugins · {on} enabled"))
+                        .color(l.sub)
+                        .size(13.0),
+                )
+                .wrap(),
+            );
             if n == 0 {
-                ui.add(egui::Label::new(RichText::new("No plugins reported for this profile.").color(l.sub).size(15.0)).wrap());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("No plugins reported for this profile.")
+                            .color(l.sub)
+                            .size(15.0),
+                    )
+                    .wrap(),
+                );
             }
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                for p in self.mkt.plugins.iter().filter(|p| q.is_empty() || p.name.to_lowercase().contains(&q) || p.key.to_lowercase().contains(&q) || p.desc.to_lowercase().contains(&q)) {
-                    card(l, ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.add(egui::Label::new(RichText::new(&p.name).font(FontId::new(if wide { 16.0 } else { 18.0 }, bold())).color(l.fg)).wrap());
-                                ui.add(egui::Label::new(RichText::new(format!("v{} · {} · {} tools · {}", p.version, p.source, p.tools, p.key)).color(l.sub).size(13.0)).wrap());
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    for p in self.mkt.plugins.iter().filter(|p| {
+                        q.is_empty()
+                            || p.name.to_lowercase().contains(&q)
+                            || p.key.to_lowercase().contains(&q)
+                            || p.desc.to_lowercase().contains(&q)
+                    }) {
+                        card(l, ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&p.name)
+                                                .font(FontId::new(
+                                                    if wide { 16.0 } else { 18.0 },
+                                                    bold(),
+                                                ))
+                                                .color(l.fg),
+                                        )
+                                        .wrap(),
+                                    );
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(format!(
+                                                "v{} · {} · {} tools · {}",
+                                                p.version, p.source, p.tools, p.key
+                                            ))
+                                            .color(l.sub)
+                                            .size(13.0),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if btn(
+                                        ui,
+                                        if p.enabled { "Enabled" } else { "Off" },
+                                        p.enabled,
+                                        !busy,
+                                        l,
+                                        wide,
+                                    )
+                                    .clicked()
+                                    {
+                                        toggle = Some((p.key.clone(), !p.enabled));
+                                    }
+                                });
                             });
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if btn(ui, if p.enabled { "Enabled" } else { "Off" }, p.enabled, !busy, l, wide).clicked() {
-                                    toggle = Some((p.key.clone(), !p.enabled));
-                                }
-                            });
+                            let first: String = p
+                                .desc
+                                .lines()
+                                .next()
+                                .unwrap_or("")
+                                .chars()
+                                .take(200)
+                                .collect();
+                            if !first.is_empty() {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(first).color(l.sub).size(if wide {
+                                            13.0
+                                        } else {
+                                            14.0
+                                        }),
+                                    )
+                                    .wrap(),
+                                );
+                            }
                         });
-                        let first: String = p.desc.lines().next().unwrap_or("").chars().take(200).collect();
-                        if !first.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(first).color(l.sub).size(if wide { 13.0 } else { 14.0 })).wrap());
-                        }
-                    });
-                    ui.add_space(6.0);
-                }
-            });
+                        ui.add_space(6.0);
+                    }
+                });
         }
         if let Some((key, on)) = toggle {
             self.mkt_toggle_plugin(&key, on);
@@ -1552,10 +1922,30 @@ impl HermesApp {
         {
             let connected = self.mkt.conn_view.iter().filter(|c| c.connected).count();
             ui.horizontal_wrapped(|ui| {
-                if btn(ui, "Refresh", false, self.mkt.conn_catalog_rx.is_none(), l, wide).clicked() {
+                if btn(
+                    ui,
+                    "Refresh",
+                    false,
+                    self.mkt.conn_catalog_rx.is_none(),
+                    l,
+                    wide,
+                )
+                .clicked()
+                {
                     refresh = true;
                 }
-                ui.add(egui::Label::new(RichText::new(format!("{connected} connected · {} accounts · {} in catalog", self.mkt.accounts.len(), self.mkt.conn_view.len())).color(l.sub).size(13.0)).wrap());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "{connected} connected · {} accounts · {} in catalog",
+                            self.mkt.accounts.len(),
+                            self.mkt.conn_view.len()
+                        ))
+                        .color(l.sub)
+                        .size(13.0),
+                    )
+                    .wrap(),
+                );
             });
             // Rename editor lives above the list so the list itself never mutates state while drawing.
             if !self.mkt.rename_for.is_empty() {
@@ -1565,15 +1955,41 @@ impl HermesApp {
                     .accounts
                     .iter()
                     .find(|a| a.id == id)
-                    .map(|a| if !a.alias.is_empty() { a.alias.clone() } else if !a.label.is_empty() { a.label.clone() } else { a.connector.clone() })
+                    .map(|a| {
+                        if !a.alias.is_empty() {
+                            a.alias.clone()
+                        } else if !a.label.is_empty() {
+                            a.label.clone()
+                        } else {
+                            a.connector.clone()
+                        }
+                    })
                     .unwrap_or_else(|| id.clone());
                 card(l, ui, |ui| {
-                    ui.label(RichText::new(format!("Rename {who}")).font(FontId::new(16.0, bold())).color(l.fg));
-                    ui.add(egui::Label::new(RichText::new("Lowercase letters, digits and dashes; 32 characters max.").color(l.sub).size(13.0)).wrap());
+                    ui.label(
+                        RichText::new(format!("Rename {who}"))
+                            .font(FontId::new(16.0, bold()))
+                            .color(l.fg),
+                    );
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(
+                                "Lowercase letters, digits and dashes; 32 characters max.",
+                            )
+                            .color(l.sub)
+                            .size(13.0),
+                        )
+                        .wrap(),
+                    );
                     ui.horizontal_wrapped(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.mkt.rename_text).hint_text("account name").desired_width(if wide { 260.0 } else { 150.0 }));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.mkt.rename_text)
+                                .hint_text("account name")
+                                .desired_width(if wide { 260.0 } else { 150.0 }),
+                        );
                         if btn(ui, "Save", true, self.mkt.rename_rx.is_none(), l, wide).clicked() {
-                            rename_save = Some((id.clone(), self.mkt.rename_text.trim().to_lowercase()));
+                            rename_save =
+                                Some((id.clone(), self.mkt.rename_text.trim().to_lowercase()));
                         }
                         if btn(ui, "Cancel", false, true, l, wide).clicked() {
                             rename_cancel = true;
@@ -1582,7 +1998,11 @@ impl HermesApp {
                 });
                 ui.add_space(6.0);
             }
-            ui.add(egui::TextEdit::singleline(&mut self.mkt.conn_filter).hint_text("Filter connectors").desired_width(f32::INFINITY));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.mkt.conn_filter)
+                    .hint_text("Filter connectors")
+                    .desired_width(f32::INFINITY),
+            );
             let accounts = self.mkt.accounts.clone();
             let q = self.mkt.conn_filter.trim().to_lowercase();
             let rows: Vec<ConnView> = self
@@ -1600,93 +2020,174 @@ impl HermesApp {
                 .collect();
             let empty_catalog = self.mkt.conn_view.is_empty();
             let remove_for = self.mkt.remove_for.clone();
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                if !accounts.is_empty() {
-                    ui.label(RichText::new("Connected accounts").font(FontId::new(16.0, bold())).color(l.fg));
-                    for a in &accounts {
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    if !accounts.is_empty() {
+                        ui.label(
+                            RichText::new("Connected accounts")
+                                .font(FontId::new(16.0, bold()))
+                                .color(l.fg),
+                        );
+                        for a in &accounts {
+                            card(l, ui, |ui| {
+                                let title = if !a.alias.is_empty() {
+                                    a.alias.clone()
+                                } else if !a.label.is_empty() {
+                                    a.label.clone()
+                                } else {
+                                    a.connector.clone()
+                                };
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(title)
+                                            .font(FontId::new(
+                                                if wide { 16.0 } else { 18.0 },
+                                                bold(),
+                                            ))
+                                            .color(l.fg),
+                                    )
+                                    .wrap(),
+                                );
+                                let mut meta = format!("{} · {}", a.connector, a.status);
+                                if !a.active {
+                                    meta.push_str(" · inactive");
+                                }
+                                if a.disabled {
+                                    meta.push_str(" · retired");
+                                }
+                                if !a.label.is_empty() && a.label != a.alias {
+                                    meta.push_str(&format!(" · {}", a.label));
+                                }
+                                ui.add(
+                                    egui::Label::new(RichText::new(meta).color(l.sub).size(13.0))
+                                        .wrap(),
+                                );
+                                if remove_for == a.id {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(
+                                            RichText::new("Remove this account?")
+                                                .color(l.fg)
+                                                .size(14.0),
+                                        );
+                                        if btn(ui, "Confirm", true, true, l, wide).clicked() {
+                                            remove_confirm = Some(a.id.clone());
+                                        }
+                                        if btn(ui, "Cancel", false, true, l, wide).clicked() {
+                                            remove_cancel = true;
+                                        }
+                                    });
+                                } else {
+                                    ui.horizontal_wrapped(|ui| {
+                                        if btn(ui, "Rename", false, true, l, wide).clicked() {
+                                            rename_start = Some((a.id.clone(), a.alias.clone()));
+                                        }
+                                        if btn(ui, "Remove", false, true, l, wide).clicked() {
+                                            remove_start = Some(a.id.clone());
+                                        }
+                                    });
+                                }
+                            });
+                            ui.add_space(6.0);
+                        }
+                        ui.add_space(8.0);
+                    }
+                    ui.label(
+                        RichText::new("Connector catalog")
+                            .font(FontId::new(16.0, bold()))
+                            .color(l.fg),
+                    );
+                    if rows.is_empty() {
+                        let msg = if empty_catalog {
+                            "No connectors loaded."
+                        } else {
+                            "No connector matches this filter."
+                        };
+                        ui.add(egui::Label::new(RichText::new(msg).color(l.sub).size(15.0)).wrap());
+                    }
+                    for c in &rows {
                         card(l, ui, |ui| {
-                            let title = if !a.alias.is_empty() { a.alias.clone() } else if !a.label.is_empty() { a.label.clone() } else { a.connector.clone() };
-                            ui.add(egui::Label::new(RichText::new(title).font(FontId::new(if wide { 16.0 } else { 18.0 }, bold())).color(l.fg)).wrap());
-                            let mut meta = format!("{} · {}", a.connector, a.status);
-                            if !a.active {
-                                meta.push_str(" · inactive");
-                            }
-                            if a.disabled {
-                                meta.push_str(" · retired");
-                            }
-                            if !a.label.is_empty() && a.label != a.alias {
-                                meta.push_str(&format!(" · {}", a.label));
-                            }
-                            ui.add(egui::Label::new(RichText::new(meta).color(l.sub).size(13.0)).wrap());
-                            if remove_for == a.id {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(RichText::new("Remove this account?").color(l.fg).size(14.0));
-                                    if btn(ui, "Confirm", true, true, l, wide).clicked() {
-                                        remove_confirm = Some(a.id.clone());
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&c.name)
+                                                .font(FontId::new(
+                                                    if wide { 16.0 } else { 18.0 },
+                                                    bold(),
+                                                ))
+                                                .color(l.fg),
+                                        )
+                                        .wrap(),
+                                    );
+                                    let mut meta = String::new();
+                                    if !c.category.is_empty() {
+                                        meta.push_str(&c.category);
+                                        meta.push_str(" · ");
                                     }
-                                    if btn(ui, "Cancel", false, true, l, wide).clicked() {
-                                        remove_cancel = true;
+                                    meta.push_str(if c.connected {
+                                        "connected"
+                                    } else {
+                                        "not connected"
+                                    });
+                                    if !c.enabled {
+                                        meta.push_str(" · disabled by gateway");
+                                    }
+                                    if !c.status.is_empty() && c.status != "active" {
+                                        meta.push_str(&format!(" · {}", c.status));
+                                    }
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(meta).color(l.sub).size(13.0),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let connecting = self.mkt.conn_connect_rx.is_some();
+                                    if btn(
+                                        ui,
+                                        if c.connected { "Reconnect" } else { "Connect" },
+                                        false,
+                                        !connecting,
+                                        l,
+                                        wide,
+                                    )
+                                    .clicked()
+                                    {
+                                        connect = Some((c.slug.clone(), c.connected));
+                                    }
+                                    if btn(ui, "Tools & rules", false, true, l, wide).clicked() {
+                                        open = Some(c.slug.clone());
                                     }
                                 });
-                            } else {
-                                ui.horizontal_wrapped(|ui| {
-                                    if btn(ui, "Rename", false, true, l, wide).clicked() {
-                                        rename_start = Some((a.id.clone(), a.alias.clone()));
-                                    }
-                                    if btn(ui, "Remove", false, true, l, wide).clicked() {
-                                        remove_start = Some(a.id.clone());
-                                    }
-                                });
+                            });
+                            if !c.description.is_empty() {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&c.description).color(l.sub).size(if wide {
+                                            13.0
+                                        } else {
+                                            14.0
+                                        }),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                            if !c.status_reason.is_empty() {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!("Reason: {}", c.status_reason))
+                                            .color(l.sub)
+                                            .size(12.0),
+                                    )
+                                    .wrap(),
+                                );
                             }
                         });
                         ui.add_space(6.0);
                     }
-                    ui.add_space(8.0);
-                }
-                ui.label(RichText::new("Connector catalog").font(FontId::new(16.0, bold())).color(l.fg));
-                if rows.is_empty() {
-                    let msg = if empty_catalog { "No connectors loaded." } else { "No connector matches this filter." };
-                    ui.add(egui::Label::new(RichText::new(msg).color(l.sub).size(15.0)).wrap());
-                }
-                for c in &rows {
-                    card(l, ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.add(egui::Label::new(RichText::new(&c.name).font(FontId::new(if wide { 16.0 } else { 18.0 }, bold())).color(l.fg)).wrap());
-                                let mut meta = String::new();
-                                if !c.category.is_empty() {
-                                    meta.push_str(&c.category);
-                                    meta.push_str(" · ");
-                                }
-                                meta.push_str(if c.connected { "connected" } else { "not connected" });
-                                if !c.enabled {
-                                    meta.push_str(" · disabled by gateway");
-                                }
-                                if !c.status.is_empty() && c.status != "active" {
-                                    meta.push_str(&format!(" · {}", c.status));
-                                }
-                                ui.add(egui::Label::new(RichText::new(meta).color(l.sub).size(13.0)).wrap());
-                            });
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let connecting = self.mkt.conn_connect_rx.is_some();
-                                if btn(ui, if c.connected { "Reconnect" } else { "Connect" }, false, !connecting, l, wide).clicked() {
-                                    connect = Some((c.slug.clone(), c.connected));
-                                }
-                                if btn(ui, "Tools & rules", false, true, l, wide).clicked() {
-                                    open = Some(c.slug.clone());
-                                }
-                            });
-                        });
-                        if !c.description.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(&c.description).color(l.sub).size(if wide { 13.0 } else { 14.0 })).wrap());
-                        }
-                        if !c.status_reason.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(format!("Reason: {}", c.status_reason)).color(l.sub).size(12.0)).wrap());
-                        }
-                    });
-                    ui.add_space(6.0);
-                }
-            });
+                });
         }
         if refresh {
             self.mkt_load_connectors();
@@ -1739,11 +2240,23 @@ impl HermesApp {
         let mut policy_change: Option<Value> = None;
         let mut reload_tools = false;
 
-        let view = self.mkt.conn_view.iter().find(|v| v.slug == slug).cloned().unwrap_or_default();
+        let view = self
+            .mkt
+            .conn_view
+            .iter()
+            .find(|v| v.slug == slug)
+            .cloned()
+            .unwrap_or_default();
         let policy = self.mkt.policy.clone();
         let op = self.mkt.op.clone();
         let tools = self.mkt.conn_tools.clone();
-        let accounts: Vec<AcctRow> = self.mkt.accounts.iter().filter(|a| a.connector == slug).cloned().collect();
+        let accounts: Vec<AcctRow> = self
+            .mkt
+            .accounts
+            .iter()
+            .filter(|a| a.connector == slug)
+            .cloned()
+            .collect();
         let tools_version = self.mkt.conn_tools_version.clone();
         let tools_loading = self.mkt.conn_tools_rx.is_some();
         let read_only = policy.member().is_none();
@@ -1758,7 +2271,18 @@ impl HermesApp {
             if btn(ui, "← Connectors", false, true, l, wide).clicked() {
                 back = true;
             }
-            ui.add(egui::Label::new(RichText::new(if view.name.is_empty() { slug } else { &view.name }).font(FontId::new(if wide { 22.0 } else { 24.0 }, bold())).color(l.fg)).wrap());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(if view.name.is_empty() {
+                        slug
+                    } else {
+                        &view.name
+                    })
+                    .font(FontId::new(if wide { 22.0 } else { 24.0 }, bold()))
+                    .color(l.fg),
+                )
+                .wrap(),
+            );
         });
         if back {
             self.mkt.conn_sel = None;
@@ -1966,14 +2490,32 @@ impl HermesApp {
             if btn(ui, "Refresh", false, self.mkt.msg_rx.is_none(), l, wide).clicked() {
                 refresh = true;
             }
-            ui.add(egui::Label::new(RichText::new(format!("{} platforms · {} available to add · read-only setup status", self.mkt.msg.len(), self.mkt.msg_available.len())).color(l.sub).size(13.0)).wrap());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!(
+                        "{} platforms · {} available to add · read-only setup status",
+                        self.mkt.msg.len(),
+                        self.mkt.msg_available.len()
+                    ))
+                    .color(l.sub)
+                    .size(13.0),
+                )
+                .wrap(),
+            );
         });
         if refresh {
             self.mkt.msg_loaded = false;
             self.mkt_load_msg();
         }
         if self.mkt.msg.is_empty() && self.mkt.msg_rx.is_none() {
-            ui.add(egui::Label::new(RichText::new("No messaging platforms reported by the gateway.").color(l.sub).size(15.0)).wrap());
+            ui.add(
+                egui::Label::new(
+                    RichText::new("No messaging platforms reported by the gateway.")
+                        .color(l.sub)
+                        .size(15.0),
+                )
+                .wrap(),
+            );
         }
         let msg = self.mkt.msg.clone();
         let avail = self.mkt.msg_available.clone();
@@ -2040,40 +2582,106 @@ impl HermesApp {
         {
             let on = self.mkt.toolsets.iter().filter(|t| t.enabled).count();
             ui.add(egui::Label::new(RichText::new(format!("{} toolsets · {on} enabled · tools.list reads the gateway's launch profile (no profile parameter)", self.mkt.toolsets.len())).color(l.sub).size(13.0)).wrap());
-            ui.add(egui::TextEdit::singleline(&mut self.mkt.toolset_q).hint_text("Filter toolsets").desired_width(f32::INFINITY));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.mkt.toolset_q)
+                    .hint_text("Filter toolsets")
+                    .desired_width(f32::INFINITY),
+            );
             let q = self.mkt.toolset_q.trim().to_lowercase();
             if self.mkt.toolsets.is_empty() {
-                ui.add(egui::Label::new(RichText::new("No toolsets reported by the gateway.").color(l.sub).size(15.0)).wrap());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("No toolsets reported by the gateway.")
+                            .color(l.sub)
+                            .size(15.0),
+                    )
+                    .wrap(),
+                );
             }
             let opened = self.mkt.toolset_open.clone();
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                for t in self.mkt.toolsets.iter().filter(|t| q.is_empty() || t.name.to_lowercase().contains(&q) || t.description.to_lowercase().contains(&q)) {
-                    card(l, ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.add(egui::Label::new(RichText::new(&t.name).font(FontId::new(if wide { 16.0 } else { 18.0 }, bold())).color(l.fg)).wrap());
-                                ui.add(egui::Label::new(RichText::new(format!("{} tools", t.tool_count)).color(l.sub).size(13.0)).wrap());
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    for t in self.mkt.toolsets.iter().filter(|t| {
+                        q.is_empty()
+                            || t.name.to_lowercase().contains(&q)
+                            || t.description.to_lowercase().contains(&q)
+                    }) {
+                        card(l, ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&t.name)
+                                                .font(FontId::new(
+                                                    if wide { 16.0 } else { 18.0 },
+                                                    bold(),
+                                                ))
+                                                .color(l.fg),
+                                        )
+                                        .wrap(),
+                                    );
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(format!("{} tools", t.tool_count))
+                                                .color(l.sub)
+                                                .size(13.0),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if btn(
+                                        ui,
+                                        if t.enabled { "Enabled" } else { "Off" },
+                                        t.enabled,
+                                        !busy,
+                                        l,
+                                        wide,
+                                    )
+                                    .clicked()
+                                    {
+                                        toggle = Some((t.name.clone(), !t.enabled));
+                                    }
+                                    let label = if opened == t.name {
+                                        "Hide tools".to_string()
+                                    } else {
+                                        format!("Tools ({})", t.tools.len())
+                                    };
+                                    if btn(ui, &label, false, true, l, wide).clicked() {
+                                        open = Some(if opened == t.name {
+                                            String::new()
+                                        } else {
+                                            t.name.clone()
+                                        });
+                                    }
+                                });
                             });
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if btn(ui, if t.enabled { "Enabled" } else { "Off" }, t.enabled, !busy, l, wide).clicked() {
-                                    toggle = Some((t.name.clone(), !t.enabled));
-                                }
-                                let label = if opened == t.name { "Hide tools".to_string() } else { format!("Tools ({})", t.tools.len()) };
-                                if btn(ui, &label, false, true, l, wide).clicked() {
-                                    open = Some(if opened == t.name { String::new() } else { t.name.clone() });
-                                }
-                            });
+                            if !t.description.is_empty() {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&t.description).color(l.sub).size(if wide {
+                                            13.0
+                                        } else {
+                                            14.0
+                                        }),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                            if opened == t.name && !t.tools.is_empty() {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(t.tools.join(", ")).monospace().size(12.0),
+                                    )
+                                    .wrap()
+                                    .selectable(true),
+                                );
+                            }
                         });
-                        if !t.description.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(&t.description).color(l.sub).size(if wide { 13.0 } else { 14.0 })).wrap());
-                        }
-                        if opened == t.name && !t.tools.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(t.tools.join(", ")).monospace().size(12.0)).wrap().selectable(true));
-                        }
-                    });
-                    ui.add_space(6.0);
-                }
-            });
+                        ui.add_space(6.0);
+                    }
+                });
         }
         if let Some((name, en)) = toggle {
             self.mkt_toggle_toolset(&name, en);
@@ -2207,7 +2815,10 @@ mod tests {
         assert_eq!(p.layers.len(), 3);
         assert_eq!(p.effective_mode, "unrestricted");
         assert!(p.member().is_some());
-        assert_eq!(p.member_revision().as_deref(), Some("00000000000000000000000000"));
+        assert_eq!(
+            p.member_revision().as_deref(),
+            Some("00000000000000000000000000")
+        );
         assert!(p.member_enables("airtable"));
         assert!(!p.org_locks("airtable"));
         assert!(p.member_disabled_tools("airtable").is_empty());
@@ -2222,10 +2833,15 @@ mod tests {
         assert!(p.org_locks("gmail"));
         assert!(!p.member_enables("gmail"));
         assert!(p.member_enables("airtable"));
-        assert_eq!(p.member_disabled_tools("airtable"), vec!["AIRTABLE_CREATE_BASE".to_string()]);
+        assert_eq!(
+            p.member_disabled_tools("airtable"),
+            vec!["AIRTABLE_CREATE_BASE".to_string()]
+        );
         assert_eq!(p.layers[0].tag_disable, vec!["destructive".to_string()]);
         assert!(p.member_revision().is_some());
-        let no_member = parse_policy(&json!({"effective":{"mode":"unrestricted","revision":"r0"},"layers":[{"kind":"org","revision":"r0","body":{"mode":"unrestricted"}}]}));
+        let no_member = parse_policy(
+            &json!({"effective":{"mode":"unrestricted","revision":"r0"},"layers":[{"kind":"org","revision":"r0","body":{"mode":"unrestricted"}}]}),
+        );
         assert!(no_member.member().is_none());
         assert!(no_member.member_revision().is_none());
     }
@@ -2240,7 +2856,10 @@ mod tests {
         assert_eq!(op.op_id, "op_abc");
         assert!(!op.settled);
         assert_eq!(op.targets.len(), 1);
-        assert_eq!(op.targets[0].connect_url, "https://portal.example/authorize?x=1");
+        assert_eq!(
+            op.targets[0].connect_url,
+            "https://portal.example/authorize?x=1"
+        );
         assert_eq!(op.targets[0].state, "pending");
         assert_eq!(op.targets[0].action, "connect");
         assert_eq!(op.targets[0].detail, "");
@@ -2266,7 +2885,10 @@ mod tests {
         assert_eq!(plats[0].env.len(), 2);
         assert!(plats[0].env[0].required && plats[0].env[0].is_password && !plats[0].env[0].is_set);
         assert!(plats[0].env[1].is_set);
-        assert_eq!(avail, vec![("Slack".to_string(), "Team channels".to_string())]);
+        assert_eq!(
+            avail,
+            vec![("Slack".to_string(), "Team channels".to_string())]
+        );
     }
 
     #[test]

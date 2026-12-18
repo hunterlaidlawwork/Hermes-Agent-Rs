@@ -11,12 +11,30 @@ use super::*;
 /// Actions that write to disk or refresh state. They get a confirm step; the rest only read.
 /// Mirrors the argv in the hub (`-y` ones and `free-council daily`).
 const CHANGES: &[(&str, &str)] = &[
-    ("knowledge", "Ingests and gzips local docs and rewrites the knowledge index."),
-    ("consolidate", "Merges skill libraries and folds LESSONS.md into skill bodies."),
-    ("packs", "Builds LittleBit packs under ~/.local/share/littlebit/packs."),
-    ("sync-souls", "Rewrites profile SOUL.md files from the default SOUL (custom SOULs untouched)."),
-    ("organize-skills", "Moves skills in the shared library into category folders."),
-    ("free-council", "Refreshes the free-model list and its cache."),
+    (
+        "knowledge",
+        "Ingests and gzips local docs and rewrites the knowledge index.",
+    ),
+    (
+        "consolidate",
+        "Merges skill libraries and folds LESSONS.md into skill bodies.",
+    ),
+    (
+        "packs",
+        "Builds LittleBit packs under ~/.local/share/littlebit/packs.",
+    ),
+    (
+        "sync-souls",
+        "Rewrites profile SOUL.md files from the default SOUL (custom SOULs untouched).",
+    ),
+    (
+        "organize-skills",
+        "Moves skills in the shared library into category folders.",
+    ),
+    (
+        "free-council",
+        "Refreshes the free-model list and its cache.",
+    ),
 ];
 
 const HUB_PORT: u16 = 8788;
@@ -51,8 +69,12 @@ pub(crate) fn hub_token_from_env(key: &str) -> String {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| home_dir().map(|h| h.join(".config")));
-    let Some(path) = base.map(|b| b.join("hermes-hubs").join("tokens.env")) else { return String::new() };
-    let Ok(text) = std::fs::read_to_string(path) else { return String::new() };
+    let Some(path) = base.map(|b| b.join("hermes-hubs").join("tokens.env")) else {
+        return String::new();
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return String::new();
+    };
     parse_token_env(&text, key).unwrap_or_default()
 }
 
@@ -105,7 +127,11 @@ fn host_of(base: &str) -> String {
 
 fn default_hub(base: &str) -> String {
     let h = host_of(base);
-    let h = if h.is_empty() { "127.0.0.1".to_string() } else { h };
+    let h = if h.is_empty() {
+        "127.0.0.1".to_string()
+    } else {
+        h
+    };
     let h = if h.contains(':') { format!("[{h}]") } else { h };
     format!("http://{h}:{HUB_PORT}")
 }
@@ -118,7 +144,12 @@ fn parse_actions(body: &str) -> Vec<Act> {
             if id.is_empty() {
                 return None;
             }
-            Some(Act { id: id.into(), label: label.into(), desc: desc.into(), avail: av.trim() == "1" })
+            Some(Act {
+                id: id.into(),
+                label: label.into(),
+                desc: desc.into(),
+                avail: av.trim() == "1",
+            })
         })
         .collect()
 }
@@ -138,7 +169,10 @@ fn hub_spawn(
     wait: Duration,
 ) -> HubAnswer {
     let (tx, rx) = std::sync::mpsc::channel();
-    let (ctx, url) = (ctx.clone(), format!("{}{path}", hub.trim().trim_end_matches('/')));
+    let (ctx, url) = (
+        ctx.clone(),
+        format!("{}{path}", hub.trim().trim_end_matches('/')),
+    );
     let token = token.trim().to_string();
     std::thread::spawn(move || {
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -167,7 +201,11 @@ fn hub_spawn(
             Err(e) => Err(format!("hub unreachable at {url}: {e}")),
             Ok(mut resp) => {
                 let status = resp.status();
-                let hdr = resp.headers().get("X-Powerkit-Ok").and_then(|v| v.to_str().ok()).map(|v| v.trim() == "1");
+                let hdr = resp
+                    .headers()
+                    .get("X-Powerkit-Ok")
+                    .and_then(|v| v.to_str().ok())
+                    .map(|v| v.trim() == "1");
                 match resp.body_mut().read_to_string() {
                     Ok(body) if status.is_success() => Ok((hdr.unwrap_or(true), body)),
                     Ok(body) => Err(format!("HTTP {status}: {}", body.trim())),
@@ -194,18 +232,52 @@ impl HermesApp {
     }
 
     fn powerkit_refresh(&mut self) {
-        let (ctx, hub, token) = (self.ctx.clone(), self.powerkit.hub.clone(), self.powerkit.token.clone());
+        let (ctx, hub, token) = (
+            self.ctx.clone(),
+            self.powerkit.hub.clone(),
+            self.powerkit.token.clone(),
+        );
         let s = &mut self.powerkit;
         s.health = None;
-        s.health_rx = Some(hub_spawn(&ctx, &hub, &token, "GET", "/health".into(), Duration::from_secs(5)));
-        s.acts_rx = Some(hub_spawn(&ctx, &hub, &token, "GET", "/api/actions".into(), Duration::from_secs(15)));
-        s.tiny_rx = Some(hub_spawn(&ctx, &hub, &token, "GET", "/api/littlebit?status=1".into(), Duration::from_secs(20)));
+        s.health_rx = Some(hub_spawn(
+            &ctx,
+            &hub,
+            &token,
+            "GET",
+            "/health".into(),
+            Duration::from_secs(5),
+        ));
+        s.acts_rx = Some(hub_spawn(
+            &ctx,
+            &hub,
+            &token,
+            "GET",
+            "/api/actions".into(),
+            Duration::from_secs(15),
+        ));
+        s.tiny_rx = Some(hub_spawn(
+            &ctx,
+            &hub,
+            &token,
+            "GET",
+            "/api/littlebit?status=1".into(),
+            Duration::from_secs(20),
+        ));
     }
 
     fn powerkit_run(&mut self, i: usize) {
-        let Some(a) = self.powerkit.acts.get(i) else { return };
+        let Some(a) = self.powerkit.acts.get(i) else {
+            return;
+        };
         let (id, label) = (a.id.clone(), a.label.clone());
-        let rx = hub_spawn(&self.ctx, &self.powerkit.hub, &self.powerkit.token, "POST", format!("/api/run/{id}"), RUN_WAIT);
+        let rx = hub_spawn(
+            &self.ctx,
+            &self.powerkit.hub,
+            &self.powerkit.token,
+            "POST",
+            format!("/api/run/{id}"),
+            RUN_WAIT,
+        );
         self.powerkit.run_rx = Some(rx);
         self.powerkit.running = Some((id, label, std::time::Instant::now()));
         self.powerkit.out = None;
@@ -239,16 +311,33 @@ impl HermesApp {
         if let Some(rx) = &s.tiny_rx {
             if let Ok(r) = rx.try_recv() {
                 s.tiny_rx = None;
-                s.tiny = Some(r.and_then(|(_, b)| serde_json::from_str::<Value>(&b).map_err(|e| format!("bad JSON from hub: {e}"))));
+                s.tiny = Some(r.and_then(|(_, b)| {
+                    serde_json::from_str::<Value>(&b).map_err(|e| format!("bad JSON from hub: {e}"))
+                }));
             }
         }
         if let Some(rx) = &s.run_rx {
             if let Ok(r) = rx.try_recv() {
                 s.run_rx = None;
-                let (label, secs) = s.running.take().map_or(("action".to_string(), 0), |(_, l, t)| (l, t.elapsed().as_secs()));
+                let (label, secs) = s
+                    .running
+                    .take()
+                    .map_or(("action".to_string(), 0), |(_, l, t)| {
+                        (l, t.elapsed().as_secs())
+                    });
                 s.out = Some(match r {
-                    Ok((ok, text)) => RunOut { label, ok, text, secs },
-                    Err(e) => RunOut { label, ok: false, text: e, secs },
+                    Ok((ok, text)) => RunOut {
+                        label,
+                        ok,
+                        text,
+                        secs,
+                    },
+                    Err(e) => RunOut {
+                        label,
+                        ok: false,
+                        text: e,
+                        secs,
+                    },
                 });
             }
         }
@@ -262,7 +351,11 @@ impl HermesApp {
         self.status_line(ui);
         let wide = self.wide;
         let card = if wide { D_CARD } else { CARD };
-        let stroke = if wide { Stroke::new(1.0, D_BORDER) } else { Stroke::NONE };
+        let stroke = if wide {
+            Stroke::new(1.0, D_BORDER)
+        } else {
+            Stroke::NONE
+        };
         let sub = if wide { D_SUB } else { MUTED };
         let loading = self.powerkit.acts_rx.is_some() || self.powerkit.health_rx.is_some();
         let running = self.powerkit.running.is_some();
@@ -450,7 +543,11 @@ fn tiny_lines(v: &Value) -> Vec<String> {
             c["review_status"].as_str().unwrap_or("unknown")
         ));
     }
-    out.push(format!("Seats up: {} of {}", v["up_count"].as_u64().unwrap_or(0), v["count"].as_u64().unwrap_or(0)));
+    out.push(format!(
+        "Seats up: {} of {}",
+        v["up_count"].as_u64().unwrap_or(0),
+        v["count"].as_u64().unwrap_or(0)
+    ));
     for e in v["errors"].as_array().cloned().unwrap_or_default() {
         out.push(format!("Error: {}", e.as_str().unwrap_or("?")));
     }
@@ -473,19 +570,42 @@ mod tests {
 
     #[test]
     fn hub_default_from_gateway_address() {
-        assert_eq!(default_hub("https://your-pc.your-tailnet.ts.net"), "http://your-pc.your-tailnet.ts.net:8788");
-        assert_eq!(default_hub("http://127.0.0.1:9120/"), "http://127.0.0.1:8788");
-        assert_eq!(default_hub("http://user@10.0.0.5:9120/x"), "http://10.0.0.5:8788");
+        assert_eq!(
+            default_hub("https://your-pc.your-tailnet.ts.net"),
+            "http://your-pc.your-tailnet.ts.net:8788"
+        );
+        assert_eq!(
+            default_hub("http://127.0.0.1:9120/"),
+            "http://127.0.0.1:8788"
+        );
+        assert_eq!(
+            default_hub("http://user@10.0.0.5:9120/x"),
+            "http://10.0.0.5:8788"
+        );
         assert_eq!(default_hub("http://[::1]:9120"), "http://[::1]:8788");
         assert_eq!(default_hub(""), "http://127.0.0.1:8788");
     }
 
     #[test]
     fn mutating_actions_need_confirm_and_reads_do_not() {
-        for id in ["knowledge", "consolidate", "packs", "sync-souls", "organize-skills", "free-council"] {
+        for id in [
+            "knowledge",
+            "consolidate",
+            "packs",
+            "sync-souls",
+            "organize-skills",
+            "free-council",
+        ] {
             assert!(change_note(id).is_some(), "{id}");
         }
-        for id in ["usage", "doctor", "verify-models", "tiny-status", "council-seats", "small-models-report"] {
+        for id in [
+            "usage",
+            "doctor",
+            "verify-models",
+            "tiny-status",
+            "council-seats",
+            "small-models-report",
+        ] {
             assert!(change_note(id).is_none(), "{id}");
         }
     }
@@ -494,17 +614,29 @@ mod tests {
     fn tiny_summary_uses_real_fields() {
         let v: Value = serde_json::json!({"littlebit":true,"compounds":[{"pack_id":"p1","skill_count":87,"example_count":20,"review_status":"needs_review"}],"count":0,"up_count":0,"errors":[]});
         let l = tiny_lines(&v);
-        assert_eq!(l[0], "Pack p1: 87 skills, 20 examples, review: needs_review");
+        assert_eq!(
+            l[0],
+            "Pack p1: 87 skills, 20 examples, review: needs_review"
+        );
         assert_eq!(l[1], "Seats up: 0 of 0");
     }
 
     #[test]
     fn token_env_file_parses_key() {
         let text = "# hubs\nPOWERKIT_HUB_TOKEN=abc123\nLOBBY_HUB_TOKEN='def456'\n";
-        assert_eq!(parse_token_env(text, "POWERKIT_HUB_TOKEN").as_deref(), Some("abc123"));
-        assert_eq!(parse_token_env(text, "LOBBY_HUB_TOKEN").as_deref(), Some("def456"));
+        assert_eq!(
+            parse_token_env(text, "POWERKIT_HUB_TOKEN").as_deref(),
+            Some("abc123")
+        );
+        assert_eq!(
+            parse_token_env(text, "LOBBY_HUB_TOKEN").as_deref(),
+            Some("def456")
+        );
         assert_eq!(parse_token_env(text, "OTHER"), None);
-        assert_eq!(parse_token_env("POWERKIT_HUB_TOKEN=\n", "POWERKIT_HUB_TOKEN"), None);
+        assert_eq!(
+            parse_token_env("POWERKIT_HUB_TOKEN=\n", "POWERKIT_HUB_TOKEN"),
+            None
+        );
     }
 
     #[test]
@@ -518,13 +650,28 @@ mod tests {
             let mut buf = [0u8; 4096];
             let n = s.read(&mut buf).unwrap();
             let _ = tx.send(String::from_utf8_lossy(&buf[..n]).to_string());
-            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            let _ =
+                s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
         });
         let ctx = egui::Context::default();
-        let answer = hub_spawn(&ctx, &format!("http://{addr}"), "s3cret", "GET", "/api/actions".into(), Duration::from_secs(5));
-        let _ = answer.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        let answer = hub_spawn(
+            &ctx,
+            &format!("http://{addr}"),
+            "s3cret",
+            "GET",
+            "/api/actions".into(),
+            Duration::from_secs(5),
+        );
+        let _ = answer
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
         let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         srv.join().unwrap();
-        assert!(req.to_ascii_lowercase().contains("x-powerkit-token: s3cret"), "{req}");
+        assert!(
+            req.to_ascii_lowercase()
+                .contains("x-powerkit-token: s3cret"),
+            "{req}"
+        );
     }
 }

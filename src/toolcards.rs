@@ -2,8 +2,8 @@
 //! WORKER-OWNED FILE (see WORKERS.md). Pure functions: no app state; expand/collapse state lives in
 //! egui's per-id memory so cards keep their open state while the transcript streams.
 #![allow(dead_code)] // read through transcript.rs (another worker's file); unused until it calls us
-use super::*;
 use super::markdown::Look;
+use super::*;
 
 use std::hash::{Hash, Hasher};
 
@@ -37,12 +37,22 @@ fn glyph_for(name: &str) -> Glyph {
     // `mcp__server__tool` -> look at the tool part.
     let n = lower.rsplit("__").next().unwrap_or(&lower).to_string();
     match n.as_str() {
-        "terminal" | "shell" | "bash" | "execute_code" | "run_command" | "shell_exec" | "run_shell" => Glyph::Terminal,
-        "edit_file" | "write_file" | "patch" | "apply_patch" | "edit" | "create_file" | "replace_in_file" | "str_replace" | "str_replace_editor" => Glyph::Edit,
+        "terminal" | "shell" | "bash" | "execute_code" | "run_command" | "shell_exec"
+        | "run_shell" => Glyph::Terminal,
+        "edit_file" | "write_file" | "patch" | "apply_patch" | "edit" | "create_file"
+        | "replace_in_file" | "str_replace" | "str_replace_editor" => Glyph::Edit,
         "read_file" | "view_file" | "open_file" | "read" => Glyph::File,
-        "search_files" | "search" | "grep" | "find" | "glob" | "web_search" | "session_search_recall" | "session_search" => Glyph::Search,
+        "search_files"
+        | "search"
+        | "grep"
+        | "find"
+        | "glob"
+        | "web_search"
+        | "session_search_recall"
+        | "session_search" => Glyph::Search,
         "list_files" | "ls" | "files" | "tree" => Glyph::Files,
-        "web_extract" | "web_fetch" | "fetch" | "http_get" | "browser_navigate" | "browser_click" | "browser_snapshot" | "browser_type" | "browser_fill" => Glyph::Globe,
+        "web_extract" | "web_fetch" | "fetch" | "http_get" | "browser_navigate"
+        | "browser_click" | "browser_snapshot" | "browser_type" | "browser_fill" => Glyph::Globe,
         "memory" | "remember" | "reason" => Glyph::Brain,
         "todo" | "todo_write" | "todos" | "todo_list" | "plan" => Glyph::Tools,
         "vision_analyze" | "screenshot" => Glyph::Eye,
@@ -54,7 +64,11 @@ fn glyph_for(name: &str) -> Glyph {
                 Glyph::Globe
             } else if n.starts_with("web_") || n.contains("search") {
                 Glyph::Search
-            } else if n.contains("edit") || n.contains("write") || n.contains("patch") || n.contains("replace") {
+            } else if n.contains("edit")
+                || n.contains("write")
+                || n.contains("patch")
+                || n.contains("replace")
+            {
                 Glyph::Edit
             } else if n.contains("shell") || n.contains("exec") || n.contains("term") {
                 Glyph::Terminal
@@ -70,7 +84,11 @@ fn glyph_for(name: &str) -> Glyph {
 fn is_edit_tool(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     let n = n.rsplit("__").next().unwrap_or(&n);
-    n.contains("edit") || n.contains("write") || n.contains("patch") || n.contains("replace") || n.contains("create_file")
+    n.contains("edit")
+        || n.contains("write")
+        || n.contains("patch")
+        || n.contains("replace")
+        || n.contains("create_file")
 }
 
 /// "read_file" -> "Read File", "web_search" -> "Web Search".
@@ -98,7 +116,9 @@ fn title_of(name: &str) -> String {
 fn args_obj(payload: &Value) -> Option<Value> {
     match payload.get("args") {
         Some(v @ Value::Object(_)) => Some(v.clone()),
-        Some(Value::String(s)) => serde_json::from_str::<Value>(s).ok().filter(|v| v.is_object()),
+        Some(Value::String(s)) => serde_json::from_str::<Value>(s)
+            .ok()
+            .filter(|v| v.is_object()),
         _ => None,
     }
 }
@@ -115,7 +135,16 @@ fn arg_str<'a>(args: &'a Value, keys: &[&str]) -> Option<&'a str> {
 }
 
 fn one_line(s: &str) -> String {
-    let flat: String = s.chars().map(|c| if c == '\n' || c == '\t' || c == '\r' { ' ' } else { c }).collect();
+    let flat: String = s
+        .chars()
+        .map(|c| {
+            if c == '\n' || c == '\t' || c == '\r' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
     let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
     clip(&flat, 120)
 }
@@ -158,7 +187,11 @@ fn result_failed(name: &str, result: &Value) -> bool {
             if map.get("error").is_some_and(truthy) {
                 return true;
             }
-            if map.get("status").and_then(Value::as_str).is_some_and(|s| matches!(s, "failed" | "error")) {
+            if map
+                .get("status")
+                .and_then(Value::as_str)
+                .is_some_and(|s| matches!(s, "failed" | "error"))
+            {
                 return true;
             }
             if glyph_for(name) == Glyph::Terminal {
@@ -194,9 +227,13 @@ fn has_failure_marker(s: &str) -> bool {
 fn status_of(payload: &Value, name: &str) -> Status {
     if let Some(s) = payload.get("status").and_then(Value::as_str) {
         match s.to_ascii_lowercase().as_str() {
-            "running" | "pending" | "started" | "in_progress" | "streaming" => return Status::Running,
+            "running" | "pending" | "started" | "in_progress" | "streaming" => {
+                return Status::Running
+            }
             "error" | "failed" | "fail" | "failure" => return Status::Failed,
-            "ok" | "done" | "success" | "succeeded" | "complete" | "completed" => return Status::Done,
+            "ok" | "done" | "success" | "succeeded" | "complete" | "completed" => {
+                return Status::Done
+            }
             _ => {}
         }
     }
@@ -207,9 +244,17 @@ fn status_of(payload: &Value, name: &str) -> Status {
         return Status::Failed;
     }
     // A completion payload carries result/summary/duration/inline_diff/todos; a tool.start carries only args.
-    let complete = ["result", "result_text", "summary", "duration_s", "inline_diff", "todos", "image_path"]
-        .iter()
-        .any(|k| payload.get(*k).is_some_and(|v| !v.is_null()));
+    let complete = [
+        "result",
+        "result_text",
+        "summary",
+        "duration_s",
+        "inline_diff",
+        "todos",
+        "image_path",
+    ]
+    .iter()
+    .any(|k| payload.get(*k).is_some_and(|v| !v.is_null()));
     if !complete {
         return Status::Running;
     }
@@ -234,7 +279,8 @@ fn args_summary(name: &str, payload: &Value, args: Option<&Value>) -> String {
                 return format!("$ {}", one_line(c));
             }
         }
-        if n == "web_search" || n == "web_extract" || n == "web_fetch" || n.starts_with("browser_") {
+        if n == "web_search" || n == "web_extract" || n == "web_fetch" || n.starts_with("browser_")
+        {
             if let Some(q) = arg_str(a, &["query", "search_term", "url"]) {
                 return one_line(q);
             }
@@ -304,7 +350,11 @@ fn result_text(payload: &Value) -> String {
 
 fn shell_output(payload: &Value, result: &Value) -> String {
     if let Value::Object(m) = result {
-        let pick = |keys: &[&str]| keys.iter().find_map(|k| m.get(*k).and_then(Value::as_str)).map(str::to_string);
+        let pick = |keys: &[&str]| {
+            keys.iter()
+                .find_map(|k| m.get(*k).and_then(Value::as_str))
+                .map(str::to_string)
+        };
         let stdout = pick(&["stdout", "output"]);
         let stderr = pick(&["stderr"]);
         if let Some(o) = stdout {
@@ -378,9 +428,17 @@ fn lighten(c: Color32, amount: f32) -> Color32 {
 fn draw_chevron(p: &egui::Painter, c: egui::Pos2, open: bool, color: Color32) {
     let st = Stroke::new(1.7, color);
     let pts = if open {
-        vec![egui::pos2(c.x - 4.0, c.y - 2.0), egui::pos2(c.x, c.y + 3.0), egui::pos2(c.x + 4.0, c.y - 2.0)]
+        vec![
+            egui::pos2(c.x - 4.0, c.y - 2.0),
+            egui::pos2(c.x, c.y + 3.0),
+            egui::pos2(c.x + 4.0, c.y - 2.0),
+        ]
     } else {
-        vec![egui::pos2(c.x - 2.5, c.y - 4.0), egui::pos2(c.x + 2.5, c.y), egui::pos2(c.x - 2.5, c.y + 4.0)]
+        vec![
+            egui::pos2(c.x - 2.5, c.y - 4.0),
+            egui::pos2(c.x + 2.5, c.y),
+            egui::pos2(c.x - 2.5, c.y + 4.0),
+        ]
     };
     p.add(egui::Shape::line(pts, st));
 }
@@ -392,22 +450,41 @@ fn draw_spinner(p: &egui::Painter, c: egui::Pos2, t: f64, color: Color32) {
     let mut pts = Vec::with_capacity(steps + 1);
     for i in 0..=steps {
         let a = start + sweep * (i as f64 / steps as f64);
-        pts.push(egui::pos2(c.x + (6.0 * a.cos()) as f32, c.y + (6.0 * a.sin()) as f32));
+        pts.push(egui::pos2(
+            c.x + (6.0 * a.cos()) as f32,
+            c.y + (6.0 * a.sin()) as f32,
+        ));
     }
     p.add(egui::Shape::line(pts, Stroke::new(2.0, color)));
 }
 
 fn draw_check(p: &egui::Painter, c: egui::Pos2, color: Color32) {
     p.add(egui::Shape::line(
-        vec![egui::pos2(c.x - 4.5, c.y + 0.5), egui::pos2(c.x - 1.5, c.y + 3.5), egui::pos2(c.x + 5.0, c.y - 4.0)],
+        vec![
+            egui::pos2(c.x - 4.5, c.y + 0.5),
+            egui::pos2(c.x - 1.5, c.y + 3.5),
+            egui::pos2(c.x + 5.0, c.y - 4.0),
+        ],
         Stroke::new(2.0, color),
     ));
 }
 
 fn draw_cross(p: &egui::Painter, c: egui::Pos2, color: Color32) {
     let st = Stroke::new(2.0, color);
-    p.line_segment([egui::pos2(c.x - 4.0, c.y - 4.0), egui::pos2(c.x + 4.0, c.y + 4.0)], st);
-    p.line_segment([egui::pos2(c.x + 4.0, c.y - 4.0), egui::pos2(c.x - 4.0, c.y + 4.0)], st);
+    p.line_segment(
+        [
+            egui::pos2(c.x - 4.0, c.y - 4.0),
+            egui::pos2(c.x + 4.0, c.y + 4.0),
+        ],
+        st,
+    );
+    p.line_segment(
+        [
+            egui::pos2(c.x + 4.0, c.y - 4.0),
+            egui::pos2(c.x - 4.0, c.y + 4.0),
+        ],
+        st,
+    );
 }
 
 /// Small vector icon (no icon font): drawn in a 14x14 box around `c`.
@@ -416,28 +493,54 @@ fn draw_glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
     let at = |dx: f32, dy: f32| egui::pos2(c.x + dx, c.y + dy);
     match g {
         Glyph::Terminal => {
-            p.add(egui::Shape::line(vec![at(-6.0, -4.0), at(-1.5, 0.0), at(-6.0, 4.0)], st));
+            p.add(egui::Shape::line(
+                vec![at(-6.0, -4.0), at(-1.5, 0.0), at(-6.0, 4.0)],
+                st,
+            ));
             p.line_segment([at(1.0, 4.0), at(6.0, 4.0)], st);
         }
         Glyph::File => {
             p.add(egui::Shape::line(
-                vec![at(-5.0, -6.0), at(2.0, -6.0), at(5.0, -3.0), at(5.0, 6.0), at(-5.0, 6.0), at(-5.0, -6.0)],
+                vec![
+                    at(-5.0, -6.0),
+                    at(2.0, -6.0),
+                    at(5.0, -3.0),
+                    at(5.0, 6.0),
+                    at(-5.0, 6.0),
+                    at(-5.0, -6.0),
+                ],
                 st,
             ));
-            p.add(egui::Shape::line(vec![at(2.0, -6.0), at(2.0, -3.0), at(5.0, -3.0)], st));
+            p.add(egui::Shape::line(
+                vec![at(2.0, -6.0), at(2.0, -3.0), at(5.0, -3.0)],
+                st,
+            ));
         }
         Glyph::Edit => {
             p.line_segment([at(-5.0, 5.0), at(4.5, -4.5)], Stroke::new(3.0, color));
-            p.add(egui::Shape::convex_polygon(vec![at(-6.5, 6.5), at(-6.0, 3.0), at(-3.0, 6.0)], color, Stroke::NONE));
+            p.add(egui::Shape::convex_polygon(
+                vec![at(-6.5, 6.5), at(-6.0, 3.0), at(-3.0, 6.0)],
+                color,
+                Stroke::NONE,
+            ));
         }
         Glyph::Search => {
             p.circle_stroke(at(-1.5, -1.5), 4.5, st);
             p.line_segment([at(2.0, 2.0), at(6.0, 6.0)], Stroke::new(1.8, color));
         }
         Glyph::Files => {
-            p.add(egui::Shape::line(vec![at(-3.0, -7.0), at(6.0, -7.0), at(6.0, 3.0)], st));
             p.add(egui::Shape::line(
-                vec![at(-6.0, -4.0), at(2.0, -4.0), at(2.0, 7.0), at(-6.0, 7.0), at(-6.0, -4.0)],
+                vec![at(-3.0, -7.0), at(6.0, -7.0), at(6.0, 3.0)],
+                st,
+            ));
+            p.add(egui::Shape::line(
+                vec![
+                    at(-6.0, -4.0),
+                    at(2.0, -4.0),
+                    at(2.0, 7.0),
+                    at(-6.0, 7.0),
+                    at(-6.0, -4.0),
+                ],
                 st,
             ));
         }
@@ -461,11 +564,28 @@ fn draw_glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
             p.circle_stroke(at(4.0, -4.0), 3.0, Stroke::new(1.8, color));
         }
         Glyph::Eye => {
-            p.add(egui::Shape::line(vec![at(-7.0, 0.0), at(-3.0, -4.0), at(3.0, -4.0), at(7.0, 0.0), at(3.0, 4.0), at(-3.0, 4.0), at(-7.0, 0.0)], st));
+            p.add(egui::Shape::line(
+                vec![
+                    at(-7.0, 0.0),
+                    at(-3.0, -4.0),
+                    at(3.0, -4.0),
+                    at(7.0, 0.0),
+                    at(3.0, 4.0),
+                    at(-3.0, 4.0),
+                    at(-7.0, 0.0),
+                ],
+                st,
+            ));
             p.circle_filled(c, 2.0, color);
         }
         Glyph::Question => {
-            p.text(c, Align2::CENTER_CENTER, "?", FontId::new(17.0, bold()), color);
+            p.text(
+                c,
+                Align2::CENTER_CENTER,
+                "?",
+                FontId::new(17.0, bold()),
+                color,
+            );
         }
         Glyph::Watch => {
             p.circle_stroke(c, 6.0, st);
@@ -473,8 +593,23 @@ fn draw_glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
             p.line_segment([at(0.0, 0.0), at(2.5, 1.5)], st);
         }
         Glyph::Media => {
-            p.rect(egui::Rect::from_center_size(c, egui::vec2(13.0, 11.0)), 2.0, Color32::TRANSPARENT, st, egui::StrokeKind::Inside);
-            p.add(egui::Shape::line(vec![at(-5.0, 3.5), at(-1.5, -0.5), at(1.5, 2.5), at(3.0, 1.0), at(5.0, 3.5)], st));
+            p.rect(
+                egui::Rect::from_center_size(c, egui::vec2(13.0, 11.0)),
+                2.0,
+                Color32::TRANSPARENT,
+                st,
+                egui::StrokeKind::Inside,
+            );
+            p.add(egui::Shape::line(
+                vec![
+                    at(-5.0, 3.5),
+                    at(-1.5, -0.5),
+                    at(1.5, 2.5),
+                    at(3.0, 1.0),
+                    at(5.0, 3.5),
+                ],
+                st,
+            ));
             p.circle_filled(at(-3.0, -3.0), 1.3, color);
         }
     }
@@ -482,6 +617,7 @@ fn draw_glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
 
 /// Paints a collapsible header row: chevron, glyph, title, muted args summary, status glyph + duration.
 /// Returns the new open state (toggles on click, stored in egui memory under `id`).
+#[allow(clippy::too_many_arguments)]
 fn header_row(
     ui: &mut egui::Ui,
     id: egui::Id,
@@ -496,16 +632,34 @@ fn header_row(
     let h = if look.desktop { 34.0 } else { 46.0 };
     let (resp, p) = ui.allocate_painter(egui::vec2(ui.available_width(), h), Sense::click());
     let rect = resp.rect;
-    let fill = if resp.hovered() { lighten(look.card, 0.07) } else { look.card };
-    p.rect(rect, 9.0, fill, Stroke::new(1.0, look.border), egui::StrokeKind::Inside);
+    let fill = if resp.hovered() {
+        lighten(look.card, 0.07)
+    } else {
+        look.card
+    };
+    p.rect(
+        rect,
+        9.0,
+        fill,
+        Stroke::new(1.0, look.border),
+        egui::StrokeKind::Inside,
+    );
     let cy = rect.center().y;
 
     draw_chevron(&p, egui::pos2(rect.left() + 15.0, cy), open, look.muted);
     if let Some(g) = glyph {
         draw_glyph(&p, egui::pos2(rect.left() + 36.0, cy), g, look.muted);
     }
-    let x_title = if glyph.is_some() { rect.left() + 54.0 } else { rect.left() + 34.0 };
-    let reserve = if status.is_some() || duration.is_some() { 104.0 } else { 20.0 };
+    let x_title = if glyph.is_some() {
+        rect.left() + 54.0
+    } else {
+        rect.left() + 34.0
+    };
+    let reserve = if status.is_some() || duration.is_some() {
+        104.0
+    } else {
+        20.0
+    };
 
     let title_font = FontId::new(if look.desktop { 14.5 } else { 15.5 }, bold());
     let title_max = ((rect.right() - reserve - x_title) * 0.55).max(70.0);
@@ -513,7 +667,11 @@ fn header_row(
     tjob.wrap.max_rows = 1;
     tjob.wrap.break_anywhere = true;
     let tg = p.layout_job(tjob);
-    p.galley(egui::pos2(x_title, cy - tg.size().y / 2.0), tg.clone(), look.fg);
+    p.galley(
+        egui::pos2(x_title, cy - tg.size().y / 2.0),
+        tg.clone(),
+        look.fg,
+    );
 
     if !summary.is_empty() {
         let sx = x_title + tg.size().x + 10.0;
@@ -521,14 +679,21 @@ fn header_row(
         if sw > 28.0 {
             let mut sjob = egui::text::LayoutJob::simple(
                 summary.to_string(),
-                FontId::new(if look.desktop { 13.0 } else { 13.5 }, FontFamily::Proportional),
+                FontId::new(
+                    if look.desktop { 13.0 } else { 13.5 },
+                    FontFamily::Proportional,
+                ),
                 look.muted,
                 sw,
             );
             sjob.wrap.max_rows = 1;
             sjob.wrap.break_anywhere = true;
             let sg = p.layout_job(sjob);
-            p.galley(egui::pos2(sx, cy - sg.size().y / 2.0), sg.clone(), look.muted);
+            p.galley(
+                egui::pos2(sx, cy - sg.size().y / 2.0),
+                sg.clone(),
+                look.muted,
+            );
         }
     }
 
@@ -548,7 +713,8 @@ fn header_row(
         match st {
             Status::Running => {
                 draw_spinner(&p, sc, ui.input(|i| i.time), look.accent);
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(80));
             }
             Status::Done => draw_check(&p, sc, look.ok),
             Status::Failed => draw_cross(&p, sc, look.err),
@@ -561,7 +727,14 @@ fn header_row(
     open
 }
 
-fn expand_toggle(ui: &mut egui::Ui, id: egui::Id, open: bool, total: usize, max_lines: usize, look: &Look) {
+fn expand_toggle(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    open: bool,
+    total: usize,
+    max_lines: usize,
+    look: &Look,
+) {
     if total <= max_lines {
         return;
     }
@@ -569,7 +742,10 @@ fn expand_toggle(ui: &mut egui::Ui, id: egui::Id, open: bool, total: usize, max_
     let label = if open {
         "Show less".to_string()
     } else {
-        format!("Show {hidden} more line{}", if hidden == 1 { "" } else { "s" })
+        format!(
+            "Show {hidden} more line{}",
+            if hidden == 1 { "" } else { "s" }
+        )
     };
     let h = if look.desktop { 24.0 } else { 40.0 };
     let btn = egui::Button::new(RichText::new(label).size(13.0).color(look.fg))
@@ -600,7 +776,17 @@ pub(crate) fn render_tool(ui: &mut egui::Ui, payload: &Value) {
 
     let open = open_state(ui, id);
     let glyph = glyph_for(name);
-    let open = header_row(ui, id, open, Some(glyph), &title_of(name), &summary, Some(status), duration, &look);
+    let open = header_row(
+        ui,
+        id,
+        open,
+        Some(glyph),
+        &title_of(name),
+        &summary,
+        Some(status),
+        duration,
+        &look,
+    );
 
     if open {
         egui::Frame::new()
@@ -616,7 +802,15 @@ pub(crate) fn render_tool(ui: &mut egui::Ui, payload: &Value) {
     ui.add_space(if look.desktop { 2.0 } else { 4.0 });
 }
 
-fn render_body(ui: &mut egui::Ui, payload: &Value, name: &str, args: Option<&Value>, status: Status, look: &Look, id: egui::Id) {
+fn render_body(
+    ui: &mut egui::Ui,
+    payload: &Value,
+    name: &str,
+    args: Option<&Value>,
+    status: Status,
+    look: &Look,
+    id: egui::Id,
+) {
     let result = payload.get("result").cloned().unwrap_or(Value::Null);
     if glyph_for(name) == Glyph::Terminal {
         render_shell(ui, payload, args, &result, look, id);
@@ -637,7 +831,11 @@ fn render_body(ui: &mut egui::Ui, payload: &Value, name: &str, args: Option<&Val
         if let Some(diff) = from_payload.or(from_result).or(from_args) {
             render_diff(ui, &diff, look, id.with("diff"));
             let text = result_text(payload);
-            let short = if text.trim().is_empty() { String::new() } else { text };
+            let short = if text.trim().is_empty() {
+                String::new()
+            } else {
+                text
+            };
             if !short.trim().is_empty() && !short.contains("@@") && short.len() < 300 {
                 ui.add_space(6.0);
                 render_plain(ui, &short, look, id.with("edited"), 4);
@@ -650,7 +848,11 @@ fn render_body(ui: &mut egui::Ui, payload: &Value, name: &str, args: Option<&Val
         render_plain(ui, &text, look, id.with("result"), 14);
         return;
     }
-    if let Some(e) = payload.get("error").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+    if let Some(e) = payload
+        .get("error")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
         render_error(ui, e, look);
         return;
     }
@@ -658,7 +860,11 @@ fn render_body(ui: &mut egui::Ui, payload: &Value, name: &str, args: Option<&Val
         let pretty = serde_json::to_string_pretty(a).unwrap_or_else(|_| a.to_string());
         render_plain(ui, &pretty, look, id.with("args"), 10);
     } else if status == Status::Running {
-        ui.label(RichText::new("Waiting for result…").color(look.muted).size(14.0));
+        ui.label(
+            RichText::new("Waiting for result…")
+                .color(look.muted)
+                .size(14.0),
+        );
     } else {
         ui.label(RichText::new("No output").color(look.muted).size(14.0));
     }
@@ -669,7 +875,10 @@ fn render_plain(ui: &mut egui::Ui, text: &str, look: &Look, id: egui::Id, max_li
     let open = open_state(ui, id.with("exp"));
     let limit = if open { total } else { total.min(max_lines) }.max(1);
     let shown: Vec<&str> = text.lines().take(limit).collect();
-    let font = FontId::new(if look.desktop { 13.0 } else { 13.5 }, FontFamily::Monospace);
+    let font = FontId::new(
+        if look.desktop { 13.0 } else { 13.5 },
+        FontFamily::Monospace,
+    );
     let job = egui::text::LayoutJob::simple(shown.join("\n"), font, look.fg, ui.available_width());
     ui.add(egui::Label::new(job).wrap().selectable(true));
     expand_toggle(ui, id.with("exp"), open, total, max_lines, look);
@@ -678,23 +887,39 @@ fn render_plain(ui: &mut egui::Ui, text: &str, look: &Look, id: egui::Id, max_li
 fn render_error(ui: &mut egui::Ui, text: &str, look: &Look) {
     let job = egui::text::LayoutJob::simple(
         text.to_string(),
-        FontId::new(if look.desktop { 13.0 } else { 13.5 }, FontFamily::Monospace),
+        FontId::new(
+            if look.desktop { 13.0 } else { 13.5 },
+            FontFamily::Monospace,
+        ),
         look.err,
         ui.available_width(),
     );
     ui.add(egui::Label::new(job).wrap().selectable(true));
 }
 
-fn render_shell(ui: &mut egui::Ui, payload: &Value, args: Option<&Value>, result: &Value, look: &Look, id: egui::Id) {
+fn render_shell(
+    ui: &mut egui::Ui,
+    payload: &Value,
+    args: Option<&Value>,
+    result: &Value,
+    look: &Look,
+    id: egui::Id,
+) {
     let cmd = args
         .and_then(|a| arg_str(a, &["command", "cmd", "code"]))
         .or_else(|| payload.get("context").and_then(Value::as_str))
         .unwrap_or("")
         .trim()
         .to_string();
-    let exit = result.as_object().and_then(|m| m.get("exit_code")).and_then(Value::as_i64);
+    let exit = result
+        .as_object()
+        .and_then(|m| m.get("exit_code"))
+        .and_then(Value::as_i64);
     let out = shell_output(payload, result);
-    let mono = FontId::new(if look.desktop { 13.0 } else { 13.5 }, FontFamily::Monospace);
+    let mono = FontId::new(
+        if look.desktop { 13.0 } else { 13.5 },
+        FontFamily::Monospace,
+    );
     egui::Frame::new()
         .fill(Color32::from_rgb(8, 8, 10))
         .corner_radius(8)
@@ -704,8 +929,16 @@ fn render_shell(ui: &mut egui::Ui, payload: &Value, args: Option<&Value>, result
             ui.set_width(ui.available_width());
             let mut job = egui::text::LayoutJob::default();
             job.wrap.max_width = ui.available_width().max(80.0);
-            job.append("$ ", 0.0, egui::text::TextFormat::simple(mono.clone(), look.accent));
-            job.append(&cmd, 0.0, egui::text::TextFormat::simple(mono.clone(), Color32::from_rgb(236, 236, 240)));
+            job.append(
+                "$ ",
+                0.0,
+                egui::text::TextFormat::simple(mono.clone(), look.accent),
+            );
+            job.append(
+                &cmd,
+                0.0,
+                egui::text::TextFormat::simple(mono.clone(), Color32::from_rgb(236, 236, 240)),
+            );
             ui.add(egui::Label::new(job).wrap().selectable(true));
             if !out.trim().is_empty() {
                 ui.add_space(4.0);
@@ -722,14 +955,23 @@ fn render_shell(ui: &mut egui::Ui, payload: &Value, args: Option<&Value>, result
                 );
                 ui.add(egui::Label::new(ojob).wrap().selectable(true));
                 expand_toggle(ui, id.with("term"), open, total, max_lines, look);
-            } else if let Some(e) = result.get("error").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+            } else if let Some(e) = result
+                .get("error")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+            {
                 ui.label(RichText::new(e).color(look.err).size(13.5).monospace());
             } else if cmd.is_empty() && out.trim().is_empty() {
                 ui.label(RichText::new("No output yet").color(look.muted).size(14.0));
             }
             if let Some(code) = exit {
                 if code != 0 {
-                    ui.label(RichText::new(format!("exit {code}")).color(look.err).size(13.0).monospace());
+                    ui.label(
+                        RichText::new(format!("exit {code}"))
+                            .color(look.err)
+                            .size(13.0)
+                            .monospace(),
+                    );
                 }
             }
         });
@@ -794,7 +1036,7 @@ fn strip_ansi(s: &str) -> String {
         if ch == '\u{1b}' {
             if chars.peek() == Some(&'[') {
                 chars.next();
-                while let Some(c) = chars.next() {
+                for c in chars.by_ref() {
                     if c.is_ascii_alphabetic() {
                         break;
                     }
@@ -826,9 +1068,16 @@ fn render_diff(ui: &mut egui::Ui, diff: &str, look: &Look, id: egui::Id) {
         .filter(|l| !is_git_header(l))
         .collect();
     let total = lines.len();
-    let monospace = FontId::new(if look.desktop { 12.5 } else { 13.0 }, FontFamily::Monospace);
+    let monospace = FontId::new(
+        if look.desktop { 12.5 } else { 13.0 },
+        FontFamily::Monospace,
+    );
     if total == 0 {
-        ui.label(RichText::new("No textual diff").color(look.muted).size(14.0));
+        ui.label(
+            RichText::new("No textual diff")
+                .color(look.muted)
+                .size(14.0),
+        );
         return;
     }
     let max_lines = if look.desktop { 50 } else { 36 };
@@ -836,8 +1085,16 @@ fn render_diff(ui: &mut egui::Ui, diff: &str, look: &Look, id: egui::Id) {
     let limit = if open { total } else { total.min(max_lines) };
     let add_fg = Color32::from_rgb(0x8f, 0xe0, 0xa0);
     let del_fg = Color32::from_rgb(0xf2, 0x9b, 0x96);
-    let add_bg = if look.desktop { Color32::from_rgb(0x14, 0x2a, 0x20) } else { Color32::from_rgb(0x12, 0x2c, 0x18) };
-    let del_bg = if look.desktop { Color32::from_rgb(0x30, 0x17, 0x1d) } else { Color32::from_rgb(0x32, 0x16, 0x16) };
+    let add_bg = if look.desktop {
+        Color32::from_rgb(0x14, 0x2a, 0x20)
+    } else {
+        Color32::from_rgb(0x12, 0x2c, 0x18)
+    };
+    let del_bg = if look.desktop {
+        Color32::from_rgb(0x30, 0x17, 0x1d)
+    } else {
+        Color32::from_rgb(0x32, 0x16, 0x16)
+    };
 
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = ui.available_width();
@@ -856,7 +1113,11 @@ fn render_diff(ui: &mut egui::Ui, diff: &str, look: &Look, id: egui::Id) {
             f.background = bg;
         }
         job.append(line, 0.0, f);
-        job.append("\n", 0.0, egui::text::TextFormat::simple(monospace.clone(), fg));
+        job.append(
+            "\n",
+            0.0,
+            egui::text::TextFormat::simple(monospace.clone(), fg),
+        );
     }
     egui::Frame::new()
         .fill(look.code_bg)
@@ -880,9 +1141,23 @@ pub(crate) fn render_reasoning(ui: &mut egui::Ui, text: &str) {
     // Key on a prefix so the open state survives streaming appends (the text grows each delta).
     let key: String = text.chars().take(64).collect();
     let id = card_id(ui, "reasoning", &key);
-    let preview = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let preview = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
     let open = open_state(ui, id);
-    let open = header_row(ui, id, open, Some(Glyph::Brain), "Reasoning", preview, None, None, &look);
+    let open = header_row(
+        ui,
+        id,
+        open,
+        Some(Glyph::Brain),
+        "Reasoning",
+        preview,
+        None,
+        None,
+        &look,
+    );
     if open {
         let top = ui.cursor().top();
         let left = ui.cursor().left();
@@ -891,26 +1166,37 @@ pub(crate) fn render_reasoning(ui: &mut egui::Ui, text: &str) {
             ui.vertical(|ui| {
                 ui.set_width(ui.available_width());
                 let size = if look.desktop { 15.0 } else { 16.0 };
-                let body = if text.lines().count() > 40 {
+                if text.lines().count() > 40 {
                     let job = egui::text::LayoutJob::simple(
                         text.to_string(),
                         FontId::new(size, FontFamily::Proportional),
                         look.muted,
                         ui.available_width(),
                     );
-                    egui::ScrollArea::vertical().id_salt(id.with("scroll")).max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
-                        ui.add(egui::Label::new(job).wrap().selectable(true));
-                    });
+                    egui::ScrollArea::vertical()
+                        .id_salt(id.with("scroll"))
+                        .max_height(320.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.add(egui::Label::new(job).wrap().selectable(true));
+                        });
                 } else {
-                    ui.add(egui::Label::new(RichText::new(text).color(look.muted).size(size)).wrap().selectable(true));
+                    ui.add(
+                        egui::Label::new(RichText::new(text).color(look.muted).size(size))
+                            .wrap()
+                            .selectable(true),
+                    );
                 };
-                let _ = body;
             });
         });
         let bottom = ui.cursor().top() - 6.0;
         if bottom > top {
-            let bar = egui::Rect::from_min_max(egui::pos2(left + 3.0, top), egui::pos2(left + 6.0, bottom));
-            ui.painter().rect_filled(bar, 1.5, look.accent.gamma_multiply(0.55));
+            let bar = egui::Rect::from_min_max(
+                egui::pos2(left + 3.0, top),
+                egui::pos2(left + 6.0, bottom),
+            );
+            ui.painter()
+                .rect_filled(bar, 1.5, look.accent.gamma_multiply(0.55));
         }
     }
     ui.add_space(if look.desktop { 2.0 } else { 4.0 });
@@ -954,7 +1240,9 @@ mod tests {
         let complete = json!({"tool_id": "t1", "name": "read_file", "args": {"path": "a.rs"}, "result": "hello", "duration_s": 0.2});
         assert!(status_of(&complete, "read_file") == Status::Done);
         // explicit status wins
-        assert!(status_of(&json!({"status": "running", "result": "x"}), "read_file") == Status::Running);
+        assert!(
+            status_of(&json!({"status": "running", "result": "x"}), "read_file") == Status::Running
+        );
     }
 
     #[test]
@@ -963,11 +1251,13 @@ mod tests {
         assert!(status_of(&terminal_fail, "terminal") == Status::Failed);
         let terminal_ok = json!({"name": "terminal", "args": {"command": "true"}, "result": {"output": "ok", "exit_code": 0}});
         assert!(status_of(&terminal_ok, "terminal") == Status::Done);
-        let err_obj = json!({"name": "read_file", "result": {"success": false, "error": "File not found"}});
+        let err_obj =
+            json!({"name": "read_file", "result": {"success": false, "error": "File not found"}});
         assert!(status_of(&err_obj, "read_file") == Status::Failed);
         let err_str = json!({"name": "read_file", "result": "Error: nope"});
         assert!(status_of(&err_str, "read_file") == Status::Failed);
-        let ok_obj = json!({"name": "web_extract", "result": {"url": "https://x.y", "error": null}});
+        let ok_obj =
+            json!({"name": "web_extract", "result": {"url": "https://x.y", "error": null}});
         assert!(status_of(&ok_obj, "web_extract") == Status::Done);
     }
 
@@ -976,11 +1266,20 @@ mod tests {
         let p = json!({"name": "terminal", "args": {"command": "ls -la"}});
         assert_eq!(args_summary("terminal", &p, Some(&p["args"])), "$ ls -la");
         let p = json!({"name": "read_file", "args": {"path": "src/lib.rs"}});
-        assert_eq!(args_summary("read_file", &p, Some(&p["args"])), "src/lib.rs");
+        assert_eq!(
+            args_summary("read_file", &p, Some(&p["args"])),
+            "src/lib.rs"
+        );
         let p = json!({"name": "web_search", "args": {"query": "egui collapse"}});
-        assert_eq!(args_summary("web_search", &p, Some(&p["args"])), "egui collapse");
+        assert_eq!(
+            args_summary("web_search", &p, Some(&p["args"])),
+            "egui collapse"
+        );
         let p = json!({"name": "search_files", "args": {"pattern": "todo", "path": "src"}});
-        assert_eq!(args_summary("search_files", &p, Some(&p["args"])), "\"todo\" in src");
+        assert_eq!(
+            args_summary("search_files", &p, Some(&p["args"])),
+            "\"todo\" in src"
+        );
         // no args: falls back to gateway preview
         let p = json!({"name": "read_file", "context": "lib.rs"});
         assert_eq!(args_summary("read_file", &p, None), "lib.rs");
@@ -988,7 +1287,11 @@ mod tests {
         let long = "x".repeat(400);
         let p = json!({"name": "terminal", "args": {"command": long}});
         let s = args_summary("terminal", &p, Some(&p["args"]));
-        assert!(s.chars().count() <= 123, "clipped length {}", s.chars().count());
+        assert!(
+            s.chars().count() <= 123,
+            "clipped length {}",
+            s.chars().count()
+        );
         assert!(s.ends_with('…'));
     }
 
@@ -1076,7 +1379,10 @@ mod tests {
             match shape {
                 egui::Shape::Rect(r) => {
                     let rect = r.rect;
-                    if rect.width() > 250.0 && (38.0..60.0).contains(&rect.height()) && best.is_none_or(|b| rect.top() < b.top()) {
+                    if rect.width() > 250.0
+                        && (38.0..60.0).contains(&rect.height())
+                        && best.is_none_or(|b| rect.top() < b.top())
+                    {
                         *best = Some(rect);
                     }
                 }
@@ -1095,9 +1401,16 @@ mod tests {
         best.map(|r| r.center())
     }
 
-    fn run_card_frame(ctx: &egui::Context, events: Vec<egui::Event>, payload: &Value) -> egui::FullOutput {
+    fn run_card_frame(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        payload: &Value,
+    ) -> egui::FullOutput {
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(390.0, 900.0))),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(390.0, 900.0),
+            )),
             events,
             ..Default::default()
         };
@@ -1125,26 +1438,48 @@ mod tests {
         assert!(text.contains("Terminal"), "title rendered: {text:?}");
         assert!(text.contains("$ false"), "args summary rendered");
         assert!(text.contains("Reasoning"), "reasoning header rendered");
-        assert!(text.contains("thinking about it"), "reasoning preview rendered");
+        assert!(
+            text.contains("thinking about it"),
+            "reasoning preview rendered"
+        );
         assert!(!text.contains("boom"), "tool card starts collapsed");
-        assert!(!text.contains("second line of thought"), "reasoning starts collapsed");
+        assert!(
+            !text.contains("second line of thought"),
+            "reasoning starts collapsed"
+        );
 
         let pos = first_header_center(&out).expect("tool header rect painted");
         let _ = run_card_frame(&ctx, vec![egui::Event::PointerMoved(pos)], &payload);
         let _ = run_card_frame(
             &ctx,
-            vec![egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }],
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
             &payload,
         );
         let _ = run_card_frame(
             &ctx,
-            vec![egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }],
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
             &payload,
         );
         let out = run_card_frame(&ctx, vec![], &payload);
         let text = shape_text(&out);
-        assert!(text.contains("boom"), "expanded card shows shell output: {text:?}");
-        assert!(text.contains("exit 1"), "expanded card shows the failing exit code");
+        assert!(
+            text.contains("boom"),
+            "expanded card shows shell output: {text:?}"
+        );
+        assert!(
+            text.contains("exit 1"),
+            "expanded card shows the failing exit code"
+        );
     }
 
     #[test]

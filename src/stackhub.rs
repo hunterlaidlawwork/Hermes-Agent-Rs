@@ -33,10 +33,13 @@ struct RepoRow {
     screen: Option<Screen>,
 }
 
+#[cfg(not(target_os = "android"))]
+type StackRx = Option<Receiver<Result<(StackInfo, Vec<RepoRow>), String>>>;
+
 #[derive(Default)]
 pub(crate) struct State {
     #[cfg(not(target_os = "android"))]
-    rx: Option<Receiver<Result<(StackInfo, Vec<RepoRow>), String>>>,
+    rx: StackRx,
     #[cfg(target_os = "android")]
     rx: Option<Answer>,
     info: Option<StackInfo>,
@@ -96,11 +99,17 @@ fn cargo_version(toml: &str) -> Option<String> {
         if !in_package {
             continue;
         }
-        let Some(rest) = t.strip_prefix("version") else { continue };
+        let Some(rest) = t.strip_prefix("version") else {
+            continue;
+        };
         let rest = rest.trim_start();
-        let Some(rest) = rest.strip_prefix('=') else { continue };
+        let Some(rest) = rest.strip_prefix('=') else {
+            continue;
+        };
         let rest = rest.trim();
-        let Some(rest) = rest.strip_prefix('"') else { continue };
+        let Some(rest) = rest.strip_prefix('"') else {
+            continue;
+        };
         let end = rest.find('"')?;
         return Some(rest[..end].to_string());
     }
@@ -133,10 +142,13 @@ fn git(dir: &std::path::Path, args: &[&str]) -> Result<String, String> {
 
 #[cfg(not(target_os = "android"))]
 fn gather_desktop() -> Result<(StackInfo, Vec<RepoRow>), String> {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).ok_or_else(|| "HOME not set".to_string())?;
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| "HOME not set".to_string())?;
     let root = home.join("Projects/hermes-stack");
     let manifest = root.join("stack.json");
-    let text = std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+    let text =
+        std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("stack.json: {e}"))?;
     let info = StackInfo {
         root: root.display().to_string(),
@@ -172,7 +184,9 @@ fn gather_desktop() -> Result<(StackInfo, Vec<RepoRow>), String> {
                     row.branch = b;
                 }
             }
-            row.dirty = git(&dir, &["status", "--porcelain"]).map(|s| s.lines().count()).unwrap_or(0);
+            row.dirty = git(&dir, &["status", "--porcelain"])
+                .map(|s| s.lines().count())
+                .unwrap_or(0);
             if let Ok(log) = git(&dir, &["log", "-1", "--format=%h%x1f%cs%x1f%s"]) {
                 let mut it = log.splitn(3, '\x1f');
                 row.commit = it.next().unwrap_or("").into();
@@ -239,8 +253,16 @@ fn parse_phone_stack(stdout: &str) -> Result<(StackInfo, Vec<RepoRow>), String> 
                 let commit = it.next().unwrap_or("").to_string();
                 let date = it.next().unwrap_or("").to_string();
                 let subject = it.next().unwrap_or("").to_string();
-                let version = if f[4].is_empty() { "—".to_string() } else { f[4].to_string() };
-                let branch = if f[2].is_empty() { "—".to_string() } else { f[2].to_string() };
+                let version = if f[4].is_empty() {
+                    "—".to_string()
+                } else {
+                    f[4].to_string()
+                };
+                let branch = if f[2].is_empty() {
+                    "—".to_string()
+                } else {
+                    f[2].to_string()
+                };
                 let screen = repo_screen(&name);
                 rows.push(RepoRow {
                     path: format!("~/Projects/hermes-stack/{name}"),
@@ -288,11 +310,15 @@ impl HermesApp {
             let sid = self.sid.clone().or_else(|| self.util_sid.clone());
             match (client, sid) {
                 (Some(c), Some(sid)) => {
-                    self.stackhub.rx = Some(c.call("shell.exec", json!({"session_id": sid, "command": phone_command()})));
+                    self.stackhub.rx = Some(c.call(
+                        "shell.exec",
+                        json!({"session_id": sid, "command": phone_command()}),
+                    ));
                 }
                 (Some(_), None) => {
                     self.stackhub.loading = false;
-                    self.stackhub.error = "Failed: no gateway session yet — open a chat first".into();
+                    self.stackhub.error =
+                        "Failed: no gateway session yet — open a chat first".into();
                 }
                 (None, _) => {
                     self.stackhub.loading = false;
@@ -328,7 +354,11 @@ impl HermesApp {
                         let stderr = text_of(&v["stderr"]);
                         let code = v["code"].as_i64().unwrap_or(0);
                         if code != 0 && stdout.trim().is_empty() {
-                            let why = if stderr.trim().is_empty() { format!("shell.exec exited {code}") } else { stderr.trim().to_string() };
+                            let why = if stderr.trim().is_empty() {
+                                format!("shell.exec exited {code}")
+                            } else {
+                                stderr.trim().to_string()
+                            };
                             self.stackhub.error = format!("Failed: {why}");
                         } else {
                             match parse_phone_stack(&stdout) {
@@ -355,7 +385,10 @@ impl HermesApp {
         self.status_line(ui);
         let mut refresh = false;
         ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(!self.stackhub.loading, egui::Button::new("Refresh")).clicked() {
+            if ui
+                .add_enabled(!self.stackhub.loading, egui::Button::new("Refresh"))
+                .clicked()
+            {
                 refresh = true;
             }
             if let Some(info) = &self.stackhub.info {
@@ -366,28 +399,46 @@ impl HermesApp {
                 if !info.updated.is_empty() {
                     bits.push(format!("updated {}", info.updated));
                 }
-                ui.label(RichText::new(bits.join(" · ")).color(if wide { D_SUB } else { MUTED }).size(14.0));
+                ui.label(
+                    RichText::new(bits.join(" · "))
+                        .color(if wide { D_SUB } else { MUTED })
+                        .size(14.0),
+                );
             }
         });
         if self.stackhub.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Reading stack and git state…").color(MUTED).size(14.0));
+                ui.label(
+                    RichText::new("Reading stack and git state…")
+                        .color(MUTED)
+                        .size(14.0),
+                );
             });
         }
         if !self.stackhub.error.is_empty() {
-            ui.add(egui::Label::new(RichText::new(&self.stackhub.error).color(Color32::LIGHT_RED).size(15.0)).wrap());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&self.stackhub.error)
+                        .color(Color32::LIGHT_RED)
+                        .size(15.0),
+                )
+                .wrap(),
+            );
         }
         #[cfg(target_os = "android")]
         ui.add(
             egui::Label::new(
-                RichText::new("Read from ~/Projects/hermes-stack on the gateway host via shell.exec.")
-                    .color(MUTED)
-                    .size(13.0),
+                RichText::new(
+                    "Read from ~/Projects/hermes-stack on the gateway host via shell.exec.",
+                )
+                .color(MUTED)
+                .size(13.0),
             )
             .wrap(),
         );
-        if self.stackhub.rows.is_empty() && !self.stackhub.loading && self.stackhub.error.is_empty() {
+        if self.stackhub.rows.is_empty() && !self.stackhub.loading && self.stackhub.error.is_empty()
+        {
             ui.label(RichText::new("No stack repos yet.").color(MUTED).size(15.0));
         }
         let mut open: Option<Screen> = None;
@@ -399,62 +450,126 @@ impl HermesApp {
                 }
             }
         }
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for r in &self.stackhub.rows {
-                let frame = if wide {
-                    egui::Frame::new().fill(D_CARD).corner_radius(10).stroke(Stroke::new(1.0, D_BORDER)).inner_margin(12)
-                } else {
-                    egui::Frame::new().fill(CARD).corner_radius(20).inner_margin(14)
-                };
-                frame.show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal_wrapped(|ui| {
-                        let name = RichText::new(&r.name).font(FontId::new(if wide { 19.0 } else { 20.0 }, bold()));
-                        ui.label(if wide { name.color(D_HEAD) } else { name.color(Color32::WHITE) });
-                        if !r.tier.is_empty() {
-                            let tag = if r.status.is_empty() { r.tier.clone() } else { format!("{} · {}", r.tier, r.status) };
-                            ui.label(RichText::new(tag).color(MUTED).size(13.0));
-                        }
-                    });
-                    if !r.role.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(&r.role).color(MUTED).size(14.0)).wrap());
-                    }
-                    ui.add(egui::Label::new(RichText::new(&r.path).monospace().color(if wide { D_SUB } else { MUTED }).size(12.5)).wrap());
-                    if !r.cloned {
-                        ui.label(RichText::new("not cloned").color(Color32::from_rgb(0xd2, 0x99, 0x22)).size(14.0));
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                for r in &self.stackhub.rows {
+                    let frame = if wide {
+                        egui::Frame::new()
+                            .fill(D_CARD)
+                            .corner_radius(10)
+                            .stroke(Stroke::new(1.0, D_BORDER))
+                            .inner_margin(12)
                     } else {
+                        egui::Frame::new()
+                            .fill(CARD)
+                            .corner_radius(20)
+                            .inner_margin(14)
+                    };
+                    frame.show(ui, |ui| {
+                        ui.set_width(ui.available_width());
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(format!("branch {}", r.branch)).monospace().color(D_FG).size(12.5));
-                            if r.dirty == 0 {
-                                ui.label(RichText::new("clean").color(Color32::from_rgb(0x2e, 0xa0, 0x43)).size(13.0));
+                            let name = RichText::new(&r.name)
+                                .font(FontId::new(if wide { 19.0 } else { 20.0 }, bold()));
+                            ui.label(if wide {
+                                name.color(D_HEAD)
                             } else {
-                                ui.label(RichText::new(format!("{} changed", r.dirty)).color(Color32::from_rgb(0xd2, 0x99, 0x22)).size(13.0));
+                                name.color(Color32::WHITE)
+                            });
+                            if !r.tier.is_empty() {
+                                let tag = if r.status.is_empty() {
+                                    r.tier.clone()
+                                } else {
+                                    format!("{} · {}", r.tier, r.status)
+                                };
+                                ui.label(RichText::new(tag).color(MUTED).size(13.0));
                             }
-                            ui.label(RichText::new(format!("v{}", r.version.trim_start_matches('v'))).color(MUTED).size(13.0));
                         });
-                        if r.commit.is_empty() {
-                            ui.label(RichText::new("no commits yet").color(MUTED).size(13.0));
-                        } else {
-                            let line = format!("{} · {} · {}", r.commit, r.date, r.subject);
-                            ui.add(egui::Label::new(RichText::new(line).color(if wide { D_SUB } else { MUTED }).size(13.0)).wrap());
+                        if !r.role.is_empty() {
+                            ui.add(
+                                egui::Label::new(RichText::new(&r.role).color(MUTED).size(14.0))
+                                    .wrap(),
+                            );
                         }
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        if let Some(sc) = r.screen {
-                            let btn = egui::Button::new(format!("Open {}", screen_label(sc)));
-                            let btn = if wide { btn } else { btn.min_size(egui::vec2(0.0, 44.0)) };
-                            if ui.add(btn).clicked() {
-                                open = Some(sc);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&r.path)
+                                    .monospace()
+                                    .color(if wide { D_SUB } else { MUTED })
+                                    .size(12.5),
+                            )
+                            .wrap(),
+                        );
+                        if !r.cloned {
+                            ui.label(
+                                RichText::new("not cloned")
+                                    .color(Color32::from_rgb(0xd2, 0x99, 0x22))
+                                    .size(14.0),
+                            );
+                        } else {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new(format!("branch {}", r.branch))
+                                        .monospace()
+                                        .color(D_FG)
+                                        .size(12.5),
+                                );
+                                if r.dirty == 0 {
+                                    ui.label(
+                                        RichText::new("clean")
+                                            .color(Color32::from_rgb(0x2e, 0xa0, 0x43))
+                                            .size(13.0),
+                                    );
+                                } else {
+                                    ui.label(
+                                        RichText::new(format!("{} changed", r.dirty))
+                                            .color(Color32::from_rgb(0xd2, 0x99, 0x22))
+                                            .size(13.0),
+                                    );
+                                }
+                                ui.label(
+                                    RichText::new(format!(
+                                        "v{}",
+                                        r.version.trim_start_matches('v')
+                                    ))
+                                    .color(MUTED)
+                                    .size(13.0),
+                                );
+                            });
+                            if r.commit.is_empty() {
+                                ui.label(RichText::new("no commits yet").color(MUTED).size(13.0));
+                            } else {
+                                let line = format!("{} · {} · {}", r.commit, r.date, r.subject);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(line)
+                                            .color(if wide { D_SUB } else { MUTED })
+                                            .size(13.0),
+                                    )
+                                    .wrap(),
+                                );
                             }
                         }
-                        if wide && !r.url.is_empty() && ui.link("repo").clicked() {
-                            open_url = Some(r.url.clone());
-                        }
+                        ui.horizontal_wrapped(|ui| {
+                            if let Some(sc) = r.screen {
+                                let btn = egui::Button::new(format!("Open {}", screen_label(sc)));
+                                let btn = if wide {
+                                    btn
+                                } else {
+                                    btn.min_size(egui::vec2(0.0, 44.0))
+                                };
+                                if ui.add(btn).clicked() {
+                                    open = Some(sc);
+                                }
+                            }
+                            if wide && !r.url.is_empty() && ui.link("repo").clicked() {
+                                open_url = Some(r.url.clone());
+                            }
+                        });
                     });
-                });
-                ui.add_space(4.0);
-            }
-        });
+                    ui.add_space(4.0);
+                }
+            });
         if refresh {
             self.stackhub_load();
         }
@@ -479,25 +594,61 @@ mod tests {
         assert_eq!(cargo_version(t), Some("1.2.3".into()));
         let deps_first = "[dependencies]\nversion = \"9.9.9\"\n[package]\nversion = \"0.1.0\"\n";
         assert_eq!(cargo_version(deps_first), Some("0.1.0".into()));
-        assert_eq!(cargo_version("[package]\nname = \"x\"\nversion.workspace = true\n"), None);
+        assert_eq!(
+            cargo_version("[package]\nname = \"x\"\nversion.workspace = true\n"),
+            None
+        );
         assert_eq!(cargo_version(""), None);
     }
 
     #[test]
     fn repo_screen_mapping() {
-        assert!(matches!(repo_screen("hermes-powerkit"), Some(Screen::Powerkit)));
-        assert!(matches!(repo_screen("powerkit-android"), Some(Screen::Powerkit)));
-        assert!(matches!(repo_screen("littlebit-hermes-rs"), Some(Screen::LittleBit)));
+        assert!(matches!(
+            repo_screen("hermes-powerkit"),
+            Some(Screen::Powerkit)
+        ));
+        assert!(matches!(
+            repo_screen("powerkit-android"),
+            Some(Screen::Powerkit)
+        ));
+        assert!(matches!(
+            repo_screen("littlebit-hermes-rs"),
+            Some(Screen::LittleBit)
+        ));
         assert!(matches!(repo_screen("lobby-hub-rs"), Some(Screen::Lobby)));
-        assert!(matches!(repo_screen("lobby-multiplayer-rs"), Some(Screen::Lobby)));
-        assert!(matches!(repo_screen("free-council-rs"), Some(Screen::Council)));
-        assert!(matches!(repo_screen("hermes-tui-rs"), Some(Screen::Terminal)));
-        assert!(matches!(repo_screen("researcher-loop-rs"), Some(Screen::Research)));
+        assert!(matches!(
+            repo_screen("lobby-multiplayer-rs"),
+            Some(Screen::Lobby)
+        ));
+        assert!(matches!(
+            repo_screen("free-council-rs"),
+            Some(Screen::Council)
+        ));
+        assert!(matches!(
+            repo_screen("hermes-tui-rs"),
+            Some(Screen::Terminal)
+        ));
+        assert!(matches!(
+            repo_screen("researcher-loop-rs"),
+            Some(Screen::Research)
+        ));
         assert!(matches!(repo_screen("audit-agent-rs"), Some(Screen::Audit)));
-        assert!(matches!(repo_screen("platform-dev-rs"), Some(Screen::PlatformDev)));
-        assert!(matches!(repo_screen("claude-ref-rs"), Some(Screen::ClaudeRef)));
-        assert!(matches!(repo_screen("host-exec-rs"), Some(Screen::HostExec)));
-        assert!(matches!(repo_screen("bot-avatars-rs"), Some(Screen::Agents)));
+        assert!(matches!(
+            repo_screen("platform-dev-rs"),
+            Some(Screen::PlatformDev)
+        ));
+        assert!(matches!(
+            repo_screen("claude-ref-rs"),
+            Some(Screen::ClaudeRef)
+        ));
+        assert!(matches!(
+            repo_screen("host-exec-rs"),
+            Some(Screen::HostExec)
+        ));
+        assert!(matches!(
+            repo_screen("bot-avatars-rs"),
+            Some(Screen::Agents)
+        ));
         assert!(repo_screen("something-else").is_none());
     }
 
@@ -545,7 +696,11 @@ mod tests {
     }
 
     fn has_stack() -> bool {
-        std::env::var("HOME").map(|h| std::path::Path::new(&format!("{h}/Projects/hermes-stack/stack.json")).exists()).unwrap_or(false)
+        std::env::var("HOME")
+            .map(|h| {
+                std::path::Path::new(&format!("{h}/Projects/hermes-stack/stack.json")).exists()
+            })
+            .unwrap_or(false)
     }
 
     #[test]
@@ -555,7 +710,11 @@ mod tests {
         }
         let (info, rows) = gather_desktop().unwrap();
         assert_eq!(info.version, "0.1.0");
-        assert!(rows.len() >= 9, "expected every stack part, got {}", rows.len());
+        assert!(
+            rows.len() >= 9,
+            "expected every stack part, got {}",
+            rows.len()
+        );
         let tui = rows.iter().find(|r| r.name == "hermes-tui-rs").unwrap();
         assert!(!tui.commit.is_empty());
         assert!(!tui.branch.is_empty());
@@ -568,11 +727,19 @@ mod tests {
         if !has_stack() {
             return;
         }
-        let out = std::process::Command::new("sh").arg("-c").arg(phone_command()).output().unwrap();
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(phone_command())
+            .output()
+            .unwrap();
         assert!(out.status.success());
         let (info, rows) = parse_phone_stack(&String::from_utf8_lossy(&out.stdout)).unwrap();
         assert_eq!(info.version, "0.1.0");
-        assert!(rows.len() >= 9, "expected every stack repo, got {}", rows.len());
+        assert!(
+            rows.len() >= 9,
+            "expected every stack repo, got {}",
+            rows.len()
+        );
         let tui = rows.iter().find(|r| r.name == "hermes-tui-rs").unwrap();
         assert!(!tui.branch.is_empty());
         assert!(!tui.commit.is_empty());

@@ -164,9 +164,7 @@ pub(crate) fn speaking() -> bool {
 /// Decodes a QR code from 8-bit greyscale pixels (row-major, `w * h`, 0 = black).
 /// Pure Rust, so the desktop build unit-tests it without a camera.
 pub(crate) fn decode_qr_luma(luma: &[u8], w: usize, h: usize) -> Option<String> {
-    let Some(pixels) = w.checked_mul(h) else {
-        return None;
-    };
+    let pixels = w.checked_mul(h)?;
     if w == 0 || h == 0 || luma.len() < pixels {
         return None;
     }

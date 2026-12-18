@@ -8,11 +8,23 @@ use serde_json::json;
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let (base, token) = (&a[1], &a[2]);
-    let prompt = a.get(3).cloned().unwrap_or_else(|| "Reply with exactly: pong".into());
+    let prompt = a
+        .get(3)
+        .cloned()
+        .unwrap_or_else(|| "Reply with exactly: pong".into());
     let (c, rx) = Client::connect(&ws_url(base, token), || {}).expect("connect");
-    let created = c.call_wait("session.create", json!({}), Duration::from_secs(60)).expect("session.create");
-    let sid = created["session_id"].as_str().or(created["id"].as_str()).unwrap_or("").to_string();
-    println!("session.create -> {}", created.to_string().chars().take(900).collect::<String>());
+    let created = c
+        .call_wait("session.create", json!({}), Duration::from_secs(60))
+        .expect("session.create");
+    let sid = created["session_id"]
+        .as_str()
+        .or(created["id"].as_str())
+        .unwrap_or("")
+        .to_string();
+    println!(
+        "session.create -> {}",
+        created.to_string().chars().take(900).collect::<String>()
+    );
     println!("sid = {sid:?}");
     let r = c.call_wait("prompt.submit", json!({"session_id": sid, "text": prompt, "submission_id": format!("probe-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())}), Duration::from_secs(60));
     println!("prompt.submit -> {r:?}");
@@ -24,12 +36,22 @@ fn main() {
                 if t == "message.delta" {
                     text.push_str(p["text"].as_str().unwrap_or(""));
                 } else {
-                    println!("event {t} {}", p.to_string().chars().take(160).collect::<String>());
+                    println!(
+                        "event {t} {}",
+                        p.to_string().chars().take(160).collect::<String>()
+                    );
                 }
-                if t == "message.complete" || t == "error" { break; }
+                if t == "message.complete" || t == "error" {
+                    break;
+                }
             }
-            Ok(Incoming::Request(id, m, _)) => { println!("server request {m} (id {id})"); }
-            Ok(Incoming::Closed(r)) => { println!("closed {r}"); break; }
+            Ok(Incoming::Request(id, m, _)) => {
+                println!("server request {m} (id {id})");
+            }
+            Ok(Incoming::Closed(r)) => {
+                println!("closed {r}");
+                break;
+            }
             Err(_) => {}
         }
     }

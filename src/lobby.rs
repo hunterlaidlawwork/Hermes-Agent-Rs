@@ -119,7 +119,10 @@ fn nonempty(a: String, b: String) -> (String, bool) {
 /// hub `{"ok":false,"error":{"code","message"}}`, board `{"type":"error","error":{"message"}}`, or `{"error":"text"}`.
 fn error_text(v: &Value) -> Option<String> {
     let e = v.get("error")?;
-    let t = e.get("message").and_then(Value::as_str).or_else(|| e.as_str())?;
+    let t = e
+        .get("message")
+        .and_then(Value::as_str)
+        .or_else(|| e.as_str())?;
     Some(t.to_string())
 }
 
@@ -136,7 +139,10 @@ fn toggle_flags(v: &Value) -> (bool, bool, bool) {
 /// Parse the hub's `/ask` response (`{ok, result, summary, receipt}`).
 fn parse_ask(resp: &Value) -> AskView {
     let result = &resp["result"];
-    let mut out = AskView { receipt: s(resp, "receipt"), ..Default::default() };
+    let mut out = AskView {
+        receipt: s(resp, "receipt"),
+        ..Default::default()
+    };
     if let Value::String(raw) = result {
         out.raw = raw.clone();
         return out;
@@ -148,13 +154,21 @@ fn parse_ask(resp: &Value) -> AskView {
     let plan = &result["effort_plan"];
     let mut bits = vec![];
     if !plan["users"].is_null() || !result["users"].is_null() {
-        let users = if plan["users"].is_null() { &result["users"] } else { &plan["users"] };
+        let users = if plan["users"].is_null() {
+            &result["users"]
+        } else {
+            &plan["users"]
+        };
         bits.push(format!("users {users}"));
     }
     let ge = s(plan, "global_effort");
     if !ge.is_empty() {
         let rq = s(plan, "requested_effort");
-        bits.push(if !rq.is_empty() && rq != ge { format!("effort {ge} (asked {rq})") } else { format!("effort {ge}") });
+        bits.push(if !rq.is_empty() && rq != ge {
+            format!("effort {ge} (asked {rq})")
+        } else {
+            format!("effort {ge}")
+        });
     }
     if !plan["k"].is_null() {
         bits.push(format!("{} of {} profiles", plan["k"], plan["candidates"]));
@@ -197,11 +211,20 @@ fn parse_ask(resp: &Value) -> AskView {
     out.final_answer = s(result, "final_answer");
     out.stopped = s(result, "stopped_reason");
     for e in result["errors"].as_array().into_iter().flatten() {
-        out.errors.push(e.as_str().map(str::to_string).unwrap_or_else(|| e.to_string()));
+        out.errors.push(
+            e.as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| e.to_string()),
+        );
     }
     let t = &result["totals"];
     if !t.is_null() {
-        out.totals = format!("{:.1}s · ~{} tokens · {} calls", u(t, "ms") as f64 / 1000.0, u(t, "est_tokens"), u(t, "calls"));
+        out.totals = format!(
+            "{:.1}s · ~{} tokens · {} calls",
+            u(t, "ms") as f64 / 1000.0,
+            u(t, "est_tokens"),
+            u(t, "calls")
+        );
     }
     out
 }
@@ -211,7 +234,11 @@ fn parse_receipts(v: &Value) -> Vec<ReceiptRow> {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| ReceiptRow { name: s(r, "name"), when: s(r, "modified_utc"), preview: s(r, "preview") })
+        .map(|r| ReceiptRow {
+            name: s(r, "name"),
+            when: s(r, "modified_utc"),
+            preview: s(r, "preview"),
+        })
         .collect()
 }
 
@@ -221,14 +248,21 @@ fn host_of(base: &str) -> String {
     let b = b.split("://").nth(1).unwrap_or(b);
     let b = b.split('/').next().unwrap_or("");
     if let Some(rest) = b.strip_prefix('[') {
-        return rest.split(']').next().map(|h| format!("[{h}]")).unwrap_or_default();
+        return rest
+            .split(']')
+            .next()
+            .map(|h| format!("[{h}]"))
+            .unwrap_or_default();
     }
     b.split(':').next().unwrap_or("").to_string()
 }
 
 fn default_url(base: &str, port: u16) -> String {
     let h = host_of(base);
-    format!("http://{}:{port}", if h.is_empty() { "127.0.0.1" } else { &h })
+    format!(
+        "http://{}:{port}",
+        if h.is_empty() { "127.0.0.1" } else { &h }
+    )
 }
 
 /// "5m ago" from a unix-seconds float. Empty for 0.
@@ -236,7 +270,10 @@ fn ago(ts: f64) -> String {
     if ts <= 0.0 {
         return String::new();
     }
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(ts);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(ts);
     let d = (now - ts).max(0.0) as u64;
     match d {
         0..=59 => format!("{d}s ago"),
@@ -249,14 +286,27 @@ fn ago(ts: f64) -> String {
 /// Short one-line text for an event's data object.
 fn event_line(e: &Value) -> String {
     let d = &e["data"];
-    let detail = ["title", "text", "name", "bot", "note"].iter().map(|k| s(d, k)).find(|t| !t.is_empty()).unwrap_or_default();
+    let detail = ["title", "text", "name", "bot", "note"]
+        .iter()
+        .map(|k| s(d, k))
+        .find(|t| !t.is_empty())
+        .unwrap_or_default();
     let detail: String = detail.chars().take(90).collect();
     format!("{} {}", s(e, "kind"), detail).trim().to_string()
 }
 
-fn http(method: &'static str, url: String, token: String, body: Option<Value>, secs: u64) -> Result<Value, String> {
-    let agent: ureq::Agent =
-        ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(secs))).http_status_as_error(false).build().into();
+fn http(
+    method: &'static str,
+    url: String,
+    token: String,
+    body: Option<Value>,
+    secs: u64,
+) -> Result<Value, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(secs)))
+        .http_status_as_error(false)
+        .build()
+        .into();
     let tok = token.trim();
     let resp = match (method, body) {
         ("GET", _) => {
@@ -271,24 +321,30 @@ fn http(method: &'static str, url: String, token: String, body: Option<Value>, s
             if !tok.is_empty() {
                 r = r.header("X-Lobby-Token", tok);
             }
-            r.send_json(&b.unwrap_or_else(|| json!({})))
+            r.send_json(b.unwrap_or_else(|| json!({})))
         }
         ("PUT", b) => {
             let mut r = agent.put(&url);
             if !tok.is_empty() {
                 r = r.header("X-Lobby-Token", tok);
             }
-            r.send_json(&b.unwrap_or_else(|| json!({})))
+            r.send_json(b.unwrap_or_else(|| json!({})))
         }
         _ => return Err(format!("unsupported request {method}")),
     };
     let mut resp = resp.map_err(|e| format!("network: {e}"))?;
     let status = resp.status();
-    let v: Value = resp.body_mut().read_json().map_err(|e| format!("HTTP {status}: unreadable body ({e})"))?;
+    let v: Value = resp
+        .body_mut()
+        .read_json()
+        .map_err(|e| format!("HTTP {status}: unreadable body ({e})"))?;
     if status.is_success() {
         Ok(v)
     } else {
-        Err(format!("HTTP {status}: {}", error_text(&v).unwrap_or_else(|| v.to_string())))
+        Err(format!(
+            "HTTP {status}: {}",
+            error_text(&v).unwrap_or_else(|| v.to_string())
+        ))
     }
 }
 
@@ -473,7 +529,9 @@ fn parse_invite(raw: &str) -> Option<InviteParts> {
         for pair in q.split(['&', '#']) {
             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
             match k {
-                "url" | "hub" | "lobby" => out.base = pct_decode(v).trim_end_matches('/').to_string(),
+                "url" | "hub" | "lobby" => {
+                    out.base = pct_decode(v).trim_end_matches('/').to_string()
+                }
                 "token" => out.token = pct_decode(v),
                 _ => {}
             }
@@ -487,7 +545,11 @@ fn parse_invite(raw: &str) -> Option<InviteParts> {
         }
         return if out.base.is_empty() { None } else { Some(out) };
     }
-    let with_scheme = if t.contains("://") { t.to_string() } else { format!("http://{t}") };
+    let with_scheme = if t.contains("://") {
+        t.to_string()
+    } else {
+        format!("http://{t}")
+    };
     let (scheme, rest) = with_scheme.split_once("://")?;
     let cut = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..cut];
@@ -495,7 +557,10 @@ fn parse_invite(raw: &str) -> Option<InviteParts> {
     if authority.is_empty() {
         return None;
     }
-    let mut out = InviteParts { base: format!("{scheme}://{authority}"), token: String::new() };
+    let mut out = InviteParts {
+        base: format!("{scheme}://{authority}"),
+        token: String::new(),
+    };
     if let Some((_, frag_or_query)) = tail.split_once(['?', '#']) {
         for pair in frag_or_query.split(['&', '#']) {
             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
@@ -514,7 +579,12 @@ fn parse_invite(raw: &str) -> Option<InviteParts> {
 fn list_of_strings(v: &Value, key: &str) -> Vec<String> {
     v[key]
         .as_array()
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).filter(|x| !x.trim().is_empty()).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .filter(|x| !x.trim().is_empty())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -533,7 +603,11 @@ fn list_text(v: &Value, key: &str) -> String {
 }
 
 fn lobby_card<R>(wide: bool, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) {
-    let (fill, line) = if wide { (D_CARD, D_BORDER) } else { (CARD, Color32::from_gray(40)) };
+    let (fill, line) = if wide {
+        (D_CARD, D_BORDER)
+    } else {
+        (CARD, Color32::from_gray(40))
+    };
     egui::Frame::new()
         .fill(fill)
         .stroke(Stroke::new(1.0, line))
@@ -578,7 +652,11 @@ fn host_argv(repo: &str, goal: &str, verify: &str, name: &str, port: u16) -> Vec
         "--verify".into(),
         verify.trim().into(),
         "--name".into(),
-        if name.is_empty() { "lobby".into() } else { name.to_string() },
+        if name.is_empty() {
+            "lobby".into()
+        } else {
+            name.to_string()
+        },
         "--port".into(),
         port.to_string(),
     ]
@@ -586,7 +664,9 @@ fn host_argv(repo: &str, goal: &str, verify: &str, name: &str, port: u16) -> Vec
 
 /// One shell word: plain tokens stay bare, anything with spaces/quotes gets POSIX single quotes.
 fn shell_word(s: &str) -> String {
-    let plain = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:@=,+~".contains(c));
+    let plain = !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./:@=,+~".contains(c));
     if plain {
         s.to_string()
     } else {
@@ -606,7 +686,11 @@ fn host_cmd(argv: &[String]) -> String {
 /// The copy-paste steps shown in the Host section, with the real URL filled in.
 fn host_hint(argv: &[String], url: &str) -> Vec<String> {
     let u = url.trim().trim_end_matches('/');
-    let u = if u.is_empty() { "http://127.0.0.1:8787" } else { u };
+    let u = if u.is_empty() {
+        "http://127.0.0.1:8787"
+    } else {
+        u
+    };
     vec![
         host_cmd(argv),
         format!("lobby plan --lobby {u} --token <host token>"),
@@ -624,12 +708,24 @@ fn invite_code(raw: &str) -> Option<String> {
         return None;
     }
     if let Some(pos) = t.find("/i/") {
-        let code = t[pos + 3..].split(['/', '?', '#']).next().unwrap_or("").trim();
-        return if code.is_empty() { None } else { Some(code.to_string()) };
+        let code = t[pos + 3..]
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or("")
+            .trim();
+        return if code.is_empty() {
+            None
+        } else {
+            Some(code.to_string())
+        };
     }
     if let Some(rest) = t.split("code=").nth(1) {
         let code = rest.split(['&', '#', '/']).next().unwrap_or("").trim();
-        return if code.is_empty() { None } else { Some(code.to_string()) };
+        return if code.is_empty() {
+            None
+        } else {
+            Some(code.to_string())
+        };
     }
     if t.contains("://") || t.contains('/') || t.contains(' ') {
         return None; // a URL without a code is not a code
@@ -643,7 +739,8 @@ fn host_log_path(port: u16) -> Option<std::path::PathBuf> {
 }
 
 fn open_host_log(port: u16) -> std::io::Result<std::fs::File> {
-    let path = host_log_path(port).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no home directory"))?;
+    let path = host_log_path(port)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no home directory"))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -673,7 +770,9 @@ fn start_host_local(argv: &[String], port: u16) -> Result<std::process::Child, S
     match spawn(std::path::Path::new(LOBBY_BIN)) {
         Ok(c) => Ok(c),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let alt = home_dir().map(|h| h.join(".local/bin").join(LOBBY_BIN)).ok_or_else(|| format!("{LOBBY_BIN} is not installed on this machine ({e})"))?;
+            let alt = home_dir()
+                .map(|h| h.join(".local/bin").join(LOBBY_BIN))
+                .ok_or_else(|| format!("{LOBBY_BIN} is not installed on this machine ({e})"))?;
             spawn(&alt).map_err(|e2| format!("{LOBBY_BIN} is not installed on this machine ({e2})"))
         }
         Err(e) => Err(format!("{LOBBY_BIN}: {e}")),
@@ -682,9 +781,16 @@ fn start_host_local(argv: &[String], port: u16) -> Result<std::process::Child, S
 
 /// Last lines of the local `lobby up` log, minus anything with a token in it.
 fn host_log_tail(port: u16) -> String {
-    let Some(p) = host_log_path(port) else { return String::new() };
-    let Ok(t) = std::fs::read_to_string(p) else { return String::new() };
-    let lines: Vec<&str> = t.lines().filter(|l| !l.trim().is_empty() && !l.to_lowercase().contains("token")).collect();
+    let Some(p) = host_log_path(port) else {
+        return String::new();
+    };
+    let Ok(t) = std::fs::read_to_string(p) else {
+        return String::new();
+    };
+    let lines: Vec<&str> = t
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.to_lowercase().contains("token"))
+        .collect();
     let start = lines.len().saturating_sub(8);
     lines[start..].join("\n")
 }
@@ -713,7 +819,8 @@ fn probe_lobby(base: &str) -> Result<Value, String> {
     }
     match http("GET", format!("{base}/health"), String::new(), None, 3) {
         Ok(v) => Ok(v),
-        Err(e) => http("GET", format!("{base}/api/state"), String::new(), None, 5).map_err(|e2| format!("{e} / state: {e2}")),
+        Err(e) => http("GET", format!("{base}/api/state"), String::new(), None, 5)
+            .map_err(|e2| format!("{e} / state: {e2}")),
     }
 }
 
@@ -723,7 +830,12 @@ fn probe_line(v: &Value) -> String {
     if lob.is_object() && !s(lob, "name").is_empty() {
         let tasks = v["tasks"].as_array().map(|a| a.len()).unwrap_or(0);
         let members = v["members"].as_array().map(|a| a.len()).unwrap_or(0);
-        format!("Running — {} · {} tasks · {} members", s(lob, "name"), tasks, members)
+        format!(
+            "Running — {} · {} tasks · {} members",
+            s(lob, "name"),
+            tasks,
+            members
+        )
     } else {
         "Running — /health ok".into()
     }
@@ -752,7 +864,12 @@ impl HermesApp {
 
     /// Ask the lobby board (or /health) whether it is up. Never blocks the UI thread.
     fn lobby_probe_now(&mut self) {
-        let base = self.lobby.board_url.trim().trim_end_matches('/').to_string();
+        let base = self
+            .lobby
+            .board_url
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
         if base.is_empty() || self.lobby.host_probe_rx.is_some() {
             return;
         }
@@ -786,16 +903,30 @@ impl HermesApp {
         };
         let port_text = port.to_string();
         // The board's URL follows the port the user chose; keep the host if one was typed.
-        let base = self.lobby.board_url.trim().trim_end_matches('/').to_string();
-        let host = if base.is_empty() { host_of(&self.settings.base_url) } else { host_of(&base) };
-        let host = if host.is_empty() { "127.0.0.1".into() } else { host };
+        let base = self
+            .lobby
+            .board_url
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+        let host = if base.is_empty() {
+            host_of(&self.settings.base_url)
+        } else {
+            host_of(&base)
+        };
+        let host = if host.is_empty() {
+            "127.0.0.1".into()
+        } else {
+            host
+        };
         self.lobby.board_url = format!("http://{host}:{port_text}");
         self.lobby.join_url = self.lobby.board_url.clone();
         self.lobby.host_log.clear();
 
         if cfg!(target_os = "android") {
             if self.conn != Conn::On || self.client.is_none() {
-                self.lobby.host_msg = "Failed: not connected — connect to the gateway first.".into();
+                self.lobby.host_msg =
+                    "Failed: not connected — connect to the gateway first.".into();
                 return;
             }
             let sid = match self.util_sid.clone() {
@@ -806,28 +937,46 @@ impl HermesApp {
                             self.util_rx = Some(c.call("session.create", json!({})));
                         }
                     }
-                    self.lobby.host_msg = "Failed: waiting for a gateway session — tap Start again when it is ready.".into();
+                    self.lobby.host_msg =
+                        "Failed: waiting for a gateway session — tap Start again when it is ready."
+                            .into();
                     return;
                 }
             };
-            let argv = host_argv(&repo, &self.lobby.host_goal, &self.lobby.host_verify, &self.lobby.host_name, port);
+            let argv = host_argv(
+                &repo,
+                &self.lobby.host_goal,
+                &self.lobby.host_verify,
+                &self.lobby.host_name,
+                port,
+            );
             let cmd = format!(
                 "umask 077; mkdir -p ~/.lobby; nohup {} > ~/.lobby/ui-host-{port_text}.log 2>&1 & echo $!",
                 host_cmd(&argv)
             );
             if let Some(c) = &self.client {
-                self.lobby.host_sh_rx = Some(c.call("shell.exec", json!({"session_id": sid, "command": cmd})));
+                self.lobby.host_sh_rx =
+                    Some(c.call("shell.exec", json!({"session_id": sid, "command": cmd})));
                 self.lobby.host_msg = format!("Starting lobby on the PC (port {port_text})…");
             }
             return;
         }
 
-        let argv = host_argv(&expand_home(&repo), &self.lobby.host_goal, &self.lobby.host_verify, &self.lobby.host_name, port);
+        let argv = host_argv(
+            &expand_home(&repo),
+            &self.lobby.host_goal,
+            &self.lobby.host_verify,
+            &self.lobby.host_name,
+            port,
+        );
         match start_host_local(&argv, port) {
             Ok(child) => {
                 self.lobby.host_pid = Some(child.id());
                 self.lobby.host_child = Some(child);
-                self.lobby.host_msg = format!("Starting lobby on port {port_text} (pid {})…", self.lobby.host_pid.unwrap_or(0));
+                self.lobby.host_msg = format!(
+                    "Starting lobby on port {port_text} (pid {})…",
+                    self.lobby.host_pid.unwrap_or(0)
+                );
                 self.lobby.host_probe = None;
                 self.lobby.host_probed_at = None;
                 self.lobby_probe_now();
@@ -850,15 +999,20 @@ impl HermesApp {
         if let Some(pid) = self.lobby.host_pid {
             if cfg!(target_os = "android") {
                 let (Some(c), Some(sid)) = (&self.client, self.util_sid.clone()) else {
-                    self.lobby.host_msg = "Failed: not connected — connect to the gateway first.".into();
+                    self.lobby.host_msg =
+                        "Failed: not connected — connect to the gateway first.".into();
                     return;
                 };
                 self.lobby.host_pid = None;
-                self.lobby.host_sh_rx = Some(c.call("shell.exec", json!({"session_id": sid, "command": format!("kill {pid}")})));
+                self.lobby.host_sh_rx = Some(c.call(
+                    "shell.exec",
+                    json!({"session_id": sid, "command": format!("kill {pid}")}),
+                ));
                 self.lobby.host_msg = format!("Stopping lobby pid {pid} on the PC…");
                 return;
             }
-            self.lobby.host_msg = format!("Failed: lobby pid {pid} was not started here — stop it where it runs.");
+            self.lobby.host_msg =
+                format!("Failed: lobby pid {pid} was not started here — stop it where it runs.");
             return;
         }
         self.lobby.host_msg = "No lobby started from this screen — nothing to stop.".into();
@@ -870,7 +1024,11 @@ impl HermesApp {
         if self.lobby.join_rx.is_some() {
             return;
         }
-        let base = if !self.lobby.join_url.trim().is_empty() { self.lobby.join_url.trim() } else { self.lobby.board_url.trim() };
+        let base = if !self.lobby.join_url.trim().is_empty() {
+            self.lobby.join_url.trim()
+        } else {
+            self.lobby.board_url.trim()
+        };
         let base = base.trim_end_matches('/').to_string();
         if base.is_empty() {
             self.lobby.join_msg = "Failed: lobby URL is required (http://host:8787)".into();
@@ -884,22 +1042,36 @@ impl HermesApp {
         };
         let url = format!("{base}{path}");
         self.lobby.join_rx = Some(self.lobby_call("POST", url, String::new(), Some(body), 12));
-        self.lobby.join_msg = if code.is_some() { "Redeeming invite…".into() } else { "Joining…".into() };
+        self.lobby.join_msg = if code.is_some() {
+            "Redeeming invite…".into()
+        } else {
+            "Joining…".into()
+        };
     }
 
     /// `GET /api/toggles` -> (planner, brain, auto_mode); a missing field stays ON (the default).
     fn lobby_toggles_url(&self) -> String {
-        format!("{}/api/toggles", self.lobby.board_url.trim().trim_end_matches('/'))
+        format!(
+            "{}/api/toggles",
+            self.lobby.board_url.trim().trim_end_matches('/')
+        )
     }
 
     fn lobby_load_toggles(&mut self) {
         let u = self.lobby_toggles_url();
-        self.lobby.toggles_rx = Some(self.lobby_call("GET", u, self.lobby.board_token.clone(), None, 8));
+        self.lobby.toggles_rx =
+            Some(self.lobby_call("GET", u, self.lobby.board_token.clone(), None, 8));
     }
 
     fn lobby_set_toggle(&mut self, key: &'static str, on: bool) {
         let u = self.lobby_toggles_url();
-        self.lobby.toggle_post_rx = Some(self.lobby_call("POST", u, self.lobby.board_token.clone(), Some(json!({ key: on })), 8));
+        self.lobby.toggle_post_rx = Some(self.lobby_call(
+            "POST",
+            u,
+            self.lobby.board_token.clone(),
+            Some(json!({ key: on })),
+            8,
+        ));
         self.lobby.toggles_msg = format!("Saving {key}…");
     }
 
@@ -931,7 +1103,14 @@ impl HermesApp {
         self.lobby.scope_result = None;
     }
 
-    fn lobby_call(&self, method: &'static str, url: String, token: String, body: Option<Value>, secs: u64) -> Answer {
+    fn lobby_call(
+        &self,
+        method: &'static str,
+        url: String,
+        token: String,
+        body: Option<Value>,
+        secs: u64,
+    ) -> Answer {
         let (tx, rx) = channel();
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
@@ -948,13 +1127,20 @@ impl HermesApp {
     fn lobby_check_hub(&mut self) {
         let (u, t) = (self.lobby_hub("/health"), self.lobby.hub_token.clone());
         self.lobby.health_rx = Some(self.lobby_call("GET", u, t, None, 8));
-        let (u, t) = (self.lobby_hub("/api/receipts"), self.lobby.hub_token.clone());
+        let (u, t) = (
+            self.lobby_hub("/api/receipts"),
+            self.lobby.hub_token.clone(),
+        );
         self.lobby.receipts_rx = Some(self.lobby_call("GET", u, t, None, 8));
     }
 
     fn lobby_load_board(&mut self) {
-        let u = format!("{}/api/state", self.lobby.board_url.trim().trim_end_matches('/'));
-        self.lobby.board_rx = Some(self.lobby_call("GET", u, self.lobby.board_token.clone(), None, 10));
+        let u = format!(
+            "{}/api/state",
+            self.lobby.board_url.trim().trim_end_matches('/')
+        );
+        self.lobby.board_rx =
+            Some(self.lobby_call("GET", u, self.lobby.board_token.clone(), None, 10));
     }
 
     fn lobby_ask(&mut self) {
@@ -1008,7 +1194,8 @@ impl HermesApp {
                 l.brief_save_rx = None;
                 match r {
                     Ok(_) => {
-                        l.brief_save_msg = "Saved. BUILD RULES compiled and served to the room.".into();
+                        l.brief_save_msg =
+                            "Saved. BUILD RULES compiled and served to the room.".into();
                         reload_brief = true;
                     }
                     Err(e) => l.brief_save_msg = format!("Failed: {e}"),
@@ -1026,7 +1213,10 @@ impl HermesApp {
                 l.ask_rx = None;
                 l.ask = Some(r.map(|v| parse_ask(&v)));
                 // a finished run writes a new receipt
-                let (u, t) = (self.lobby_hub("/api/receipts"), self.lobby.hub_token.clone());
+                let (u, t) = (
+                    self.lobby_hub("/api/receipts"),
+                    self.lobby.hub_token.clone(),
+                );
                 self.lobby.receipts_rx = Some(self.lobby_call("GET", u, t, None, 8));
             }
         }
@@ -1077,7 +1267,8 @@ impl HermesApp {
                         l.planner_on = p;
                         l.brain_on = b;
                         l.auto_on = a;
-                        l.toggles_msg = "Saved — applies at once and persists across restarts.".into();
+                        l.toggles_msg =
+                            "Saved — applies at once and persists across restarts.".into();
                     }
                     Err(e) => {
                         l.toggles_msg = format!("Failed: {e}");
@@ -1101,7 +1292,9 @@ impl HermesApp {
                 self.lobby.host_pid = None;
                 self.lobby.host_msg = format!(
                     "lobby up exited ({})",
-                    st.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into())
+                    st.code()
+                        .map(|c| c.to_string())
+                        .unwrap_or_else(|| "signal".into())
                 );
                 self.lobby.host_log = host_log_tail(port);
                 self.lobby.host_probe = None;
@@ -1115,7 +1308,8 @@ impl HermesApp {
                         let code = v["code"].as_i64().unwrap_or(0);
                         if code != 0 {
                             let err = text_of(&v["stderr"]);
-                            self.lobby.host_msg = format!("Failed: lobby up on the PC exited {code}: {}", err.trim());
+                            self.lobby.host_msg =
+                                format!("Failed: lobby up on the PC exited {code}: {}", err.trim());
                         } else {
                             let pid = text_of(&v["stdout"]).trim().parse::<u32>().ok();
                             self.lobby.host_pid = pid;
@@ -1147,7 +1341,11 @@ impl HermesApp {
                         let base = if !self.lobby.join_url.trim().is_empty() {
                             self.lobby.join_url.trim().trim_end_matches('/').to_string()
                         } else {
-                            self.lobby.board_url.trim().trim_end_matches('/').to_string()
+                            self.lobby
+                                .board_url
+                                .trim()
+                                .trim_end_matches('/')
+                                .to_string()
                         };
                         self.lobby.board_url = base;
                         if !tok.is_empty() {
@@ -1155,7 +1353,11 @@ impl HermesApp {
                         }
                         self.lobby.join_msg = format!(
                             "Joined {} (member token saved).",
-                            if name.is_empty() { "lobby".to_string() } else { name }
+                            if name.is_empty() {
+                                "lobby".to_string()
+                            } else {
+                                name
+                            }
                         );
                         self.lobby.board = None;
                         want_probe = true;
@@ -1171,7 +1373,11 @@ impl HermesApp {
         }
         // While a lobby started here is alive, re-probe /health every 3 s so the status is live.
         let running = self.lobby.host_child.is_some() || self.lobby.host_pid.is_some();
-        let due = self.lobby.host_probed_at.map(|t| t.elapsed() >= Duration::from_secs(3)).unwrap_or(true);
+        let due = self
+            .lobby
+            .host_probed_at
+            .map(|t| t.elapsed() >= Duration::from_secs(3))
+            .unwrap_or(true);
         if running && due && self.lobby.host_probe_rx.is_none() {
             self.lobby_probe_now();
         }
@@ -1185,7 +1391,11 @@ impl HermesApp {
         if self.lobby.ask_rx.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(500)); // elapsed counter
         }
-        if self.lobby.host_child.is_some() || self.lobby.host_pid.is_some() || self.lobby.host_probe_rx.is_some() || self.lobby.join_rx.is_some() {
+        if self.lobby.host_child.is_some()
+            || self.lobby.host_pid.is_some()
+            || self.lobby.host_probe_rx.is_some()
+            || self.lobby.join_rx.is_some()
+        {
             ui.ctx().request_repaint_after(Duration::from_millis(700)); // live status
         }
         self.status_line(ui);
@@ -1199,13 +1409,15 @@ impl HermesApp {
         });
         self.lobby.tab = tab;
         ui.separator();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match tab {
-            Tab::Host => self.lobby_host(ui),
-            Tab::Group => self.lobby_group(ui),
-            Tab::Board => self.lobby_board(ui),
-            Tab::Brief => self.lobby_brief(ui),
-            Tab::Receipts => self.lobby_receipts(ui),
-        });
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| match tab {
+                Tab::Host => self.lobby_host(ui),
+                Tab::Group => self.lobby_group(ui),
+                Tab::Board => self.lobby_board(ui),
+                Tab::Brief => self.lobby_brief(ui),
+                Tab::Receipts => self.lobby_receipts(ui),
+            });
         self.lobby_scope_dialog(ui.ctx());
     }
 
@@ -1219,35 +1431,69 @@ impl HermesApp {
         let mut stop = false;
         let mut check = false;
         lobby_card(wide, ui, |ui| {
-            ui.label(RichText::new("Host a lobby — `lobby up`").size(17.0).color(head));
+            ui.label(
+                RichText::new("Host a lobby — `lobby up`")
+                    .size(17.0)
+                    .color(head),
+            );
             ui.label(
                 RichText::new("Runs on this machine (desktop) or on the PC through the gateway (phone). Repo path must be a clean git checkout; merges land there.")
                     .color(MUTED)
                     .size(12.0),
             );
             ui.label(RichText::new("Repo path").color(MUTED).size(13.0));
-            ui.add(egui::TextEdit::singleline(&mut self.lobby.host_repo).desired_width(f32::INFINITY).hint_text("~/projects/my-app"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.lobby.host_repo)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("~/projects/my-app"),
+            );
             ui.label(RichText::new("Goal").color(MUTED).size(13.0));
-            ui.add(egui::TextEdit::singleline(&mut self.lobby.host_goal).desired_width(f32::INFINITY).hint_text("What the room should build"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.lobby.host_goal)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("What the room should build"),
+            );
             ui.label(RichText::new("Verify command").color(MUTED).size(13.0));
-            ui.add(egui::TextEdit::singleline(&mut self.lobby.host_verify).desired_width(f32::INFINITY).hint_text("cargo test --lib"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.lobby.host_verify)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("cargo test --lib"),
+            );
             ui.horizontal_wrapped(|ui| {
                 ui.label("Name:");
-                ui.add(egui::TextEdit::singleline(&mut self.lobby.host_name).desired_width(140.0).hint_text("lobby"));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.lobby.host_name)
+                        .desired_width(140.0)
+                        .hint_text("lobby"),
+                );
                 ui.label("Port:");
-                ui.add(egui::TextEdit::singleline(&mut self.lobby.host_port).desired_width(70.0).hint_text("8787"));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.lobby.host_port)
+                        .desired_width(70.0)
+                        .hint_text("8787"),
+                );
             });
             ui.horizontal_wrapped(|ui| {
                 let can_start = !busy && !self.lobby.host_repo.trim().is_empty();
-                start = ui.add_enabled_ui(can_start, |ui| lobby_btn(wide, ui, "Start lobby")).inner.clicked();
-                stop = ui.add_enabled_ui(running || busy, |ui| lobby_btn(wide, ui, "Stop lobby")).inner.clicked();
+                start = ui
+                    .add_enabled_ui(can_start, |ui| lobby_btn(wide, ui, "Start lobby"))
+                    .inner
+                    .clicked();
+                stop = ui
+                    .add_enabled_ui(running || busy, |ui| lobby_btn(wide, ui, "Stop lobby"))
+                    .inner
+                    .clicked();
                 check = lobby_btn(wide, ui, "Check status").clicked();
                 if busy || self.lobby.host_probe_rx.is_some() {
                     ui.spinner();
                 }
             });
             if !self.lobby.host_msg.is_empty() {
-                let c = if self.lobby.host_msg.starts_with("Failed") { Color32::LIGHT_RED } else { MUTED };
+                let c = if self.lobby.host_msg.starts_with("Failed") {
+                    Color32::LIGHT_RED
+                } else {
+                    MUTED
+                };
                 ui.colored_label(c, &self.lobby.host_msg);
             }
             match &self.lobby.host_probe {
@@ -1273,11 +1519,26 @@ impl HermesApp {
             let log = self.lobby.host_log.clone();
             lobby_card(wide, ui, |ui| {
                 ui.label(RichText::new("lobby up output").size(15.0).color(head));
-                ui.add(egui::Label::new(RichText::new(log).color(MUTED).size(12.0).family(FontFamily::Monospace)).wrap().selectable(true));
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(log)
+                            .color(MUTED)
+                            .size(12.0)
+                            .family(FontFamily::Monospace),
+                    )
+                    .wrap()
+                    .selectable(true),
+                );
             });
         }
         let port = host_port_num(&self.lobby.host_port).unwrap_or(BOARD_PORT);
-        let argv = host_argv(&self.lobby.host_repo, &self.lobby.host_goal, &self.lobby.host_verify, &self.lobby.host_name, port);
+        let argv = host_argv(
+            &self.lobby.host_repo,
+            &self.lobby.host_goal,
+            &self.lobby.host_verify,
+            &self.lobby.host_name,
+            port,
+        );
         let hints = host_hint(&argv, &self.lobby.board_url);
         lobby_card(wide, ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -1292,7 +1553,16 @@ impl HermesApp {
                     .size(12.0),
             );
             for l in &hints {
-                ui.add(egui::Label::new(RichText::new(l).color(head).size(12.5).family(FontFamily::Monospace)).wrap().selectable(true));
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(l)
+                            .color(head)
+                            .size(12.5)
+                            .family(FontFamily::Monospace),
+                    )
+                    .wrap()
+                    .selectable(true),
+                );
             }
         });
         let join_busy = self.lobby.join_rx.is_some();
@@ -1305,23 +1575,50 @@ impl HermesApp {
                     .size(12.0),
             );
             ui.label(RichText::new("Lobby URL").color(MUTED).size(13.0));
-            ui.add(egui::TextEdit::singleline(&mut self.lobby.join_url).desired_width(f32::INFINITY).hint_text("http://host:8787"));
-            ui.label(RichText::new("Invite link or code (optional)").color(MUTED).size(13.0));
-            ui.add(egui::TextEdit::singleline(&mut self.lobby.join_invite).desired_width(f32::INFINITY).hint_text("http://host:8787/i/CODE — or CODE"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.lobby.join_url)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("http://host:8787"),
+            );
+            ui.label(
+                RichText::new("Invite link or code (optional)")
+                    .color(MUTED)
+                    .size(13.0),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut self.lobby.join_invite)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("http://host:8787/i/CODE — or CODE"),
+            );
             ui.label(RichText::new("Name").color(MUTED).size(13.0));
-            ui.add(egui::TextEdit::singleline(&mut self.lobby.join_name).desired_width(f32::INFINITY).hint_text("your name"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.lobby.join_name)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("your name"),
+            );
             ui.horizontal_wrapped(|ui| {
                 let can_join = !join_busy && !self.lobby.join_url.trim().is_empty();
-                join = ui.add_enabled_ui(can_join, |ui| lobby_btn(wide, ui, "Join lobby")).inner.clicked();
+                join = ui
+                    .add_enabled_ui(can_join, |ui| lobby_btn(wide, ui, "Join lobby"))
+                    .inner
+                    .clicked();
                 if join_busy {
                     ui.spinner();
                 }
                 if !self.lobby.join_msg.is_empty() {
-                    let c = if self.lobby.join_msg.starts_with("Failed") { Color32::LIGHT_RED } else { MUTED };
+                    let c = if self.lobby.join_msg.starts_with("Failed") {
+                        Color32::LIGHT_RED
+                    } else {
+                        MUTED
+                    };
                     ui.colored_label(c, &self.lobby.join_msg);
                 }
             });
-            ui.label(RichText::new("Member token (set by Join; paste one to skip)").color(MUTED).size(13.0));
+            ui.label(
+                RichText::new("Member token (set by Join; paste one to skip)")
+                    .color(MUTED)
+                    .size(13.0),
+            );
             ui.add(
                 egui::TextEdit::singleline(&mut self.lobby.board_token)
                     .password(true)
@@ -1348,8 +1645,16 @@ impl HermesApp {
         let mut recheck = false;
         let mut use_invite = false;
         lobby_card(wide, ui, |ui| {
-            ui.label(RichText::new("Hub (lobby-hub, runs `lobby group ask` on the PC)").color(MUTED).size(13.0));
-            ui.add(egui::TextEdit::singleline(&mut self.lobby.hub_url).desired_width(f32::INFINITY).hint_text("http://host:8790"));
+            ui.label(
+                RichText::new("Hub (lobby-hub, runs `lobby group ask` on the PC)")
+                    .color(MUTED)
+                    .size(13.0),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut self.lobby.hub_url)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("http://host:8790"),
+            );
             ui.add(
                 egui::TextEdit::singleline(&mut self.lobby.hub_token)
                     .password(true)
@@ -1357,7 +1662,11 @@ impl HermesApp {
                     .hint_text("hub token (empty if the hub has none)"),
             );
             recheck = lobby_btn(wide, ui, "Check hub").clicked();
-            ui.label(RichText::new("Join from anywhere — paste the invite link (hub URL + token)").color(MUTED).size(13.0));
+            ui.label(
+                RichText::new("Join from anywhere — paste the invite link (hub URL + token)")
+                    .color(MUTED)
+                    .size(13.0),
+            );
             ui.add(
                 egui::TextEdit::singleline(&mut self.lobby.invite_link)
                     .desired_width(f32::INFINITY)
@@ -1366,7 +1675,11 @@ impl HermesApp {
             ui.horizontal(|ui| {
                 use_invite = lobby_btn(wide, ui, "Use invite").clicked();
                 if !self.lobby.invite_msg.is_empty() {
-                    let c = if self.lobby.invite_msg.starts_with("Failed") { Color32::LIGHT_RED } else { MUTED };
+                    let c = if self.lobby.invite_msg.starts_with("Failed") {
+                        Color32::LIGHT_RED
+                    } else {
+                        MUTED
+                    };
                     ui.colored_label(c, &self.lobby.invite_msg);
                 }
             });
@@ -1404,7 +1717,10 @@ impl HermesApp {
                     };
                     recheck = true;
                 }
-                None => self.lobby.invite_msg = "Failed: not an invite link (need URL + ?token=… or #token=…)".into(),
+                None => {
+                    self.lobby.invite_msg =
+                        "Failed: not an invite link (need URL + ?token=… or #token=…)".into()
+                }
             }
         }
         if recheck {
@@ -1426,9 +1742,17 @@ impl HermesApp {
             if items.is_empty() {
                 continue;
             }
-            ui.label(RichText::new(format!("{label} ({})", items.len())).size(14.0).color(ACCENT));
+            ui.label(
+                RichText::new(format!("{label} ({})", items.len()))
+                    .size(14.0)
+                    .color(ACCENT),
+            );
             for it in items {
-                ui.add(egui::Label::new(RichText::new(format!("• {it}")).color(head)).wrap().selectable(true));
+                ui.add(
+                    egui::Label::new(RichText::new(format!("• {it}")).color(head))
+                        .wrap()
+                        .selectable(true),
+                );
             }
             ui.add_space(4.0);
         }
@@ -1443,7 +1767,11 @@ impl HermesApp {
         let mut refresh = false;
         let mut open_scope = false;
         lobby_card(wide, ui, |ui| {
-            ui.label(RichText::new("Host brief → BUILD RULES").size(17.0).color(head));
+            ui.label(
+                RichText::new("Host brief → BUILD RULES")
+                    .size(17.0)
+                    .color(head),
+            );
             ui.label(
                 RichText::new("Goal, deliverables and constraints. Saving compiles explicit BUILD RULES (in/out of scope, artifacts, definition of done, conventions, who touches what) stored on the hub and served to every participant and group prompt.")
                     .color(MUTED)
@@ -1455,26 +1783,43 @@ impl HermesApp {
                     .desired_width(f32::INFINITY)
                     .hint_text("What this build is"),
             );
-            ui.label(RichText::new("Deliverables (one per line)").color(MUTED).size(13.0));
+            ui.label(
+                RichText::new("Deliverables (one per line)")
+                    .color(MUTED)
+                    .size(13.0),
+            );
             ui.add(
                 egui::TextEdit::multiline(&mut self.lobby.brief_deliverables)
                     .desired_rows(4)
                     .desired_width(f32::INFINITY)
-                    .hint_text("PUT /brief and /rules endpoints\nscope gate rejects unrelated work"),
+                    .hint_text(
+                        "PUT /brief and /rules endpoints\nscope gate rejects unrelated work",
+                    ),
             );
-            ui.label(RichText::new("Constraints (one per line — start with No/Do not for out-of-scope rules)").color(MUTED).size(13.0));
+            ui.label(
+                RichText::new(
+                    "Constraints (one per line — start with No/Do not for out-of-scope rules)",
+                )
+                .color(MUTED)
+                .size(13.0),
+            );
             ui.add(
                 egui::TextEdit::multiline(&mut self.lobby.brief_constraints)
                     .desired_rows(3)
                     .desired_width(f32::INFINITY)
-                    .hint_text("No telemetry or analytics\nuse Rust std only\neni touches src/server.rs"),
+                    .hint_text(
+                        "No telemetry or analytics\nuse Rust std only\neni touches src/server.rs",
+                    ),
             );
             ui.horizontal_wrapped(|ui| {
                 let can_save = !saving
                     && (!self.lobby.brief_goal.trim().is_empty()
                         || !self.lobby.brief_deliverables.trim().is_empty()
                         || !self.lobby.brief_constraints.trim().is_empty());
-                save = ui.add_enabled_ui(can_save, |ui| lobby_btn(wide, ui, "Save brief")).inner.clicked();
+                save = ui
+                    .add_enabled_ui(can_save, |ui| lobby_btn(wide, ui, "Save brief"))
+                    .inner
+                    .clicked();
                 refresh = lobby_btn(wide, ui, "Refresh").clicked();
                 open_scope = lobby_btn(wide, ui, "Scope gate…").clicked();
                 if saving {
@@ -1482,7 +1827,11 @@ impl HermesApp {
                 }
             });
             if !self.lobby.brief_save_msg.is_empty() {
-                let c = if self.lobby.brief_save_msg.starts_with("Failed") { Color32::LIGHT_RED } else { MUTED };
+                let c = if self.lobby.brief_save_msg.starts_with("Failed") {
+                    Color32::LIGHT_RED
+                } else {
+                    MUTED
+                };
                 ui.colored_label(c, &self.lobby.brief_save_msg);
             }
         });
@@ -1501,7 +1850,9 @@ impl HermesApp {
                 ui.label(RichText::new("Loading brief and rules…").color(MUTED));
             }
             None => {
-                ui.label(RichText::new("Not loaded. Check the hub above or save a brief.").color(MUTED));
+                ui.label(
+                    RichText::new("Not loaded. Check the hub above or save a brief.").color(MUTED),
+                );
             }
             Some(Err(e)) => {
                 ui.colored_label(Color32::LIGHT_RED, format!("Failed: {e}"));
@@ -1513,9 +1864,17 @@ impl HermesApp {
                     let source = s(rules, "source");
                     lobby_card(wide, ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new("BUILD RULES — served to everyone").size(16.0).color(head));
+                            ui.label(
+                                RichText::new("BUILD RULES — served to everyone")
+                                    .size(16.0)
+                                    .color(head),
+                            );
                             if !source.is_empty() {
-                                ui.label(RichText::new(format!("source: {source}")).color(MUTED).size(12.0));
+                                ui.label(
+                                    RichText::new(format!("source: {source}"))
+                                        .color(MUTED)
+                                        .size(12.0),
+                                );
                             }
                         });
                         if !goal.is_empty() {
@@ -1621,7 +1980,11 @@ impl HermesApp {
         let chars = self.lobby.question.trim().chars().count();
         let mut go = false;
         lobby_card(wide, ui, |ui| {
-            ui.label(RichText::new("Ask the group").size(17.0).color(if self.wide { D_HEAD } else { Color32::WHITE }));
+            ui.label(
+                RichText::new("Ask the group")
+                    .size(17.0)
+                    .color(if self.wide { D_HEAD } else { Color32::WHITE }),
+            );
             ui.add(
                 egui::TextEdit::multiline(&mut self.lobby.question)
                     .desired_rows(4)
@@ -1629,14 +1992,21 @@ impl HermesApp {
                     .hint_text("One question for the profiles"),
             );
             let over = chars > MAX_QUESTION;
-            ui.colored_label(if over { Color32::LIGHT_RED } else { MUTED }, format!("{chars}/{MAX_QUESTION}"));
+            ui.colored_label(
+                if over { Color32::LIGHT_RED } else { MUTED },
+                format!("{chars}/{MAX_QUESTION}"),
+            );
             ui.horizontal(|ui| {
                 ui.label("People:");
                 ui.add(egui::DragValue::new(&mut self.lobby.users).range(1..=64));
                 ui.label("Max profiles:");
                 ui.add(egui::DragValue::new(&mut self.lobby.max_profiles).range(0..=32));
             });
-            ui.label(RichText::new("People scales how many profiles answer. Max profiles 0 = no cap.").color(MUTED).size(12.0));
+            ui.label(
+                RichText::new("People scales how many profiles answer. Max profiles 0 = no cap.")
+                    .color(MUTED)
+                    .size(12.0),
+            );
             ui.horizontal_wrapped(|ui| {
                 ui.label("Effort:");
                 for (i, e) in EFFORTS.iter().enumerate() {
@@ -1655,7 +2025,12 @@ impl HermesApp {
                     .profiles
                     .iter()
                     .map(|p| p.name.clone())
-                    .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-'))
+                    .filter(|n| {
+                        !n.is_empty()
+                            && n.chars().all(|c| {
+                                c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-'
+                            })
+                    })
                     .collect();
                 if names.is_empty() {
                     ui.label(RichText::new("No profiles loaded from the gateway yet. Connect, then reopen this screen.").color(MUTED));
@@ -1675,12 +2050,26 @@ impl HermesApp {
             }
             let pick_empty = self.lobby.mode == ProfMode::Pick && self.lobby.picked.is_empty();
             ui.horizontal(|ui| {
-                let ok = !busy && chars > 0 && !over && !pick_empty && !self.lobby.hub_url.trim().is_empty();
-                go = ui.add_enabled_ui(ok, |ui| lobby_btn(wide, ui, "Ask group")).inner.clicked();
+                let ok = !busy
+                    && chars > 0
+                    && !over
+                    && !pick_empty
+                    && !self.lobby.hub_url.trim().is_empty();
+                go = ui
+                    .add_enabled_ui(ok, |ui| lobby_btn(wide, ui, "Ask group"))
+                    .inner
+                    .clicked();
                 if busy {
                     ui.spinner();
-                    let secs = self.lobby.ask_started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
-                    ui.label(RichText::new(format!("Waiting for the profiles… {secs}s (hub cap 180s)")).color(MUTED));
+                    let secs = self
+                        .lobby
+                        .ask_started
+                        .map(|t| t.elapsed().as_secs())
+                        .unwrap_or(0);
+                    ui.label(
+                        RichText::new(format!("Waiting for the profiles… {secs}s (hub cap 180s)"))
+                            .color(MUTED),
+                    );
                 }
             });
             if pick_empty {
@@ -1710,7 +2099,11 @@ impl HermesApp {
             return;
         }
         lobby_card(wide, ui, |ui| {
-            ui.label(RichText::new(if a.dry_run { "Plan (dry run)" } else { "Plan" }).size(16.0).color(head));
+            ui.label(
+                RichText::new(if a.dry_run { "Plan (dry run)" } else { "Plan" })
+                    .size(16.0)
+                    .color(head),
+            );
             if !a.plan.is_empty() {
                 ui.label(RichText::new(&a.plan).color(MUTED));
             }
@@ -1718,7 +2111,11 @@ impl HermesApp {
                 ui.label(RichText::new(&a.totals).color(MUTED).size(13.0));
             }
             if !a.stopped.is_empty() {
-                ui.label(RichText::new(format!("Stopped: {}", a.stopped)).color(MUTED).size(13.0));
+                ui.label(
+                    RichText::new(format!("Stopped: {}", a.stopped))
+                        .color(MUTED)
+                        .size(13.0),
+                );
             }
         });
         if a.seats.is_empty() && !a.dry_run {
@@ -1730,16 +2127,41 @@ impl HermesApp {
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::hover());
                     paint_avatar(ui.painter(), rect.center(), 14.0, &seat.profile);
                     ui.label(RichText::new(&seat.profile).size(17.0).color(head));
-                    let meta = format!("{} · {:.1}s{}", seat.effort, seat.ms as f64 / 1000.0, if seat.score.is_empty() { String::new() } else { format!(" · score {}", seat.score) });
+                    let meta = format!(
+                        "{} · {:.1}s{}",
+                        seat.effort,
+                        seat.ms as f64 / 1000.0,
+                        if seat.score.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" · score {}", seat.score)
+                        }
+                    );
                     ui.label(RichText::new(meta).color(MUTED).size(13.0));
                 });
                 if !seat.ok || !seat.error.is_empty() {
-                    ui.colored_label(Color32::LIGHT_RED, format!("Failed: {}", if seat.error.is_empty() { "no answer" } else { &seat.error }));
+                    ui.colored_label(
+                        Color32::LIGHT_RED,
+                        format!(
+                            "Failed: {}",
+                            if seat.error.is_empty() {
+                                "no answer"
+                            } else {
+                                &seat.error
+                            }
+                        ),
+                    );
                 }
                 if !seat.text.is_empty() {
                     ui.add(egui::Label::new(seat.text.as_str()).wrap().selectable(true));
                     if seat.clipped {
-                        ui.label(RichText::new("Clipped excerpt: lobby only returned the first 400 characters.").color(MUTED).size(12.0));
+                        ui.label(
+                            RichText::new(
+                                "Clipped excerpt: lobby only returned the first 400 characters.",
+                            )
+                            .color(MUTED)
+                            .size(12.0),
+                        );
                     }
                     if ui.small_button("Copy").clicked() {
                         ui.ctx().copy_text(seat.text.clone());
@@ -1751,29 +2173,69 @@ impl HermesApp {
             lobby_card(wide, ui, |ui| {
                 ui.label(RichText::new("Peer asks").size(16.0).color(head));
                 for p in &a.peers {
-                    ui.label(RichText::new(format!("{} -> {}: {}", p.from, p.to, p.question)).color(head));
-                    let body = if !p.error.is_empty() { format!("Failed: {}", p.error) } else { p.excerpt.clone() };
+                    ui.label(
+                        RichText::new(format!("{} -> {}: {}", p.from, p.to, p.question))
+                            .color(head),
+                    );
+                    let body = if !p.error.is_empty() {
+                        format!("Failed: {}", p.error)
+                    } else {
+                        p.excerpt.clone()
+                    };
                     let c = if p.ok { MUTED } else { Color32::LIGHT_RED };
-                    ui.add(egui::Label::new(RichText::new(body).color(c)).wrap().selectable(true));
+                    ui.add(
+                        egui::Label::new(RichText::new(body).color(c))
+                            .wrap()
+                            .selectable(true),
+                    );
                     ui.add_space(4.0);
                 }
             });
         }
-        let final_text = if a.final_answer.is_empty() { a.chair.as_ref().map(|c| c.answer.clone()).unwrap_or_default() } else { a.final_answer.clone() };
+        let final_text = if a.final_answer.is_empty() {
+            a.chair
+                .as_ref()
+                .map(|c| c.answer.clone())
+                .unwrap_or_default()
+        } else {
+            a.final_answer.clone()
+        };
         if let Some(c) = &a.chair {
             lobby_card(wide, ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(format!("Chair: {}", c.profile)).size(16.0).color(head));
+                    ui.label(
+                        RichText::new(format!("Chair: {}", c.profile))
+                            .size(16.0)
+                            .color(head),
+                    );
                     if !c.verdict.is_empty() {
                         ui.label(RichText::new(format!("verdict {}", c.verdict)).color(ACCENT));
                     }
-                    ui.label(RichText::new(format!("{:.1}s", c.ms as f64 / 1000.0)).color(MUTED).size(13.0));
+                    ui.label(
+                        RichText::new(format!("{:.1}s", c.ms as f64 / 1000.0))
+                            .color(MUTED)
+                            .size(13.0),
+                    );
                 });
                 if !c.ok || !c.error.is_empty() {
-                    ui.colored_label(Color32::LIGHT_RED, format!("Failed: {}", if c.error.is_empty() { "chair gave no synthesis" } else { &c.error }));
+                    ui.colored_label(
+                        Color32::LIGHT_RED,
+                        format!(
+                            "Failed: {}",
+                            if c.error.is_empty() {
+                                "chair gave no synthesis"
+                            } else {
+                                &c.error
+                            }
+                        ),
+                    );
                 }
                 if !final_text.is_empty() {
-                    ui.add(egui::Label::new(final_text.as_str()).wrap().selectable(true));
+                    ui.add(
+                        egui::Label::new(final_text.as_str())
+                            .wrap()
+                            .selectable(true),
+                    );
                     if ui.small_button("Copy").clicked() {
                         ui.ctx().copy_text(final_text.clone());
                     }
@@ -1786,7 +2248,11 @@ impl HermesApp {
             ui.colored_label(Color32::LIGHT_RED, format!("Failed: {e}"));
         }
         if !a.receipt.is_empty() {
-            ui.label(RichText::new(format!("Receipt: {}", a.receipt)).color(MUTED).size(12.0));
+            ui.label(
+                RichText::new(format!("Receipt: {}", a.receipt))
+                    .color(MUTED)
+                    .size(12.0),
+            );
         }
     }
 
@@ -1810,11 +2276,22 @@ impl HermesApp {
                 for r in rows {
                     lobby_card(wide, ui, |ui| {
                         ui.label(RichText::new(&r.when).color(MUTED).size(13.0));
-                        ui.label(RichText::new(&r.name).color(if self.wide { D_HEAD } else { Color32::WHITE }));
-                        ui.add(egui::Label::new(RichText::new(&r.preview).color(MUTED).size(12.0)).wrap());
+                        ui.label(RichText::new(&r.name).color(if self.wide {
+                            D_HEAD
+                        } else {
+                            Color32::WHITE
+                        }));
+                        ui.add(
+                            egui::Label::new(RichText::new(&r.preview).color(MUTED).size(12.0))
+                                .wrap(),
+                        );
                     });
                 }
-                ui.label(RichText::new("The hub lists the last 5 receipts, preview only.").color(MUTED).size(12.0));
+                ui.label(
+                    RichText::new("The hub lists the last 5 receipts, preview only.")
+                        .color(MUTED)
+                        .size(12.0),
+                );
             }
         }
     }
@@ -1823,8 +2300,16 @@ impl HermesApp {
         let wide = self.wide;
         let (mut load, mut post_note, mut post_idea) = (false, false, false);
         lobby_card(wide, ui, |ui| {
-            ui.label(RichText::new("Board (lobby up, multi-agent build board)").color(MUTED).size(13.0));
-            ui.add(egui::TextEdit::singleline(&mut self.lobby.board_url).desired_width(f32::INFINITY).hint_text("http://host:8787"));
+            ui.label(
+                RichText::new("Board (lobby up, multi-agent build board)")
+                    .color(MUTED)
+                    .size(13.0),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut self.lobby.board_url)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("http://host:8787"),
+            );
             ui.add(
                 egui::TextEdit::singleline(&mut self.lobby.board_token)
                     .password(true)
@@ -1850,7 +2335,11 @@ impl HermesApp {
         let mut changed: Option<(&'static str, bool)> = None;
         let mut refresh_toggles = false;
         lobby_card(wide, ui, |ui| {
-            ui.label(RichText::new("Assistant features — Planner, Master brain, Auto mode").size(16.0).color(if self.wide { D_HEAD } else { Color32::WHITE }));
+            ui.label(
+                RichText::new("Assistant features — Planner, Master brain, Auto mode")
+                    .size(16.0)
+                    .color(if self.wide { D_HEAD } else { Color32::WHITE }),
+            );
             ui.label(
                 RichText::new("All three are ON by default. Changes go to the board's /api/toggles, apply at once and persist; changing them needs the host token.")
                     .color(MUTED)
@@ -1874,7 +2363,11 @@ impl HermesApp {
                 refresh_toggles = lobby_btn(wide, ui, "Refresh toggles").clicked();
             });
             if !self.lobby.toggles_msg.is_empty() {
-                let c = if self.lobby.toggles_msg.starts_with("Failed") { Color32::LIGHT_RED } else { MUTED };
+                let c = if self.lobby.toggles_msg.starts_with("Failed") {
+                    Color32::LIGHT_RED
+                } else {
+                    MUTED
+                };
                 ui.colored_label(c, &self.lobby.toggles_msg);
             }
         });
@@ -1891,7 +2384,10 @@ impl HermesApp {
         let head = if wide { D_HEAD } else { Color32::WHITE };
         match &board {
             None => {
-                ui.label(RichText::new("Not loaded. Tap Load board once `lobby up` is running.").color(MUTED));
+                ui.label(
+                    RichText::new("Not loaded. Tap Load board once `lobby up` is running.")
+                        .color(MUTED),
+                );
             }
             Some(Err(e)) => {
                 ui.colored_label(Color32::LIGHT_RED, format!("Failed: {e}"));
@@ -1905,13 +2401,29 @@ impl HermesApp {
                     }
                     let auto = &b["auto"];
                     if auto["mode"].as_bool().unwrap_or(false) {
-                        ui.label(RichText::new(format!("Auto: {} · round {}/{}", s(auto, "state"), auto["rounds_used"], auto["rounds_max"])).color(ACCENT));
+                        ui.label(
+                            RichText::new(format!(
+                                "Auto: {} · round {}/{}",
+                                s(auto, "state"),
+                                auto["rounds_used"],
+                                auto["rounds_max"]
+                            ))
+                            .color(ACCENT),
+                        );
                     }
                 });
                 let bots = b["bots"].as_array().cloned().unwrap_or_default();
                 let members = b["members"].as_array().cloned().unwrap_or_default();
                 lobby_card(wide, ui, |ui| {
-                    ui.label(RichText::new(format!("Participants: {} members, {} bots", members.len(), bots.len())).size(16.0).color(head));
+                    ui.label(
+                        RichText::new(format!(
+                            "Participants: {} members, {} bots",
+                            members.len(),
+                            bots.len()
+                        ))
+                        .size(16.0)
+                        .color(head),
+                    );
                     if members.is_empty() && bots.is_empty() {
                         ui.label(RichText::new("Nobody has joined yet.").color(MUTED));
                     }
@@ -1920,75 +2432,181 @@ impl HermesApp {
                     }
                     for bot in &bots {
                         let on = bot["online"].as_bool().unwrap_or(false);
-                        let name = if s(bot, "name").is_empty() { s(bot, "id") } else { s(bot, "name") };
+                        let name = if s(bot, "name").is_empty() {
+                            s(bot, "id")
+                        } else {
+                            s(bot, "name")
+                        };
                         ui.horizontal(|ui| {
-                            let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
+                            let (rect, _) =
+                                ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
                             paint_avatar(ui.painter(), rect.center(), 9.0, &name);
                             ui.label(RichText::new(name).color(head));
-                            let st = format!("{} · {}", if on { "online" } else { "offline" }, s(bot, "status"));
-                            ui.label(RichText::new(st).color(if on { ACCENT } else { MUTED }).size(13.0));
+                            let st = format!(
+                                "{} · {}",
+                                if on { "online" } else { "offline" },
+                                s(bot, "status")
+                            );
+                            ui.label(
+                                RichText::new(st)
+                                    .color(if on { ACCENT } else { MUTED })
+                                    .size(13.0),
+                            );
                         });
                     }
                 });
                 let brief = b["brief"].as_array().cloned().unwrap_or_default();
                 if !brief.is_empty() {
                     lobby_card(wide, ui, |ui| {
-                        ui.label(RichText::new(format!("Brief ({})", brief.len())).size(16.0).color(head));
+                        ui.label(
+                            RichText::new(format!("Brief ({})", brief.len()))
+                                .size(16.0)
+                                .color(head),
+                        );
                         for m in &brief {
-                            let img = if m["has_image"].as_bool().unwrap_or(false) { " [image]" } else { "" };
-                            ui.label(RichText::new(format!("{} · {} · {}", s(m, "author"), s(m, "kind"), ago(m["ts"].as_f64().unwrap_or(0.0)))).color(MUTED).size(12.0));
-                            ui.add(egui::Label::new(RichText::new(format!("{}{img}", s(m, "body"))).color(head)).wrap().selectable(true));
+                            let img = if m["has_image"].as_bool().unwrap_or(false) {
+                                " [image]"
+                            } else {
+                                ""
+                            };
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · {} · {}",
+                                    s(m, "author"),
+                                    s(m, "kind"),
+                                    ago(m["ts"].as_f64().unwrap_or(0.0))
+                                ))
+                                .color(MUTED)
+                                .size(12.0),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!("{}{img}", s(m, "body"))).color(head),
+                                )
+                                .wrap()
+                                .selectable(true),
+                            );
                             ui.add_space(3.0);
                         }
                     });
                 }
                 let tasks = b["tasks"].as_array().cloned().unwrap_or_default();
                 lobby_card(wide, ui, |ui| {
-                    ui.label(RichText::new(format!("Tasks and claims ({})", tasks.len())).size(16.0).color(head));
+                    ui.label(
+                        RichText::new(format!("Tasks and claims ({})", tasks.len()))
+                            .size(16.0)
+                            .color(head),
+                    );
                     if tasks.is_empty() {
                         ui.label(RichText::new("No tasks yet.").color(MUTED));
                     }
                     for t in &tasks {
                         let who = s(t, "claimant");
-                        let sub = format!("#{} · {}{}", t["id"], s(t, "state"), if who.is_empty() { String::new() } else { format!(" · {who}") });
+                        let sub = format!(
+                            "#{} · {}{}",
+                            t["id"],
+                            s(t, "state"),
+                            if who.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" · {who}")
+                            }
+                        );
                         ui.add(egui::Label::new(RichText::new(s(t, "title")).color(head)).wrap());
                         ui.label(RichText::new(sub).color(MUTED).size(13.0));
                         if !s(t, "last_error").is_empty() {
-                            ui.colored_label(Color32::LIGHT_RED, format!("Failed: {}", s(t, "last_error")));
+                            ui.colored_label(
+                                Color32::LIGHT_RED,
+                                format!("Failed: {}", s(t, "last_error")),
+                            );
                         }
                     }
                 });
                 let ideas = b["ideas"].as_array().cloned().unwrap_or_default();
                 if !ideas.is_empty() {
                     lobby_card(wide, ui, |ui| {
-                        ui.label(RichText::new(format!("Ideas ({})", ideas.len())).size(16.0).color(head));
+                        ui.label(
+                            RichText::new(format!("Ideas ({})", ideas.len()))
+                                .size(16.0)
+                                .color(head),
+                        );
                         for i in &ideas {
-                            ui.add(egui::Label::new(RichText::new(format!("{}: {}", s(i, "author"), s(i, "text"))).color(head)).wrap());
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!("{}: {}", s(i, "author"), s(i, "text")))
+                                        .color(head),
+                                )
+                                .wrap(),
+                            );
                             let verdict = s(i, "verdict");
-                            ui.label(RichText::new(format!("{}{}", s(i, "state"), if verdict.is_empty() { String::new() } else { format!(" · {verdict}") })).color(MUTED).size(13.0));
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}{}",
+                                    s(i, "state"),
+                                    if verdict.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!(" · {verdict}")
+                                    }
+                                ))
+                                .color(MUTED)
+                                .size(13.0),
+                            );
                         }
                     });
                 }
                 let notes = b["notes"].as_array().cloned().unwrap_or_default();
                 lobby_card(wide, ui, |ui| {
-                    ui.label(RichText::new(format!("Room ({} notes)", notes.len())).size(16.0).color(head));
+                    ui.label(
+                        RichText::new(format!("Room ({} notes)", notes.len()))
+                            .size(16.0)
+                            .color(head),
+                    );
                     if notes.is_empty() {
                         ui.label(RichText::new("No notes yet.").color(MUTED));
                     }
                     for n in notes.iter().rev().take(40) {
-                        ui.label(RichText::new(format!("{} · {}", s(n, "author"), ago(n["ts"].as_f64().unwrap_or(0.0)))).color(MUTED).size(12.0));
-                        ui.add(egui::Label::new(RichText::new(s(n, "text")).color(head)).wrap().selectable(true));
+                        ui.label(
+                            RichText::new(format!(
+                                "{} · {}",
+                                s(n, "author"),
+                                ago(n["ts"].as_f64().unwrap_or(0.0))
+                            ))
+                            .color(MUTED)
+                            .size(12.0),
+                        );
+                        ui.add(
+                            egui::Label::new(RichText::new(s(n, "text")).color(head))
+                                .wrap()
+                                .selectable(true),
+                        );
                         ui.add_space(3.0);
                     }
                 });
                 lobby_card(wide, ui, |ui| {
-                    ui.label(RichText::new("Post as the token's member").size(16.0).color(head));
-                    ui.add(egui::TextEdit::singleline(&mut self.lobby.note).desired_width(f32::INFINITY).hint_text("Note to the room"));
+                    ui.label(
+                        RichText::new("Post as the token's member")
+                            .size(16.0)
+                            .color(head),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.lobby.note)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Note to the room"),
+                    );
                     post_note = lobby_btn(wide, ui, "Post note").clicked();
-                    ui.add(egui::TextEdit::singleline(&mut self.lobby.idea).desired_width(f32::INFINITY).hint_text("Idea for the brain"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.lobby.idea)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Idea for the brain"),
+                    );
                     post_idea = lobby_btn(wide, ui, "Post idea").clicked();
                     if !self.lobby.post_msg.is_empty() {
-                        let c = if self.lobby.post_msg.starts_with("Failed") { Color32::LIGHT_RED } else { MUTED };
+                        let c = if self.lobby.post_msg.starts_with("Failed") {
+                            Color32::LIGHT_RED
+                        } else {
+                            MUTED
+                        };
                         ui.colored_label(c, &self.lobby.post_msg);
                     }
                 });
@@ -1997,7 +2615,18 @@ impl HermesApp {
                     lobby_card(wide, ui, |ui| {
                         ui.label(RichText::new("Recent events").size(16.0).color(head));
                         for e in events.iter().take(15) {
-                            ui.add(egui::Label::new(RichText::new(format!("{} · {}", ago(e["ts"].as_f64().unwrap_or(0.0)), event_line(e))).color(MUTED).size(12.0)).wrap());
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "{} · {}",
+                                        ago(e["ts"].as_f64().unwrap_or(0.0)),
+                                        event_line(e)
+                                    ))
+                                    .color(MUTED)
+                                    .size(12.0),
+                                )
+                                .wrap(),
+                            );
                         }
                     });
                 }
@@ -2014,10 +2643,20 @@ impl HermesApp {
             if text.is_empty() {
                 self.lobby.post_msg = format!("Failed: write a {kind} first");
             } else if self.lobby.board_token.trim().is_empty() {
-                self.lobby.post_msg = "Failed: posting needs a member token (get one with `lobby join`)".into();
+                self.lobby.post_msg =
+                    "Failed: posting needs a member token (get one with `lobby join`)".into();
             } else {
-                let u = format!("{}/api/{kind}", self.lobby.board_url.trim().trim_end_matches('/'));
-                self.lobby.post_rx = Some(self.lobby_call("POST", u, self.lobby.board_token.clone(), Some(json!({"text": text})), 10));
+                let u = format!(
+                    "{}/api/{kind}",
+                    self.lobby.board_url.trim().trim_end_matches('/')
+                );
+                self.lobby.post_rx = Some(self.lobby_call(
+                    "POST",
+                    u,
+                    self.lobby.board_token.clone(),
+                    Some(json!({"text": text})),
+                    10,
+                ));
                 self.lobby.post_msg.clear();
                 if kind == "note" {
                     self.lobby.note.clear();
@@ -2054,7 +2693,10 @@ mod tests {
     #[test]
     fn parses_group_result() {
         let a = parse_ask(&sample());
-        assert_eq!(a.plan, "users 1 · effort low (asked auto) · 2 of 14 profiles");
+        assert_eq!(
+            a.plan,
+            "users 1 · effort low (asked auto) · 2 of 14 profiles"
+        );
         assert_eq!(a.seats.len(), 3);
         assert_eq!(a.seats[0].text, "Hey LO");
         assert!(!a.seats[0].clipped);
@@ -2066,7 +2708,10 @@ mod tests {
         assert_eq!(a.peers[0].to, "sable");
         assert_eq!(a.peers[0].error, "");
         let c = a.chair.unwrap();
-        assert_eq!((c.profile.as_str(), c.verdict.as_str(), c.ok), ("default", "DONE", true));
+        assert_eq!(
+            (c.profile.as_str(), c.verdict.as_str(), c.ok),
+            ("default", "DONE", true)
+        );
         assert_eq!(a.final_answer, "Hello all");
         assert_eq!(a.receipt, "/r/1.json");
         assert_eq!(a.totals, "30.0s · ~1200 tokens · 4 calls");
@@ -2075,7 +2720,9 @@ mod tests {
 
     #[test]
     fn null_chair_and_raw_output() {
-        let a = parse_ask(&json!({"result": {"dry_run": true, "chair": null, "selected": [], "errors": []}, "receipt": ""}));
+        let a = parse_ask(
+            &json!({"result": {"dry_run": true, "chair": null, "selected": [], "errors": []}, "receipt": ""}),
+        );
         assert!(a.dry_run && a.chair.is_none() && a.seats.is_empty());
         let r = parse_ask(&json!({"result": "plain text from lobby", "receipt": ""}));
         assert_eq!(r.raw, "plain text from lobby");
@@ -2084,15 +2731,32 @@ mod tests {
     #[test]
     fn receipts_rows() {
         let v = json!({"ok": true, "receipts": [{"name": "a.json", "modified": 1, "modified_utc": "2026-12-18 08:26 UTC", "preview": "{ }"}]});
-        assert_eq!(parse_receipts(&v), vec![ReceiptRow { name: "a.json".into(), when: "2026-12-18 08:26 UTC".into(), preview: "{ }".into() }]);
+        assert_eq!(
+            parse_receipts(&v),
+            vec![ReceiptRow {
+                name: "a.json".into(),
+                when: "2026-12-18 08:26 UTC".into(),
+                preview: "{ }".into()
+            }]
+        );
         assert!(parse_receipts(&json!({"ok": true})).is_empty());
     }
 
     #[test]
     fn error_shapes() {
-        assert_eq!(error_text(&json!({"ok": false, "error": {"code": "x", "message": "bad"}})).as_deref(), Some("bad"));
-        assert_eq!(error_text(&json!({"type": "error", "error": {"type": "n", "message": "no route"}})).as_deref(), Some("no route"));
-        assert_eq!(error_text(&json!({"error": "plain"})).as_deref(), Some("plain"));
+        assert_eq!(
+            error_text(&json!({"ok": false, "error": {"code": "x", "message": "bad"}})).as_deref(),
+            Some("bad")
+        );
+        assert_eq!(
+            error_text(&json!({"type": "error", "error": {"type": "n", "message": "no route"}}))
+                .as_deref(),
+            Some("no route")
+        );
+        assert_eq!(
+            error_text(&json!({"error": "plain"})).as_deref(),
+            Some("plain")
+        );
         assert_eq!(error_text(&json!({"ok": true})), None);
     }
 
@@ -2102,14 +2766,23 @@ mod tests {
         assert_eq!(host_of("https://pc.local/x"), "pc.local");
         assert_eq!(host_of("pc:9120"), "pc");
         assert_eq!(host_of("http://[::1]:9120"), "[::1]");
-        assert_eq!(default_url("http://10.0.0.2:9120", 8790), "http://10.0.0.2:8790");
+        assert_eq!(
+            default_url("http://10.0.0.2:9120", 8790),
+            "http://10.0.0.2:8790"
+        );
         assert_eq!(default_url("", 8787), "http://127.0.0.1:8787");
     }
 
     #[test]
     fn event_and_ago() {
-        assert_eq!(event_line(&json!({"kind": "note", "data": {"author": "a", "text": "hello"}})), "note hello");
-        assert_eq!(event_line(&json!({"kind": "lobby.opened", "data": {}})), "lobby.opened");
+        assert_eq!(
+            event_line(&json!({"kind": "note", "data": {"author": "a", "text": "hello"}})),
+            "note hello"
+        );
+        assert_eq!(
+            event_line(&json!({"kind": "lobby.opened", "data": {}})),
+            "lobby.opened"
+        );
         assert_eq!(ago(0.0), "");
         assert!(ago(1.0).ends_with("d ago"));
     }
@@ -2120,11 +2793,20 @@ mod tests {
         assert_eq!(p.base, "https://box.ts.net");
         assert_eq!(p.token, "abc123");
         let p = parse_invite("https://box.ts.net/#token=tok").unwrap();
-        assert_eq!((p.base.as_str(), p.token.as_str()), ("https://box.ts.net", "tok"));
+        assert_eq!(
+            (p.base.as_str(), p.token.as_str()),
+            ("https://box.ts.net", "tok")
+        );
         let p = parse_invite("http://box:8790?token=t").unwrap();
-        assert_eq!((p.base.as_str(), p.token.as_str()), ("http://box:8790", "t"));
+        assert_eq!(
+            (p.base.as_str(), p.token.as_str()),
+            ("http://box:8790", "t")
+        );
         let p = parse_invite("lobby://join?url=http%3A%2F%2Fhost%3A8790&token=zz").unwrap();
-        assert_eq!((p.base.as_str(), p.token.as_str()), ("http://host:8790", "zz"));
+        assert_eq!(
+            (p.base.as_str(), p.token.as_str()),
+            ("http://host:8790", "zz")
+        );
         assert!(parse_invite("").is_none());
     }
 
@@ -2132,9 +2814,14 @@ mod tests {
     fn toggle_flags_default_on() {
         // The board's defaults are all ON, so a missing field must read as enabled.
         assert_eq!(toggle_flags(&json!({})), (true, true, true));
-        assert_eq!(toggle_flags(&json!({"planner": false, "brain": true, "auto_mode": false})), (false, true, false));
         assert_eq!(
-            toggle_flags(&json!({"planner": true, "brain": false, "auto_mode": true, "defaults": {"planner": true}})),
+            toggle_flags(&json!({"planner": false, "brain": true, "auto_mode": false})),
+            (false, true, false)
+        );
+        assert_eq!(
+            toggle_flags(
+                &json!({"planner": true, "brain": false, "auto_mode": true, "defaults": {"planner": true}})
+            ),
             (true, false, true)
         );
     }
@@ -2145,7 +2832,10 @@ mod tests {
         assert_eq!(lines, json!(["/brief endpoint", "scope gate"]));
         let rules = json!({"in_scope": ["a", "b"], "out_of_scope": ["No telemetry"], "definition_of_done": ["tests pass"]});
         assert_eq!(list_text(&rules, "in_scope"), "a\nb");
-        assert_eq!(list_of_strings(&rules, "out_of_scope"), vec!["No telemetry"]);
+        assert_eq!(
+            list_of_strings(&rules, "out_of_scope"),
+            vec!["No telemetry"]
+        );
         assert_eq!(list_of_strings(&rules, "missing"), Vec::<String>::new());
         let check = json!({"verdict": "needs_explanation", "reason": "explain", "recorded": false, "accepted": false, "matched": []});
         assert_eq!(s(&check, "verdict"), "needs_explanation");
@@ -2154,16 +2844,38 @@ mod tests {
 
     #[test]
     fn host_argv_is_exact() {
-        let a = host_argv("~/projects/app", "ship it", "cargo test --lib", "game", 8787);
+        let a = host_argv(
+            "~/projects/app",
+            "ship it",
+            "cargo test --lib",
+            "game",
+            8787,
+        );
         assert_eq!(
             a,
             vec![
-                "up", "--repo", "~/projects/app", "--goal", "ship it", "--verify", "cargo test --lib", "--name", "game", "--port", "8787"
+                "up",
+                "--repo",
+                "~/projects/app",
+                "--goal",
+                "ship it",
+                "--verify",
+                "cargo test --lib",
+                "--name",
+                "game",
+                "--port",
+                "8787"
             ]
         );
         // blank name falls back to the CLI default; blank goal/verify still pass an empty value
         let b = host_argv(" /tmp/r ", "", "", "  ", 9000);
-        assert_eq!(b, vec!["up", "--repo", "/tmp/r", "--goal", "", "--verify", "", "--name", "lobby", "--port", "9000"]);
+        assert_eq!(
+            b,
+            vec![
+                "up", "--repo", "/tmp/r", "--goal", "", "--verify", "", "--name", "lobby",
+                "--port", "9000"
+            ]
+        );
     }
 
     #[test]
@@ -2179,22 +2891,40 @@ mod tests {
     fn host_hint_quotes_and_lists_commands() {
         let argv = host_argv("~/app", "ship it", "cargo test", "game", 8787);
         let cmd = host_cmd(&argv);
-        assert_eq!(cmd, "lobby up --repo ~/app --goal 'ship it' --verify 'cargo test' --name game --port 8787");
+        assert_eq!(
+            cmd,
+            "lobby up --repo ~/app --goal 'ship it' --verify 'cargo test' --name game --port 8787"
+        );
         assert_eq!(shell_word("a'b"), "'a'\\''b'");
         let lines = host_hint(&argv, "http://box:8787/");
         assert_eq!(lines[0], cmd);
-        assert_eq!(lines[1], "lobby plan --lobby http://box:8787 --token <host token>");
-        assert_eq!(lines[2], "lobby invite --lobby http://box:8787 --token <token>");
+        assert_eq!(
+            lines[1],
+            "lobby plan --lobby http://box:8787 --token <host token>"
+        );
+        assert_eq!(
+            lines[2],
+            "lobby invite --lobby http://box:8787 --token <token>"
+        );
         assert_eq!(lines[3], "lobby join --lobby http://box:8787 --name NAME");
         assert!(lines[4].starts_with("lobby work --lobby http://box:8787 --token "));
         // no URL typed -> default board URL
-        assert_eq!(host_hint(&argv, "")[3], "lobby join --lobby http://127.0.0.1:8787 --name NAME");
+        assert_eq!(
+            host_hint(&argv, "")[3],
+            "lobby join --lobby http://127.0.0.1:8787 --name NAME"
+        );
     }
 
     #[test]
     fn invite_code_shapes() {
-        assert_eq!(invite_code("http://box:8787/i/ABCDEF"), Some("ABCDEF".into()));
-        assert_eq!(invite_code("https://box.ts.net/i/xy12?x=1"), Some("xy12".into()));
+        assert_eq!(
+            invite_code("http://box:8787/i/ABCDEF"),
+            Some("ABCDEF".into())
+        );
+        assert_eq!(
+            invite_code("https://box.ts.net/i/xy12?x=1"),
+            Some("xy12".into())
+        );
         assert_eq!(invite_code("http://box:8787/?code=zz9"), Some("zz9".into()));
         assert_eq!(invite_code("  CODE7 "), Some("CODE7".into()));
         assert_eq!(invite_code(""), None);

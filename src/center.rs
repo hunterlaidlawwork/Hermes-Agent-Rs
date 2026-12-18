@@ -64,8 +64,9 @@ enum Estop {
     Paused,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 enum Kind {
+    #[default]
     Skill,
     Memory,
     Agent,
@@ -151,7 +152,14 @@ fn ct_card(ui: &mut egui::Ui, p: &Pal, wide: bool, title: &str, add: impl FnOnce
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             if !title.is_empty() {
-                ui.add(egui::Label::new(RichText::new(title).font(FontId::new(if wide { 17.0 } else { 19.0 }, bold())).color(p.head)).wrap());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(title)
+                            .font(FontId::new(if wide { 17.0 } else { 19.0 }, bold()))
+                            .color(p.head),
+                    )
+                    .wrap(),
+                );
                 ui.add_space(4.0);
             }
             add(ui);
@@ -254,12 +262,6 @@ struct GNode {
     body: String,
 }
 
-impl Default for Kind {
-    fn default() -> Self {
-        Kind::Skill
-    }
-}
-
 #[derive(Clone, Default)]
 struct Graph {
     nodes: Vec<GNode>,
@@ -281,7 +283,13 @@ struct MapState {
 
 impl Default for MapState {
     fn default() -> Self {
-        Self { zoom: 1.0, pan: egui::Vec2::ZERO, pos: vec![], sel: None, filt: Filter::All }
+        Self {
+            zoom: 1.0,
+            pan: egui::Vec2::ZERO,
+            pos: vec![],
+            sel: None,
+            filt: Filter::All,
+        }
     }
 }
 
@@ -479,7 +487,13 @@ fn ct_civil(secs: i64) -> (i64, u32, u32, u32, u32) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y0 + 1 } else { y0 };
-    (y, m as u32, d as u32, (rem / 3600) as u32, ((rem % 3600) / 60) as u32)
+    (
+        y,
+        m as u32,
+        d as u32,
+        (rem / 3600) as u32,
+        ((rem % 3600) / 60) as u32,
+    )
 }
 
 fn ct_when(ts: f64) -> String {
@@ -591,7 +605,11 @@ fn ct_parse_sessions(v: &Value) -> Vec<LiveSession> {
         .into_iter()
         .flatten()
         .map(|r| {
-            let id = r["id"].as_str().or_else(|| r["session_id"].as_str()).unwrap_or("").to_string();
+            let id = r["id"]
+                .as_str()
+                .or_else(|| r["session_id"].as_str())
+                .unwrap_or("")
+                .to_string();
             LiveSession {
                 id,
                 title: ct_s(r, "title"),
@@ -616,7 +634,11 @@ fn ct_parse_agents(v: &Value) -> Vec<AgentRow> {
             let name = ct_s(p, "name");
             let display_name = ct_s(p, "display_name");
             AgentRow {
-                display: if display_name.is_empty() { name.clone() } else { display_name },
+                display: if display_name.is_empty() {
+                    name.clone()
+                } else {
+                    display_name
+                },
                 name,
                 model: ct_s(p, "model"),
                 provider: ct_s(p, "provider"),
@@ -635,7 +657,11 @@ fn ct_parse_usage(v: &Value) -> Usage {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|d| CtDay { day: ct_s(d, "day"), input: ct_f(d, "input_tokens"), output: ct_f(d, "output_tokens") })
+        .map(|d| CtDay {
+            day: ct_s(d, "day"),
+            input: ct_f(d, "input_tokens"),
+            output: ct_f(d, "output_tokens"),
+        })
         .collect();
     let mut by_model: Vec<ModelUse> = v["by_model"]
         .as_array()
@@ -649,19 +675,35 @@ fn ct_parse_usage(v: &Value) -> Usage {
             est_cost: ct_f(m, "estimated_cost"),
         })
         .collect();
-    by_model.sort_by(|a, b| (b.input + b.output).partial_cmp(&(a.input + a.output)).unwrap_or(std::cmp::Ordering::Equal));
+    by_model.sort_by(|a, b| {
+        (b.input + b.output)
+            .partial_cmp(&(a.input + a.output))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     let mut top_skills: Vec<(String, u64, u64)> = v["skills"]["top_skills"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|s| (ct_s(s, "skill"), s["total_count"].as_u64().unwrap_or(0), s["manage_count"].as_u64().unwrap_or(0)))
+        .map(|s| {
+            (
+                ct_s(s, "skill"),
+                s["total_count"].as_u64().unwrap_or(0),
+                s["manage_count"].as_u64().unwrap_or(0),
+            )
+        })
         .collect();
     top_skills.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     let mut top_tools: Vec<(String, u64, f64)> = v["tools"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|s| (ct_s(s, "tool"), s["count"].as_u64().unwrap_or(0), ct_f(s, "percentage")))
+        .map(|s| {
+            (
+                ct_s(s, "tool"),
+                s["count"].as_u64().unwrap_or(0),
+                ct_f(s, "percentage"),
+            )
+        })
         .collect();
     top_tools.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     Usage {
@@ -702,7 +744,11 @@ fn ct_parse_foreign(v: &Value) -> Vec<ForeignRow> {
                 id: ct_s(r, "id"),
                 source: ct_s(r, "source"),
                 label: ct_s(r, "label"),
-                title: if title.is_empty() { "Untitled".into() } else { title },
+                title: if title.is_empty() {
+                    "Untitled".into()
+                } else {
+                    title
+                },
                 cwd: ct_s(r, "cwd"),
                 mtime: r["mtime"].as_f64().unwrap_or(0.0),
                 turns: r["turn_count"].as_u64().unwrap_or(0),
@@ -719,7 +765,10 @@ fn ct_parse_preview(v: &Value) -> Preview {
             .as_array()
             .into_iter()
             .flatten()
-            .map(|m| PreviewMsg { role: ct_s(m, "role"), content: ct_s(m, "content") })
+            .map(|m| PreviewMsg {
+                role: ct_s(m, "role"),
+                content: ct_s(m, "content"),
+            })
             .collect(),
         total: v["total"].as_u64().unwrap_or(0),
         truncated: v["truncated"].as_bool().unwrap_or(false),
@@ -739,7 +788,11 @@ fn ct_parse_graph(v: &Value, agents: &[AgentRow]) -> Graph {
         .into_iter()
         .flatten()
         .map(|n| {
-            let kind = if ct_s(n, "kind") == "memory" { Kind::Memory } else { Kind::Skill };
+            let kind = if ct_s(n, "kind") == "memory" {
+                Kind::Memory
+            } else {
+                Kind::Skill
+            };
             let id = ct_s(n, "id");
             let label = {
                 let l = ct_s(n, "label");
@@ -750,7 +803,11 @@ fn ct_parse_graph(v: &Value, agents: &[AgentRow]) -> Graph {
                 }
             };
             let body = if kind == Kind::Memory {
-                cards.iter().find(|c| ct_s(c, "title") == label).map(|c| ct_trunc(&ct_s(c, "body"), 400)).unwrap_or_default()
+                cards
+                    .iter()
+                    .find(|c| ct_s(c, "title") == label)
+                    .map(|c| ct_trunc(&ct_s(c, "body"), 400))
+                    .unwrap_or_default()
             } else {
                 String::new()
             };
@@ -774,11 +831,23 @@ fn ct_parse_graph(v: &Value, agents: &[AgentRow]) -> Graph {
     let budget = CT_MAX_NODES.saturating_sub(agents_kept);
     if all.len() > budget {
         // Keep the most-used / freshest nodes on the map; the stats line still carries totals.
-        all.sort_by(|a, b| b.uses.cmp(&a.uses).then(b.ts.unwrap_or(0.0).partial_cmp(&a.ts.unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal)).then(a.id.cmp(&b.id)));
+        all.sort_by(|a, b| {
+            b.uses
+                .cmp(&a.uses)
+                .then(
+                    b.ts.unwrap_or(0.0)
+                        .partial_cmp(&a.ts.unwrap_or(0.0))
+                        .unwrap_or(std::cmp::Ordering::Equal),
+                )
+                .then(a.id.cmp(&b.id))
+        });
         omitted += all.len() - budget;
         all.truncate(budget);
     }
-    let mut graph = Graph { omitted, ..Default::default() };
+    let mut graph = Graph {
+        omitted,
+        ..Default::default()
+    };
     let mut index: HashMap<String, usize> = HashMap::new();
     for n in all {
         index.insert(n.id.clone(), graph.nodes.len());
@@ -799,11 +868,19 @@ fn ct_parse_graph(v: &Value, agents: &[AgentRow]) -> Graph {
         index.insert(id.clone(), graph.nodes.len());
         graph.nodes.push(GNode {
             id,
-            label: if a.display.is_empty() { a.name.clone() } else { a.display.clone() },
+            label: if a.display.is_empty() {
+                a.name.clone()
+            } else {
+                a.display.clone()
+            },
             kind: Kind::Agent,
             category: "agents".into(),
             uses: a.skill_count,
-            state: if a.is_default { "default".into() } else { String::new() },
+            state: if a.is_default {
+                "default".into()
+            } else {
+                String::new()
+            },
             created_by: String::new(),
             ts: None,
             sub,
@@ -818,7 +895,12 @@ fn ct_parse_graph(v: &Value, agents: &[AgentRow]) -> Graph {
             }
         }
     }
-    graph.clusters = v["clusters"].as_array().into_iter().flatten().map(|c| (ct_s(c, "category"), c["count"].as_u64().unwrap_or(0))).collect();
+    graph.clusters = v["clusters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| (ct_s(c, "category"), c["count"].as_u64().unwrap_or(0)))
+        .collect();
     graph.stats_skills = v["stats"]["learned_skills"].as_u64().unwrap_or(0);
     graph.stats_mem = v["stats"]["memory_nodes"].as_u64().unwrap_or(0);
     graph.stats_edges = v["stats"]["memory_skill_edges"].as_u64().unwrap_or(0);
@@ -827,7 +909,10 @@ fn ct_parse_graph(v: &Value, agents: &[AgentRow]) -> Graph {
 
 fn ct_estop_from_status(out: &str) -> (Estop, String) {
     match out.lines().find(|l| l.contains("PAUSED")) {
-        Some(l) => (Estop::Paused, l.trim().trim_start_matches("⏸️").trim().to_string()),
+        Some(l) => (
+            Estop::Paused,
+            l.trim().trim_start_matches("⏸️").trim().to_string(),
+        ),
         None => (Estop::Running, String::new()),
     }
 }
@@ -845,9 +930,17 @@ fn ct_action_text(v: &Value) -> String {
             None => "finished".into(),
         }
     };
-    let mut o = if name.is_empty() { state } else { format!("{name} · {state}") };
+    let mut o = if name.is_empty() {
+        state
+    } else {
+        format!("{name} · {state}")
+    };
     if let Some(lines) = v["lines"].as_array() {
-        let mut all: Vec<String> = lines.iter().filter_map(|l| l.as_str()).map(str::to_string).collect();
+        let mut all: Vec<String> = lines
+            .iter()
+            .filter_map(|l| l.as_str())
+            .map(str::to_string)
+            .collect();
         let start = all.len().saturating_sub(12);
         let tail: Vec<String> = all.drain(start..).collect();
         if !tail.is_empty() {
@@ -872,20 +965,49 @@ fn ct_enc(v: &str) -> String {
 
 /// One blocking HTTP call with the same auth header as lib.rs `rest_call`. Adds PUT/DELETE and a
 /// caller-selected timeout (usage/insights/graph scans can exceed the 30 s default).
-fn ct_call(base: &str, token: &str, method: &str, path: &str, body: Option<Value>, secs: u64) -> Result<Value, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(secs))).http_status_as_error(false).build().into();
+fn ct_call(
+    base: &str,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    secs: u64,
+) -> Result<Value, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(secs)))
+        .http_status_as_error(false)
+        .build()
+        .into();
     let url = format!("{}{path}", base.trim().trim_end_matches('/'));
     let resp = match (method, body) {
-        ("GET", _) => agent.get(&url).header("X-Hermes-Session-Token", token).call(),
-        ("DELETE", _) => agent.delete(&url).header("X-Hermes-Session-Token", token).call(),
-        ("POST", Some(b)) => agent.post(&url).header("X-Hermes-Session-Token", token).send_json(&b),
-        ("POST", None) => agent.post(&url).header("X-Hermes-Session-Token", token).send_empty(),
-        ("PUT", Some(b)) => agent.put(&url).header("X-Hermes-Session-Token", token).send_json(&b),
+        ("GET", _) => agent
+            .get(&url)
+            .header("X-Hermes-Session-Token", token)
+            .call(),
+        ("DELETE", _) => agent
+            .delete(&url)
+            .header("X-Hermes-Session-Token", token)
+            .call(),
+        ("POST", Some(b)) => agent
+            .post(&url)
+            .header("X-Hermes-Session-Token", token)
+            .send_json(&b),
+        ("POST", None) => agent
+            .post(&url)
+            .header("X-Hermes-Session-Token", token)
+            .send_empty(),
+        ("PUT", Some(b)) => agent
+            .put(&url)
+            .header("X-Hermes-Session-Token", token)
+            .send_json(&b),
         _ => return Err(format!("unsupported request {method} {path}")),
     };
     let mut resp = resp.map_err(|e| format!("network: {e}"))?;
     let status = resp.status();
-    let v: Value = resp.body_mut().read_json().map_err(|e| format!("HTTP {status}: unreadable body ({e})"))?;
+    let v: Value = resp
+        .body_mut()
+        .read_json()
+        .map_err(|e| format!("HTTP {status}: unreadable body ({e})"))?;
     if status.is_success() {
         Ok(v)
     } else {
@@ -923,7 +1045,13 @@ fn ct_take_tagged(rx: &mut Option<(Answer, u8)>) -> Option<(Result<Value, String
     }
 }
 
-fn ct_line_job(text: String, size: f32, fam: FontFamily, color: Color32, width: f32) -> egui::text::LayoutJob {
+fn ct_line_job(
+    text: String,
+    size: f32,
+    fam: FontFamily,
+    color: Color32,
+    width: f32,
+) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::simple(text, FontId::new(size, fam), color, width);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
@@ -931,21 +1059,44 @@ fn ct_line_job(text: String, size: f32, fam: FontFamily, color: Color32, width: 
 }
 
 fn ct_stat(ui: &mut egui::Ui, p: &Pal, wide: bool, label: &str, value: &str) {
-    let w = if wide { 150.0 } else { ((ui.available_width() - 10.0) / 2.0).clamp(110.0, 170.0) };
-    egui::Frame::new().fill(p.bg).corner_radius(8).inner_margin(8).show(ui, |ui| {
-        ui.set_width(w);
-        ui.label(RichText::new(label).color(p.sub).size(11.5));
-        ui.add(egui::Label::new(RichText::new(value).color(p.head).font(FontId::new(if wide { 16.0 } else { 17.0 }, bold()))).wrap());
-    });
+    let w = if wide {
+        150.0
+    } else {
+        ((ui.available_width() - 10.0) / 2.0).clamp(110.0, 170.0)
+    };
+    egui::Frame::new()
+        .fill(p.bg)
+        .corner_radius(8)
+        .inner_margin(8)
+        .show(ui, |ui| {
+            ui.set_width(w);
+            ui.label(RichText::new(label).color(p.sub).size(11.5));
+            ui.add(
+                egui::Label::new(
+                    RichText::new(value)
+                        .color(p.head)
+                        .font(FontId::new(if wide { 16.0 } else { 17.0 }, bold())),
+                )
+                .wrap(),
+            );
+        });
 }
 
 fn ct_chart(ui: &mut egui::Ui, p: &Pal, daily: &[CtDay]) {
     if daily.is_empty() {
-        ui.label(RichText::new("No token activity in this period.").color(p.sub).size(13.0));
+        ui.label(
+            RichText::new("No token activity in this period.")
+                .color(p.sub)
+                .size(13.0),
+        );
         return;
     }
     let (r, painter) = ui.allocate_painter(egui::vec2(ui.available_width(), 96.0), Sense::hover());
-    let max = daily.iter().map(|d| d.input + d.output).fold(0.0f64, f64::max).max(1.0);
+    let max = daily
+        .iter()
+        .map(|d| d.input + d.output)
+        .fold(0.0f64, f64::max)
+        .max(1.0);
     let n = daily.len();
     let gap = if n > 60 { 0.5 } else { 1.5 };
     let w = ((r.rect.width() - gap * (n as f32 - 1.0)) / n as f32).max(1.0);
@@ -955,13 +1106,28 @@ fn ct_chart(ui: &mut egui::Ui, p: &Pal, daily: &[CtDay]) {
         let h_out = ((d.output / max) as f32 * 92.0).max(if d.output > 0.0 { 1.0 } else { 0.0 });
         let h_in = ((d.input / max) as f32 * 92.0).max(if d.input > 0.0 { 1.0 } else { 0.0 });
         if h_out > 0.0 {
-            painter.rect_filled(egui::Rect::from_min_max(egui::pos2(x, base - h_out), egui::pos2(x + w, base)), 1.0, Color32::from_rgba_unmultiplied(0x5c, 0xc8, 0x6b, 200));
+            painter.rect_filled(
+                egui::Rect::from_min_max(egui::pos2(x, base - h_out), egui::pos2(x + w, base)),
+                1.0,
+                Color32::from_rgba_unmultiplied(0x5c, 0xc8, 0x6b, 200),
+            );
         }
         if h_in > 0.0 {
-            painter.rect_filled(egui::Rect::from_min_max(egui::pos2(x, base - h_out - h_in), egui::pos2(x + w, base - h_out)), 1.0, Color32::from_rgba_unmultiplied(0xb3, 0x8c, 0xff, 190));
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(x, base - h_out - h_in),
+                    egui::pos2(x + w, base - h_out),
+                ),
+                1.0,
+                Color32::from_rgba_unmultiplied(0xb3, 0x8c, 0xff, 190),
+            );
         }
     }
-    let idx = r.hover_pos().map(|q| ((q.x - r.rect.left()) / (w + gap)).floor().clamp(0.0, n as f32 - 1.0) as usize);
+    let idx = r.hover_pos().map(|q| {
+        ((q.x - r.rect.left()) / (w + gap))
+            .floor()
+            .clamp(0.0, n as f32 - 1.0) as usize
+    });
     ui.horizontal(|ui| {
         ui.label(RichText::new(&daily[0].day).color(p.sub).size(11.0));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -971,10 +1137,23 @@ fn ct_chart(ui: &mut egui::Ui, p: &Pal, daily: &[CtDay]) {
     match idx {
         Some(i) => {
             let d = &daily[i];
-            ui.label(RichText::new(format!("{} · input {} · output {}", d.day, ct_num(d.input), ct_num(d.output))).color(p.sub).size(11.5));
+            ui.label(
+                RichText::new(format!(
+                    "{} · input {} · output {}",
+                    d.day,
+                    ct_num(d.input),
+                    ct_num(d.output)
+                ))
+                .color(p.sub)
+                .size(11.5),
+            );
         }
         None => {
-            ui.label(RichText::new("violet: input tokens · green: output tokens").color(p.sub).size(11.0));
+            ui.label(
+                RichText::new("violet: input tokens · green: output tokens")
+                    .color(p.sub)
+                    .size(11.0),
+            );
         }
     }
 }
@@ -991,14 +1170,28 @@ const CT_CAT: [Color32; 8] = [
 ];
 
 fn ct_cat_color(cat: &str) -> Color32 {
-    let h = cat.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+    let h = cat
+        .bytes()
+        .fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
     CT_CAT[h % CT_CAT.len()]
 }
 
 fn ct_node_r(kind: Kind, wide: bool) -> f32 {
     match kind {
-        Kind::Agent => if wide { 15.0 } else { 11.0 },
-        _ => if wide { 6.0 } else { 4.5 },
+        Kind::Agent => {
+            if wide {
+                15.0
+            } else {
+                11.0
+            }
+        }
+        _ => {
+            if wide {
+                6.0
+            } else {
+                4.5
+            }
+        }
     }
 }
 
@@ -1022,7 +1215,13 @@ fn ct_layout_graph(nodes: &[GNode], edges: &[(usize, usize)]) -> Vec<(f32, f32)>
         if nd.kind == Kind::Agent {
             continue;
         }
-        let key = if nd.kind == Kind::Memory { "memory".to_string() } else if nd.category.is_empty() { "general".to_string() } else { nd.category.clone() };
+        let key = if nd.kind == Kind::Memory {
+            "memory".to_string()
+        } else if nd.category.is_empty() {
+            "general".to_string()
+        } else {
+            nd.category.clone()
+        };
         match cats.iter_mut().find(|(k, _)| *k == key) {
             Some((_, v)) => v.push(i),
             None => cats.push((key, vec![i])),
@@ -1035,10 +1234,19 @@ fn ct_layout_graph(nodes: &[GNode], edges: &[(usize, usize)]) -> Vec<(f32, f32)>
         let span = std::f32::consts::TAU * (m as f32 / total_slots as f32);
         // Newest first so recent work sits on the inner band and older work drifts outward.
         v.sort_by(|&a, &b| {
-            nodes[b].ts.unwrap_or(0.0).partial_cmp(&nodes[a].ts.unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal).then_with(|| nodes[a].id.cmp(&nodes[b].id))
+            nodes[b]
+                .ts
+                .unwrap_or(0.0)
+                .partial_cmp(&nodes[a].ts.unwrap_or(0.0))
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| nodes[a].id.cmp(&nodes[b].id))
         });
         for (j, &i) in v.iter().enumerate() {
-            let f = if m <= 1 { 0.5 } else { j as f32 / (m - 1) as f32 };
+            let f = if m <= 1 {
+                0.5
+            } else {
+                j as f32 / (m - 1) as f32
+            };
             let a = start + span * ((j as f32 + 0.5) / m as f32);
             let rad = 0.60 + 0.36 * f;
             let (s, c) = a.sin_cos();
@@ -1104,7 +1312,14 @@ fn ct_node_detail(g: &Graph, i: usize) -> Detail {
     let mut lines = Vec::new();
     match n.kind {
         Kind::Agent => {
-            lines.push(format!("Model: {}", if n.sub.is_empty() { "no model set" } else { &n.sub }));
+            lines.push(format!(
+                "Model: {}",
+                if n.sub.is_empty() {
+                    "no model set"
+                } else {
+                    &n.sub
+                }
+            ));
             if n.uses > 0 {
                 lines.push(format!("{} skills", n.uses));
             }
@@ -1116,8 +1331,19 @@ fn ct_node_detail(g: &Graph, i: usize) -> Detail {
             }
         }
         Kind::Skill => {
-            lines.push(format!("Category: {}", if n.category.is_empty() { "general" } else { &n.category }));
-            lines.push(format!("Used {} time{}", n.uses, if n.uses == 1 { "" } else { "s" }));
+            lines.push(format!(
+                "Category: {}",
+                if n.category.is_empty() {
+                    "general"
+                } else {
+                    &n.category
+                }
+            ));
+            lines.push(format!(
+                "Used {} time{}",
+                n.uses,
+                if n.uses == 1 { "" } else { "s" }
+            ));
             if !n.state.is_empty() {
                 lines.push(format!("State: {}", n.state));
             }
@@ -1157,14 +1383,20 @@ fn ct_node_detail(g: &Graph, i: usize) -> Detail {
     }
     neighbors.sort();
     neighbors.dedup();
-    Detail { label: n.label.clone(), kind: n.kind, lines, neighbors }
+    Detail {
+        label: n.label.clone(),
+        kind: n.kind,
+        lines,
+        neighbors,
+    }
 }
 
 // ── starmap painting ───────────────────────────────────────────────────────────────────────
 
 fn ct_draw_map(ui: &mut egui::Ui, p: &Pal, wide: bool, g: &Graph, map: &mut MapState) {
     let h = if wide { 460.0 } else { 360.0 };
-    let (resp, painter) = ui.allocate_painter(egui::vec2(ui.available_width(), h), Sense::click_and_drag());
+    let (resp, painter) =
+        ui.allocate_painter(egui::vec2(ui.available_width(), h), Sense::click_and_drag());
     let rect = resp.rect;
     if rect.width() < 10.0 {
         return;
@@ -1185,7 +1417,11 @@ fn ct_draw_map(ui: &mut egui::Ui, p: &Pal, wide: bool, g: &Graph, map: &mut MapS
     painter.rect_filled(rect, 12.0, p.canvas);
     // ring hints: inner = recent, outer = older (the official map is a radial time axis)
     for (rr, alpha) in [(0.42f32, 24u8), (0.74, 18), (1.06, 14)] {
-        painter.circle_stroke(center, rr * scale, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, alpha)));
+        painter.circle_stroke(
+            center,
+            rr * scale,
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, alpha)),
+        );
     }
     let to_screen = |x: f32, y: f32| egui::pos2(center.x + x * scale, center.y + y * scale);
     let visible = |n: &GNode| match map.filt {
@@ -1197,7 +1433,11 @@ fn ct_draw_map(ui: &mut egui::Ui, p: &Pal, wide: bool, g: &Graph, map: &mut MapS
     let pos_of = |i: usize| map.pos.get(i).copied().unwrap_or((0.0, 0.0));
     // edges (declared `related_skills` + lexical memory links, from the gateway graph)
     for &(a, b) in &g.edges {
-        if a >= g.nodes.len() || b >= g.nodes.len() || !visible(&g.nodes[a]) || !visible(&g.nodes[b]) {
+        if a >= g.nodes.len()
+            || b >= g.nodes.len()
+            || !visible(&g.nodes[a])
+            || !visible(&g.nodes[b])
+        {
             continue;
         }
         let (pa, pb) = (pos_of(a), pos_of(b));
@@ -1209,13 +1449,19 @@ fn ct_draw_map(ui: &mut egui::Ui, p: &Pal, wide: bool, g: &Graph, map: &mut MapS
         } else {
             Color32::from_rgba_unmultiplied(0xb3, 0x8c, 0xff, 110)
         };
-        painter.line_segment([to_screen(pa.0, pa.1), to_screen(pb.0, pb.1)], Stroke::new(if on { 1.8 } else { 1.0 }, col));
+        painter.line_segment(
+            [to_screen(pa.0, pa.1), to_screen(pb.0, pb.1)],
+            Stroke::new(if on { 1.8 } else { 1.0 }, col),
+        );
     }
     // agents hang off the hub: they are in this profile's roster, not linked by skill edges
     for (i, n) in g.nodes.iter().enumerate() {
         if n.kind == Kind::Agent && visible(n) {
             let (x, y) = pos_of(i);
-            painter.line_segment([center, to_screen(x, y)], Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x9a, 0x92, 0xa8, 70)));
+            painter.line_segment(
+                [center, to_screen(x, y)],
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x9a, 0x92, 0xa8, 70)),
+            );
         }
     }
     let hover = resp.hover_pos().filter(|q| rect.contains(*q));
@@ -1266,7 +1512,12 @@ fn ct_draw_map(ui: &mut egui::Ui, p: &Pal, wide: bool, g: &Graph, map: &mut MapS
             }
             Kind::Memory => {
                 let col = Color32::from_rgb(0x4f, 0xc3, 0xb0);
-                let pts = vec![sp + egui::vec2(0.0, -r), sp + egui::vec2(r, 0.0), sp + egui::vec2(0.0, r), sp + egui::vec2(-r, 0.0)];
+                let pts = vec![
+                    sp + egui::vec2(0.0, -r),
+                    sp + egui::vec2(r, 0.0),
+                    sp + egui::vec2(0.0, r),
+                    sp + egui::vec2(-r, 0.0),
+                ];
                 painter.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
                 if sel || hov {
                     painter.circle_stroke(sp, r + 4.0, Stroke::new(1.6, Color32::WHITE));
@@ -1274,7 +1525,11 @@ fn ct_draw_map(ui: &mut egui::Ui, p: &Pal, wide: bool, g: &Graph, map: &mut MapS
             }
         }
         if n.kind == Kind::Agent || sel || hov || map.zoom >= 1.7 {
-            let fam = if n.kind == Kind::Agent { bold() } else { FontFamily::Proportional };
+            let fam = if n.kind == Kind::Agent {
+                bold()
+            } else {
+                FontFamily::Proportional
+            };
             let dy = r + if n.kind == Kind::Agent { 10.0 } else { 8.0 };
             painter.text(
                 sp + egui::vec2(0.0, dy),
@@ -1285,38 +1540,79 @@ fn ct_draw_map(ui: &mut egui::Ui, p: &Pal, wide: bool, g: &Graph, map: &mut MapS
             );
         }
     }
-    painter.text(egui::pos2(center.x, center.y - 1.06 * scale - 4.0), Align2::CENTER_BOTTOM, "older", FontId::new(10.0, FontFamily::Proportional), p.sub);
-    painter.text(egui::pos2(center.x, center.y - 0.42 * scale + 2.0), Align2::CENTER_TOP, "recent", FontId::new(10.0, FontFamily::Proportional), p.sub);
+    painter.text(
+        egui::pos2(center.x, center.y - 1.06 * scale - 4.0),
+        Align2::CENTER_BOTTOM,
+        "older",
+        FontId::new(10.0, FontFamily::Proportional),
+        p.sub,
+    );
+    painter.text(
+        egui::pos2(center.x, center.y - 0.42 * scale + 2.0),
+        Align2::CENTER_TOP,
+        "recent",
+        FontId::new(10.0, FontFamily::Proportional),
+        p.sub,
+    );
     if resp.clicked() {
         map.sel = hit;
     }
     if let Some(i) = hit {
         if let Some(n) = g.nodes.get(i) {
-            resp.clone().on_hover_text(format!("{} · {}", n.label, ct_kind_label(n.kind)));
+            resp.clone()
+                .on_hover_text(format!("{} · {}", n.label, ct_kind_label(n.kind)));
         }
     }
 }
 
 fn ct_detail_ui(ui: &mut egui::Ui, p: &Pal, wide: bool, d: &Detail) {
-    egui::Frame::new().fill(p.card).corner_radius(if wide { 12 } else { 18 }).stroke(Stroke::new(1.0, p.border)).inner_margin(12).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal_wrapped(|ui| {
-            ui.add(egui::Label::new(RichText::new(&d.label).font(FontId::new(if wide { 18.0 } else { 20.0 }, bold())).color(p.head)).wrap());
-            ui.label(RichText::new(ct_kind_label(d.kind)).color(p.sub).size(12.0));
+    egui::Frame::new()
+        .fill(p.card)
+        .corner_radius(if wide { 12 } else { 18 })
+        .stroke(Stroke::new(1.0, p.border))
+        .inner_margin(12)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&d.label)
+                            .font(FontId::new(if wide { 18.0 } else { 20.0 }, bold()))
+                            .color(p.head),
+                    )
+                    .wrap(),
+                );
+                ui.label(RichText::new(ct_kind_label(d.kind)).color(p.sub).size(12.0));
+            });
+            for l in &d.lines {
+                ui.add(
+                    egui::Label::new(RichText::new(l).color(p.text).size(13.0))
+                        .wrap()
+                        .selectable(true),
+                );
+            }
+            if !d.neighbors.is_empty() {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("Linked to ({}):", d.neighbors.len()))
+                        .color(p.sub)
+                        .size(12.0),
+                );
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(d.neighbors.join(", "))
+                            .color(p.sub)
+                            .size(12.5),
+                    )
+                    .wrap(),
+                );
+            }
         });
-        for l in &d.lines {
-            ui.add(egui::Label::new(RichText::new(l).color(p.text).size(13.0)).wrap().selectable(true));
-        }
-        if !d.neighbors.is_empty() {
-            ui.add_space(4.0);
-            ui.label(RichText::new(format!("Linked to ({}):", d.neighbors.len())).color(p.sub).size(12.0));
-            ui.add(egui::Label::new(RichText::new(d.neighbors.join(", ")).color(p.sub).size(12.5)).wrap());
-        }
-    });
 }
 
 // ── import list / preview (free fns so the page scroll closure stays simple) ───────────────
 
+#[allow(clippy::too_many_arguments)]
 fn ct_foreign_list(
     ui: &mut egui::Ui,
     p: &Pal,
@@ -1332,19 +1628,35 @@ fn ct_foreign_list(
 ) -> Option<ListAct> {
     let mut act = None;
     if !host.is_empty() {
-        ui.label(RichText::new(format!("Reading from {host}")).color(p.sub).size(12.0));
+        ui.label(
+            RichText::new(format!("Reading from {host}"))
+                .color(p.sub)
+                .size(12.0),
+        );
     }
     if let Some(e) = err {
-        ui.label(RichText::new(format!("Failed: {e}")).color(p.bad).size(12.5));
+        ui.label(
+            RichText::new(format!("Failed: {e}"))
+                .color(p.bad)
+                .size(12.5),
+        );
     }
     if loading && rows.is_empty() {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(RichText::new("Scanning other agents' chats…").color(p.sub).size(13.0));
+            ui.label(
+                RichText::new("Scanning other agents' chats…")
+                    .color(p.sub)
+                    .size(13.0),
+            );
         });
     }
     if !loading && rows.is_empty() && err.is_none() {
-        ui.label(RichText::new("No Claude Code or Codex chats found on this computer.").color(p.sub).size(13.0));
+        ui.label(
+            RichText::new("No Claude Code or Codex chats found on this computer.")
+                .color(p.sub)
+                .size(13.0),
+        );
     }
     let mut last_day = String::new();
     for r in rows {
@@ -1363,7 +1675,11 @@ fn ct_foreign_list(
         } else {
             p.card
         };
-        let label = if r.label.is_empty() { r.source.clone() } else { r.label.clone() };
+        let label = if r.label.is_empty() {
+            r.source.clone()
+        } else {
+            r.label.clone()
+        };
         let resp = egui::Frame::new()
             .fill(bg)
             .corner_radius(10)
@@ -1374,13 +1690,33 @@ fn ct_foreign_list(
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(label).color(p.sub).size(12.0));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(format!("{} messages", r.turns)).color(p.sub).size(12.0));
+                        ui.label(
+                            RichText::new(format!("{} messages", r.turns))
+                                .color(p.sub)
+                                .size(12.0),
+                        );
                     });
                 });
-                ui.add(egui::Label::new(RichText::new(&r.title).color(p.head).font(FontId::new(if wide { 15.0 } else { 17.0 }, bold()))).wrap());
-                let sub = if r.cwd.is_empty() { r.excerpt.replace('\n', " ") } else { r.cwd.clone() };
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&r.title)
+                            .color(p.head)
+                            .font(FontId::new(if wide { 15.0 } else { 17.0 }, bold())),
+                    )
+                    .wrap(),
+                );
+                let sub = if r.cwd.is_empty() {
+                    r.excerpt.replace('\n', " ")
+                } else {
+                    r.cwd.clone()
+                };
                 if !sub.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(ct_trunc(&sub, 120)).color(p.sub).size(12.0)).wrap());
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(ct_trunc(&sub, 120)).color(p.sub).size(12.0),
+                        )
+                        .wrap(),
+                    );
                 }
             });
         if resp.response.interact(Sense::click()).clicked() {
@@ -1389,12 +1725,28 @@ fn ct_foreign_list(
         ui.add_space(4.0);
     }
     if unreadable > 0 {
-        ui.label(RichText::new(format!("{unreadable} chat(s) could not be read and were skipped.")).color(p.sub).size(12.0));
+        ui.label(
+            RichText::new(format!(
+                "{unreadable} chat(s) could not be read and were skipped."
+            ))
+            .color(p.sub)
+            .size(12.0),
+        );
     }
-    if next.is_some() {
-        if ui.add_enabled(!loading, egui::Button::new(if loading_more { "Loading more…" } else { "More" }).min_size(egui::vec2(0.0, ct_tap(wide)))).clicked() {
-            act = Some(ListAct::More);
-        }
+    if next.is_some()
+        && ui
+            .add_enabled(
+                !loading,
+                egui::Button::new(if loading_more {
+                    "Loading more…"
+                } else {
+                    "More"
+                })
+                .min_size(egui::vec2(0.0, ct_tap(wide))),
+            )
+            .clicked()
+    {
+        act = Some(ListAct::More);
     }
     act
 }
@@ -1414,21 +1766,53 @@ fn ct_preview_ui(
     touch: f32,
 ) -> Option<PrevAct> {
     let mut act = None;
-    if !wide && ui.add(egui::Button::new("‹ Back to list").min_size(egui::vec2(0.0, touch))).clicked() {
+    if !wide
+        && ui
+            .add(egui::Button::new("‹ Back to list").min_size(egui::vec2(0.0, touch)))
+            .clicked()
+    {
         act = Some(PrevAct::Back);
     }
     if !wide {
         ui.add_space(4.0);
     }
-    ui.add(egui::Label::new(RichText::new(&row.title).color(p.head).font(FontId::new(if wide { 20.0 } else { 21.0 }, bold()))).wrap());
-    ui.label(RichText::new(format!("{} · {} messages", row.label, row.turns)).color(p.sub).size(13.0));
-    let cwd = prev.map(|x| x.cwd.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| row.cwd.clone());
+    ui.add(
+        egui::Label::new(
+            RichText::new(&row.title)
+                .color(p.head)
+                .font(FontId::new(if wide { 20.0 } else { 21.0 }, bold())),
+        )
+        .wrap(),
+    );
+    ui.label(
+        RichText::new(format!("{} · {} messages", row.label, row.turns))
+            .color(p.sub)
+            .size(13.0),
+    );
+    let cwd = prev
+        .map(|x| x.cwd.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| row.cwd.clone());
     if !cwd.is_empty() {
-        ui.add(egui::Label::new(RichText::new(format!("Folder: {cwd}")).color(p.sub).size(12.0)).wrap());
+        ui.add(
+            egui::Label::new(
+                RichText::new(format!("Folder: {cwd}"))
+                    .color(p.sub)
+                    .size(12.0),
+            )
+            .wrap(),
+        );
     }
     if let Some(e) = err {
-        ui.label(RichText::new(format!("Failed: {e}")).color(p.bad).size(12.5));
-        if ui.add(egui::Button::new("Retry").min_size(egui::vec2(0.0, touch))).clicked() {
+        ui.label(
+            RichText::new(format!("Failed: {e}"))
+                .color(p.bad)
+                .size(12.5),
+        );
+        if ui
+            .add(egui::Button::new("Retry").min_size(egui::vec2(0.0, touch)))
+            .clicked()
+        {
             act = Some(PrevAct::Retry);
         }
     }
@@ -1440,13 +1824,36 @@ fn ct_preview_ui(
     }
     if let Some(pv) = prev {
         if pv.truncated {
-            ui.label(RichText::new(format!("Preview limited — {} messages total, last 40 (capped) shown.", pv.total)).color(p.sub).size(12.0));
+            ui.label(
+                RichText::new(format!(
+                    "Preview limited — {} messages total, last 40 (capped) shown.",
+                    pv.total
+                ))
+                .color(p.sub)
+                .size(12.0),
+            );
         }
         for m in &pv.messages {
-            let who = if m.role == "user" { "You" } else { row.label.as_str() };
+            let who = if m.role == "user" {
+                "You"
+            } else {
+                row.label.as_str()
+            };
             ui.add_space(4.0);
-            ui.label(RichText::new(who).color(p.sub).font(FontId::new(12.0, bold())));
-            ui.add(egui::Label::new(RichText::new(ct_trunc(&m.content, 4000)).color(p.text).size(if wide { 14.0 } else { 15.0 })).wrap().selectable(true));
+            ui.label(
+                RichText::new(who)
+                    .color(p.sub)
+                    .font(FontId::new(12.0, bold())),
+            );
+            ui.add(
+                egui::Label::new(
+                    RichText::new(ct_trunc(&m.content, 4000))
+                        .color(p.text)
+                        .size(if wide { 14.0 } else { 15.0 }),
+                )
+                .wrap()
+                .selectable(true),
+            );
         }
         ui.add_space(6.0);
         egui::Frame::new().fill(p.bg).corner_radius(8).inner_margin(8).show(ui, |ui| {
@@ -1464,7 +1871,11 @@ fn ct_preview_ui(
         });
     }
     if let Some(e) = import_err {
-        ui.label(RichText::new(format!("Failed: {e}")).color(p.bad).size(12.5));
+        ui.label(
+            RichText::new(format!("Failed: {e}"))
+                .color(p.bad)
+                .size(12.5),
+        );
     }
     if let Some(m) = imported {
         ui.label(RichText::new(m).color(p.sub).size(12.0));
@@ -1477,7 +1888,11 @@ fn ct_preview_ui(
 impl HermesApp {
     fn ct_req(&self, method: &'static str, path: String, body: Option<Value>, secs: u64) -> Answer {
         let (tx, rx) = channel();
-        let (base, token, ctx) = (self.settings.base_url.clone(), self.settings.token.trim().to_string(), self.ctx.clone());
+        let (base, token, ctx) = (
+            self.settings.base_url.clone(),
+            self.settings.token.trim().to_string(),
+            self.ctx.clone(),
+        );
         std::thread::spawn(move || {
             let _ = tx.send(ct_call(&base, &token, method, &path, body, secs));
             ctx.request_repaint();
@@ -1490,7 +1905,8 @@ impl HermesApp {
             return;
         }
         if let Some(c) = &self.client {
-            self.center.agents_rx = Some(c.call("profiles.list", json!({"include_sessions": false})));
+            self.center.agents_rx =
+                Some(c.call("profiles.list", json!({"include_sessions": false})));
         }
     }
 
@@ -1509,7 +1925,10 @@ impl HermesApp {
             return;
         }
         if let Some(c) = &self.client {
-            self.center.estop_rx = Some((c.call("cli.exec", json!({"argv": ["status"], "timeout": 30})), 0));
+            self.center.estop_rx = Some((
+                c.call("cli.exec", json!({"argv": ["status"], "timeout": 30})),
+                0,
+            ));
         }
     }
 
@@ -1530,7 +1949,8 @@ impl HermesApp {
             return;
         }
         let days = self.center.days();
-        self.center.usage_rx = Some(self.ct_req("GET", format!("/api/analytics/usage?days={days}"), None, 60));
+        self.center.usage_rx =
+            Some(self.ct_req("GET", format!("/api/analytics/usage?days={days}"), None, 60));
     }
 
     fn center_load_insights(&mut self) {
@@ -1538,7 +1958,8 @@ impl HermesApp {
             return;
         }
         if let Some(c) = &self.client {
-            self.center.insights_rx = Some(c.call("cli.exec", json!({"argv": ["insights"], "timeout": 60})));
+            self.center.insights_rx =
+                Some(c.call("cli.exec", json!({"argv": ["insights"], "timeout": 60})));
         }
     }
 
@@ -1565,7 +1986,12 @@ impl HermesApp {
         if self.center.foreign_rx.is_some() {
             return;
         }
-        let src = self.center.src.param().map(|s| Value::String(s.to_string())).unwrap_or(Value::Null);
+        let src = self
+            .center
+            .src
+            .param()
+            .map(|s| Value::String(s.to_string()))
+            .unwrap_or(Value::Null);
         let Some(c) = self.client.as_ref() else {
             if !more {
                 self.center.foreign.clear();
@@ -1574,7 +2000,10 @@ impl HermesApp {
             }
             return;
         };
-        let rx = c.call("session.foreign.list", json!({"source": src, "offset": offset, "limit": 25}));
+        let rx = c.call(
+            "session.foreign.list",
+            json!({"source": src, "offset": offset, "limit": 25}),
+        );
         self.center.foreign_rx = Some(rx);
         self.center.foreign_loading_more = more;
         if !more {
@@ -1615,7 +2044,11 @@ impl HermesApp {
             return;
         }
         let reason = self.center.reason.trim().to_string();
-        let argv: Vec<String> = if reason.is_empty() { vec!["pause".into()] } else { vec!["pause".into(), "--reason".into(), reason] };
+        let argv: Vec<String> = if reason.is_empty() {
+            vec!["pause".into()]
+        } else {
+            vec!["pause".into(), "--reason".into(), reason]
+        };
         if let Some(c) = &self.client {
             let rx = c.call("cli.exec", json!({"argv": argv, "timeout": 60}));
             self.center.estop_rx = Some((rx, 1));
@@ -1638,7 +2071,15 @@ impl HermesApp {
         if self.center.cur_rx.is_some() {
             return;
         }
-        self.center.cur_rx = Some((self.ct_req("PUT", "/api/curator/paused".into(), Some(json!({"paused": paused})), 20), 1));
+        self.center.cur_rx = Some((
+            self.ct_req(
+                "PUT",
+                "/api/curator/paused".into(),
+                Some(json!({"paused": paused})),
+                20,
+            ),
+            1,
+        ));
     }
 
     /// Mutation: POST /api/curator/run (spawns a background action). Button only.
@@ -1646,7 +2087,10 @@ impl HermesApp {
         if self.center.cur_rx.is_some() {
             return;
         }
-        self.center.cur_rx = Some((self.ct_req("POST", "/api/curator/run".into(), Some(json!({})), 30), 3));
+        self.center.cur_rx = Some((
+            self.ct_req("POST", "/api/curator/run".into(), Some(json!({})), 30),
+            3,
+        ));
     }
 
     fn center_action_status(&mut self) {
@@ -1654,7 +2098,12 @@ impl HermesApp {
         if name.is_empty() || self.center.action_rx.is_some() {
             return;
         }
-        self.center.action_rx = Some(self.ct_req("GET", format!("/api/actions/{}/status?lines=40", ct_enc(&name)), None, 20));
+        self.center.action_rx = Some(self.ct_req(
+            "GET",
+            format!("/api/actions/{}/status?lines=40", ct_enc(&name)),
+            None,
+            20,
+        ));
     }
 
     fn center_refresh_all(&mut self) {
@@ -1762,11 +2211,16 @@ impl HermesApp {
             match r {
                 Ok(v) => {
                     if v["blocked"].as_bool() == Some(true) {
-                        self.center.insights_err = Some(format!("blocked by the gateway: {}", ct_s(&v, "hint")));
+                        self.center.insights_err =
+                            Some(format!("blocked by the gateway: {}", ct_s(&v, "hint")));
                     } else {
                         let code = v["code"].as_i64().unwrap_or(0);
                         self.center.insights = Some(ct_s(&v, "output"));
-                        self.center.insights_err = if code != 0 { Some(format!("hermes insights exited {code}")) } else { None };
+                        self.center.insights_err = if code != 0 {
+                            Some(format!("hermes insights exited {code}"))
+                        } else {
+                            None
+                        };
                     }
                 }
                 Err(e) => self.center.insights_err = Some(e),
@@ -1788,7 +2242,13 @@ impl HermesApp {
                         let name = ct_s(&v, "name");
                         let pid = ct_s(&v, "pid");
                         self.center.action_name = name.clone();
-                        self.center.action_txt = if name.is_empty() { "Curator run started.".into() } else { format!("Started {name} (pid {pid}) — Check run status to see its output.") };
+                        self.center.action_txt = if name.is_empty() {
+                            "Curator run started.".into()
+                        } else {
+                            format!(
+                                "Started {name} (pid {pid}) — Check run status to see its output."
+                            )
+                        };
                     } else {
                         self.center.action_txt.clear();
                     }
@@ -1813,7 +2273,11 @@ impl HermesApp {
                             self.center.estop_line = ct_s(&v, "hint");
                         } else if v["code"].as_i64().unwrap_or(0) != 0 {
                             self.center.estop = Estop::Unknown;
-                            self.center.estop_line = commands::render_reply(&v).lines().last().unwrap_or("hermes status failed").to_string();
+                            self.center.estop_line = commands::render_reply(&v)
+                                .lines()
+                                .last()
+                                .unwrap_or("hermes status failed")
+                                .to_string();
                         } else {
                             let (e, line) = ct_estop_from_status(&ct_s(&v, "output"));
                             self.center.estop = e;
@@ -1824,9 +2288,16 @@ impl HermesApp {
                             self.status = format!("Failed: {}", ct_s(&v, "hint"));
                         } else if v["code"].as_i64().unwrap_or(0) != 0 {
                             let text = commands::render_reply(&v);
-                            self.status = format!("Failed: {}", text.lines().last().unwrap_or("pause/resume failed"));
+                            self.status = format!(
+                                "Failed: {}",
+                                text.lines().last().unwrap_or("pause/resume failed")
+                            );
                         } else {
-                            self.status = if kind == 1 { "Paused all new work.".into() } else { "Resumed all new work.".into() };
+                            self.status = if kind == 1 {
+                                "Paused all new work.".into()
+                            } else {
+                                "Resumed all new work.".into()
+                            };
                         }
                         self.center.confirm_pause = false;
                         self.center_load_estop();
@@ -1867,9 +2338,27 @@ impl HermesApp {
                             .map(|f| f.title.clone())
                             .unwrap_or_default();
                         self.center.import_err = None;
-                        self.center.imported_msg = Some(format!("{} {sid}", if already { "Opened already-imported chat" } else { "Imported as" }));
+                        self.center.imported_msg = Some(format!(
+                            "{} {sid}",
+                            if already {
+                                "Opened already-imported chat"
+                            } else {
+                                "Imported as"
+                            }
+                        ));
                         // Same as the official view: open the imported chat after the import lands.
-                        let row = SessionRow { id: sid, title: if title.is_empty() { "Imported chat".into() } else { title }, preview: String::new(), count: 0, profile: String::new(), last_active: 0.0 };
+                        let row = SessionRow {
+                            id: sid,
+                            title: if title.is_empty() {
+                                "Imported chat".into()
+                            } else {
+                                title
+                            },
+                            preview: String::new(),
+                            count: 0,
+                            profile: String::new(),
+                            last_active: 0.0,
+                        };
                         self.resume(&row);
                     }
                 }
@@ -1913,12 +2402,17 @@ impl HermesApp {
             match r {
                 Ok(v) => {
                     if v["blocked"].as_bool() == Some(true) {
-                        self.center.mig_out = format!("Blocked by the gateway.\n{}", ct_s(&v, "hint"));
+                        self.center.mig_out =
+                            format!("Blocked by the gateway.\n{}", ct_s(&v, "hint"));
                         self.center.mig_err = Some("blocked".into());
                     } else {
                         let code = v["code"].as_i64().unwrap_or(0);
                         self.center.mig_out = ct_s(&v, "output");
-                        self.center.mig_err = if code != 0 { Some(format!("exit {code}")) } else { None };
+                        self.center.mig_err = if code != 0 {
+                            Some(format!("exit {code}"))
+                        } else {
+                            None
+                        };
                     }
                 }
                 Err(e) => self.center.mig_err = Some(e),
@@ -1928,8 +2422,15 @@ impl HermesApp {
 
     fn center_tick(&mut self) {
         let now = Instant::now();
-        let due = self.center.last_live.map(|t| now.duration_since(t) >= Duration::from_secs(5)).unwrap_or(true);
-        let idle = self.center.status_rx.is_none() && self.center.sessions_rx.is_none() && self.center.agents_rx.is_none() && self.center.estop_rx.is_none();
+        let due = self
+            .center
+            .last_live
+            .map(|t| now.duration_since(t) >= Duration::from_secs(5))
+            .unwrap_or(true);
+        let idle = self.center.status_rx.is_none()
+            && self.center.sessions_rx.is_none()
+            && self.center.agents_rx.is_none()
+            && self.center.estop_rx.is_none();
         if due && idle {
             self.center.last_live = Some(now);
             self.center_load_live();
@@ -1952,12 +2453,27 @@ impl HermesApp {
             ui.ctx().request_repaint_after(Duration::from_millis(1000));
         }
         ui.horizontal_wrapped(|ui| {
-            for (t, label) in [(Tab::Cc, "Command center"), (Tab::Star, "Starmap"), (Tab::Import, "Session import")] {
+            for (t, label) in [
+                (Tab::Cc, "Command center"),
+                (Tab::Star, "Starmap"),
+                (Tab::Import, "Session import"),
+            ] {
                 let sel = self.center.tab == t;
-                let b = egui::Button::new(RichText::new(label).color(if sel { Color32::WHITE } else { p.sub }).font(FontId::new(if wide { 15.5 } else { 16.5 }, if sel { bold() } else { FontFamily::Proportional })))
-                    .fill(if sel { p.accent } else { p.card })
-                    .corner_radius(10)
-                    .min_size(egui::vec2(0.0, ct_tap(wide)));
+                let b = egui::Button::new(
+                    RichText::new(label)
+                        .color(if sel { Color32::WHITE } else { p.sub })
+                        .font(FontId::new(
+                            if wide { 15.5 } else { 16.5 },
+                            if sel {
+                                bold()
+                            } else {
+                                FontFamily::Proportional
+                            },
+                        )),
+                )
+                .fill(if sel { p.accent } else { p.card })
+                .corner_radius(10)
+                .min_size(egui::vec2(0.0, ct_tap(wide)));
                 if ui.add(b).clicked() && !sel {
                     self.center.tab = t;
                     self.center_tab_open();
@@ -1983,27 +2499,49 @@ impl HermesApp {
         let touch = ct_tap(wide);
         let mut refresh = false;
         ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(self.client.is_some(), egui::Button::new("Refresh").min_size(egui::vec2(0.0, touch))).clicked() {
+            if ui
+                .add_enabled(
+                    self.client.is_some(),
+                    egui::Button::new("Refresh").min_size(egui::vec2(0.0, touch)),
+                )
+                .clicked()
+            {
                 refresh = true;
             }
-            ui.label(RichText::new("Live: gateway health, sessions, agents and pause state refresh every 5 s.").color(p.sub).size(11.5));
+            ui.label(
+                RichText::new(
+                    "Live: gateway health, sessions, agents and pause state refresh every 5 s.",
+                )
+                .color(p.sub)
+                .size(11.5),
+            );
         });
         if refresh {
             self.center_refresh_all();
         }
         ui.add_space(4.0);
-        let width = if wide { ui.available_width().min(860.0) } else { ui.available_width() };
-        ui.allocate_ui_with_layout(egui::vec2(width, ui.available_height()), Layout::top_down(Align::Min), |ui| {
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                self.ct_cc_health(ui, &p, wide);
-                self.ct_cc_estop(ui, &p, wide);
-                self.ct_cc_agents(ui, &p, wide);
-                self.ct_cc_sessions(ui, &p, wide);
-                self.ct_cc_usage(ui, &p, wide);
-                self.ct_cc_curator(ui, &p, wide);
-                ui.add_space(40.0);
-            });
-        });
+        let width = if wide {
+            ui.available_width().min(860.0)
+        } else {
+            ui.available_width()
+        };
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, ui.available_height()),
+            Layout::top_down(Align::Min),
+            |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        self.ct_cc_health(ui, &p, wide);
+                        self.ct_cc_estop(ui, &p, wide);
+                        self.ct_cc_agents(ui, &p, wide);
+                        self.ct_cc_sessions(ui, &p, wide);
+                        self.ct_cc_usage(ui, &p, wide);
+                        self.ct_cc_curator(ui, &p, wide);
+                        ui.add_space(40.0);
+                    });
+            },
+        );
     }
 
     fn ct_cc_health(&mut self, ui: &mut egui::Ui, p: &Pal, wide: bool) {
@@ -2013,14 +2551,26 @@ impl HermesApp {
         let mut retry = false;
         ct_card(ui, p, wide, "Gateway health", |ui| {
             if let Some(st) = &st {
-                let (dot, word) = if st.running { (p.ok, "Gateway running") } else { (p.bad, "Gateway stopped") };
+                let (dot, word) = if st.running {
+                    (p.ok, "Gateway running")
+                } else {
+                    (p.bad, "Gateway stopped")
+                };
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("●").color(dot).size(15.0));
-                    ui.label(RichText::new(word).font(FontId::new(if wide { 16.0 } else { 18.0 }, bold())).color(p.head));
+                    ui.label(
+                        RichText::new(word)
+                            .font(FontId::new(if wide { 16.0 } else { 18.0 }, bold()))
+                            .color(p.head),
+                    );
                 });
                 let mut line = format!(
                     "Hermes {} · {} active session{} · {} active agent{}",
-                    if st.version.is_empty() { "version unknown" } else { st.version.as_str() },
+                    if st.version.is_empty() {
+                        "version unknown"
+                    } else {
+                        st.version.as_str()
+                    },
                     st.active_sessions,
                     if st.active_sessions == 1 { "" } else { "s" },
                     st.active_agents,
@@ -2031,33 +2581,67 @@ impl HermesApp {
                 }
                 ui.add(egui::Label::new(RichText::new(line).color(p.sub).size(13.0)).wrap());
                 if st.busy {
-                    ui.label(RichText::new("Busy: an agent turn is running.").color(p.warn).size(12.5));
+                    ui.label(
+                        RichText::new("Busy: an agent turn is running.")
+                            .color(p.warn)
+                            .size(12.5),
+                    );
                 }
                 if let Some(s) = st.stale {
                     if s > 0.0 {
-                        ui.label(RichText::new(format!("Heartbeat stale for {}s — housekeeping may be wedged.", s.round() as i64)).color(p.warn).size(12.5));
+                        ui.label(
+                            RichText::new(format!(
+                                "Heartbeat stale for {}s — housekeeping may be wedged.",
+                                s.round() as i64
+                            ))
+                            .color(p.warn)
+                            .size(12.5),
+                        );
                     }
                 }
                 if !st.exit_reason.is_empty() {
-                    ui.label(RichText::new(format!("Last exit: {}", st.exit_reason)).color(p.warn).size(12.5));
+                    ui.label(
+                        RichText::new(format!("Last exit: {}", st.exit_reason))
+                            .color(p.warn)
+                            .size(12.5),
+                    );
                 }
                 if !st.release.is_empty() {
-                    ui.label(RichText::new(format!("Released {}", st.release)).color(p.sub).size(11.5));
+                    ui.label(
+                        RichText::new(format!("Released {}", st.release))
+                            .color(p.sub)
+                            .size(11.5),
+                    );
                 }
             } else if let Some(e) = &err {
-                ui.label(RichText::new(format!("Failed: {e}")).color(p.bad).size(12.5));
-                if ui.add(egui::Button::new("Retry").min_size(egui::vec2(0.0, touch))).clicked() {
+                ui.label(
+                    RichText::new(format!("Failed: {e}"))
+                        .color(p.bad)
+                        .size(12.5),
+                );
+                if ui
+                    .add(egui::Button::new("Retry").min_size(egui::vec2(0.0, touch)))
+                    .clicked()
+                {
                     retry = true;
                 }
             } else {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Loading gateway health…").color(p.sub).size(13.0));
+                    ui.label(
+                        RichText::new("Loading gateway health…")
+                            .color(p.sub)
+                            .size(13.0),
+                    );
                 });
             }
             if st.is_some() {
                 if let Some(e) = &err {
-                    ui.label(RichText::new(format!("Last refresh failed: {e}")).color(p.bad).size(12.0));
+                    ui.label(
+                        RichText::new(format!("Last refresh failed: {e}"))
+                            .color(p.bad)
+                            .size(12.0),
+                    );
                 }
             }
         });
@@ -2076,27 +2660,69 @@ impl HermesApp {
         ct_card(ui, p, wide, "Pause / resume (emergency stop)", |ui| {
             match self.center.estop {
                 Estop::Unknown => {
-                    ui.label(RichText::new(if busy { "Checking pause state…" } else { "Emergency stop state unknown — hermes status could not be read." }).color(p.sub).size(13.0));
+                    ui.label(
+                        RichText::new(if busy {
+                            "Checking pause state…"
+                        } else {
+                            "Emergency stop state unknown — hermes status could not be read."
+                        })
+                        .color(p.sub)
+                        .size(13.0),
+                    );
                     if !self.center.estop_line.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(&self.center.estop_line).color(p.bad).size(12.0)).wrap());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&self.center.estop_line)
+                                    .color(p.bad)
+                                    .size(12.0),
+                            )
+                            .wrap(),
+                        );
                     }
                 }
                 Estop::Running => {
-                    ui.label(RichText::new("Off. New work runs normally.").color(p.sub).size(13.0));
+                    ui.label(
+                        RichText::new("Off. New work runs normally.")
+                            .color(p.sub)
+                            .size(13.0),
+                    );
                     if self.center.confirm_pause {
                         ui.add(egui::Label::new(RichText::new("Pause cron, kanban dispatch and new chat turns on every surface? Running work finishes.").color(p.warn).size(13.0)).wrap());
                         ui.horizontal_wrapped(|ui| {
-                            if ui.add_enabled(!busy, egui::Button::new("Confirm pause").fill(p.warn).corner_radius(8).min_size(egui::vec2(0.0, touch))).clicked() {
+                            if ui
+                                .add_enabled(
+                                    !busy,
+                                    egui::Button::new("Confirm pause")
+                                        .fill(p.warn)
+                                        .corner_radius(8)
+                                        .min_size(egui::vec2(0.0, touch)),
+                                )
+                                .clicked()
+                            {
                                 pause = true;
                             }
-                            if ui.add(egui::Button::new("Cancel").min_size(egui::vec2(0.0, touch))).clicked() {
+                            if ui
+                                .add(egui::Button::new("Cancel").min_size(egui::vec2(0.0, touch)))
+                                .clicked()
+                            {
                                 cancel = true;
                             }
                         });
                     } else {
                         ui.horizontal_wrapped(|ui| {
-                            ui.add(egui::TextEdit::singleline(&mut self.center.reason).hint_text("Reason (optional)").desired_width(if wide { 220.0 } else { 150.0 }));
-                            if ui.add_enabled(!busy, egui::Button::new("Pause all new work").min_size(egui::vec2(0.0, touch))).clicked() {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.center.reason)
+                                    .hint_text("Reason (optional)")
+                                    .desired_width(if wide { 220.0 } else { 150.0 }),
+                            );
+                            if ui
+                                .add_enabled(
+                                    !busy,
+                                    egui::Button::new("Pause all new work")
+                                        .min_size(egui::vec2(0.0, touch)),
+                                )
+                                .clicked()
+                            {
                                 ask = true;
                             }
                         });
@@ -2104,10 +2730,32 @@ impl HermesApp {
                 }
                 Estop::Paused => {
                     if !self.center.estop_line.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(&self.center.estop_line).color(p.warn).size(13.5)).wrap());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&self.center.estop_line)
+                                    .color(p.warn)
+                                    .size(13.5),
+                            )
+                            .wrap(),
+                        );
                     }
-                    ui.label(RichText::new("Cron, kanban and new chat turns are held. Running work finishes.").color(p.sub).size(13.0));
-                    if ui.add_enabled(!busy, egui::Button::new("Resume").fill(p.accent).corner_radius(8).min_size(egui::vec2(0.0, touch))).clicked() {
+                    ui.label(
+                        RichText::new(
+                            "Cron, kanban and new chat turns are held. Running work finishes.",
+                        )
+                        .color(p.sub)
+                        .size(13.0),
+                    );
+                    if ui
+                        .add_enabled(
+                            !busy,
+                            egui::Button::new("Resume")
+                                .fill(p.accent)
+                                .corner_radius(8)
+                                .min_size(egui::vec2(0.0, touch)),
+                        )
+                        .clicked()
+                    {
                         resume = true;
                     }
                 }
@@ -2140,21 +2788,45 @@ impl HermesApp {
         let mut open: Option<String> = None;
         ct_card(ui, p, wide, &format!("Agents ({})", agents.len()), |ui| {
             if let Some(e) = &err {
-                ui.label(RichText::new(format!("Refresh failed: {e}")).color(p.bad).size(12.0));
+                ui.label(
+                    RichText::new(format!("Refresh failed: {e}"))
+                        .color(p.bad)
+                        .size(12.0),
+                );
             }
             if agents.is_empty() {
-                ui.label(RichText::new(if pending { "Loading…" } else { "No agents yet — create one on the Agents page." }).color(p.sub).size(13.0));
+                ui.label(
+                    RichText::new(if pending {
+                        "Loading…"
+                    } else {
+                        "No agents yet — create one on the Agents page."
+                    })
+                    .color(p.sub)
+                    .size(13.0),
+                );
             }
             for a in &agents {
-                let (r, painter) = ui.allocate_painter(egui::vec2(ui.available_width(), if wide { 48.0 } else { 56.0 }), Sense::click());
+                let (r, painter) = ui.allocate_painter(
+                    egui::vec2(ui.available_width(), if wide { 48.0 } else { 56.0 }),
+                    Sense::click(),
+                );
                 if r.hovered() {
                     painter.rect_filled(r.rect, 8.0, p.bg);
                 }
                 let cy = r.rect.center().y;
-                paint_avatar(&painter, egui::pos2(r.rect.left() + 20.0, cy), 15.0, &a.name);
+                paint_avatar(
+                    &painter,
+                    egui::pos2(r.rect.left() + 20.0, cy),
+                    15.0,
+                    &a.name,
+                );
                 let x = r.rect.left() + 44.0;
                 let w = (r.rect.width() - 52.0).max(40.0);
-                let title = if a.display.is_empty() { a.name.clone() } else { a.display.clone() };
+                let title = if a.display.is_empty() {
+                    a.name.clone()
+                } else {
+                    a.display.clone()
+                };
                 let mut sub = if a.model.is_empty() {
                     "no model set".to_string()
                 } else if a.provider.is_empty() {
@@ -2168,9 +2840,16 @@ impl HermesApp {
                 if a.is_default {
                     sub.push_str(" · default");
                 }
-                let tg = painter.layout_job(ct_line_job(title, if wide { 15.0 } else { 17.0 }, bold(), p.head, w));
+                let tg = painter.layout_job(ct_line_job(
+                    title,
+                    if wide { 15.0 } else { 17.0 },
+                    bold(),
+                    p.head,
+                    w,
+                ));
                 painter.galley(egui::pos2(x, cy - tg.size().y - 1.0), tg, p.head);
-                let sg = painter.layout_job(ct_line_job(sub, 12.0, FontFamily::Proportional, p.sub, w));
+                let sg =
+                    painter.layout_job(ct_line_job(sub, 12.0, FontFamily::Proportional, p.sub, w));
                 painter.galley(egui::pos2(x, cy + 1.0), sg, p.sub);
                 if r.clicked() {
                     open = Some(a.name.clone());
@@ -2184,67 +2863,124 @@ impl HermesApp {
 
     fn ct_cc_sessions(&mut self, ui: &mut egui::Ui, p: &Pal, wide: bool) {
         let mut rows = self.center.sessions.clone();
-        rows.sort_by(|a, b| b.running.cmp(&a.running).then(b.started_at.partial_cmp(&a.started_at).unwrap_or(std::cmp::Ordering::Equal)));
+        rows.sort_by(|a, b| {
+            b.running.cmp(&a.running).then(
+                b.started_at
+                    .partial_cmp(&a.started_at)
+                    .unwrap_or(std::cmp::Ordering::Equal),
+            )
+        });
         let total = rows.len();
         let running = rows.iter().filter(|r| r.running).count();
         let err = self.center.sessions_err.clone();
         let pending = self.center.sessions_rx.is_some();
         let now = ct_now();
         let mut open: Option<SessionRow> = None;
-        ct_card(ui, p, wide, &format!("Running sessions · {running} running / {total} total"), |ui| {
-            if let Some(e) = &err {
-                ui.label(RichText::new(format!("Refresh failed: {e}")).color(p.bad).size(12.0));
-            }
-            if rows.is_empty() {
-                ui.label(RichText::new(if pending { "Loading…" } else { "No sessions yet." }).color(p.sub).size(13.0));
-            }
-            for s in rows.iter().take(24) {
-                let title = ct_session_title(s);
-                let mut bits: Vec<String> = Vec::new();
-                if s.running {
-                    bits.push("running".into());
+        ct_card(
+            ui,
+            p,
+            wide,
+            &format!("Running sessions · {running} running / {total} total"),
+            |ui| {
+                if let Some(e) = &err {
+                    ui.label(
+                        RichText::new(format!("Refresh failed: {e}"))
+                            .color(p.bad)
+                            .size(12.0),
+                    );
                 }
-                if !s.source.is_empty() {
-                    bits.push(s.source.clone());
+                if rows.is_empty() {
+                    ui.label(
+                        RichText::new(if pending {
+                            "Loading…"
+                        } else {
+                            "No sessions yet."
+                        })
+                        .color(p.sub)
+                        .size(13.0),
+                    );
                 }
-                if s.messages > 0 {
-                    bits.push(format!("{} msgs", s.messages));
+                for s in rows.iter().take(24) {
+                    let title = ct_session_title(s);
+                    let mut bits: Vec<String> = Vec::new();
+                    if s.running {
+                        bits.push("running".into());
+                    }
+                    if !s.source.is_empty() {
+                        bits.push(s.source.clone());
+                    }
+                    if s.messages > 0 {
+                        bits.push(format!("{} msgs", s.messages));
+                    }
+                    if !s.model.is_empty() {
+                        bits.push(s.model.clone());
+                    }
+                    let rel = ct_rel(s.started_at, now);
+                    if !rel.is_empty() {
+                        bits.push(rel);
+                    }
+                    let sub = bits.join(" · ");
+                    let (r, painter) = ui.allocate_painter(
+                        egui::vec2(ui.available_width(), if wide { 48.0 } else { 56.0 }),
+                        Sense::click(),
+                    );
+                    if r.hovered() {
+                        painter.rect_filled(r.rect, 8.0, p.bg);
+                    }
+                    let cy = r.rect.center().y;
+                    painter.text(
+                        egui::pos2(r.rect.left() + 10.0, cy),
+                        Align2::CENTER_CENTER,
+                        "●",
+                        FontId::new(11.0, FontFamily::Proportional),
+                        if s.running { p.ok } else { p.sub },
+                    );
+                    let x = r.rect.left() + 26.0;
+                    let w = (r.rect.width() - 34.0).max(40.0);
+                    let fam = if s.running {
+                        bold()
+                    } else {
+                        FontFamily::Proportional
+                    };
+                    let tg = painter.layout_job(ct_line_job(
+                        title.clone(),
+                        if wide { 14.5 } else { 16.0 },
+                        fam,
+                        p.head,
+                        w,
+                    ));
+                    painter.galley(egui::pos2(x, cy - tg.size().y - 1.0), tg, p.head);
+                    let sg = painter.layout_job(ct_line_job(
+                        sub,
+                        11.5,
+                        FontFamily::Proportional,
+                        p.sub,
+                        w,
+                    ));
+                    painter.galley(egui::pos2(x, cy + 1.0), sg, p.sub);
+                    if r.clicked() {
+                        open = Some(SessionRow {
+                            id: s.id.clone(),
+                            title,
+                            preview: String::new(),
+                            count: s.messages,
+                            profile: String::new(),
+                            last_active: 0.0,
+                        });
+                    }
                 }
-                if !s.model.is_empty() {
-                    bits.push(s.model.clone());
+                if rows.len() > 24 {
+                    ui.label(
+                        RichText::new(format!(
+                            "+ {} more — newest 24 shown; open Chats to browse all.",
+                            rows.len() - 24
+                        ))
+                        .color(p.sub)
+                        .size(12.0),
+                    );
                 }
-                let rel = ct_rel(s.started_at, now);
-                if !rel.is_empty() {
-                    bits.push(rel);
-                }
-                let sub = bits.join(" · ");
-                let (r, painter) = ui.allocate_painter(egui::vec2(ui.available_width(), if wide { 48.0 } else { 56.0 }), Sense::click());
-                if r.hovered() {
-                    painter.rect_filled(r.rect, 8.0, p.bg);
-                }
-                let cy = r.rect.center().y;
-                painter.text(
-                    egui::pos2(r.rect.left() + 10.0, cy),
-                    Align2::CENTER_CENTER,
-                    "●",
-                    FontId::new(11.0, FontFamily::Proportional),
-                    if s.running { p.ok } else { p.sub },
-                );
-                let x = r.rect.left() + 26.0;
-                let w = (r.rect.width() - 34.0).max(40.0);
-                let fam = if s.running { bold() } else { FontFamily::Proportional };
-                let tg = painter.layout_job(ct_line_job(title.clone(), if wide { 14.5 } else { 16.0 }, fam, p.head, w));
-                painter.galley(egui::pos2(x, cy - tg.size().y - 1.0), tg, p.head);
-                let sg = painter.layout_job(ct_line_job(sub, 11.5, FontFamily::Proportional, p.sub, w));
-                painter.galley(egui::pos2(x, cy + 1.0), sg, p.sub);
-                if r.clicked() {
-                    open = Some(SessionRow { id: s.id.clone(), title, preview: String::new(), count: s.messages, profile: String::new(), last_active: 0.0 });
-                }
-            }
-            if rows.len() > 24 {
-                ui.label(RichText::new(format!("+ {} more — newest 24 shown; open Chats to browse all.", rows.len() - 24)).color(p.sub).size(12.0));
-            }
-        });
+            },
+        );
         if let Some(row) = open {
             self.resume(&row);
         }
@@ -2268,25 +3004,51 @@ impl HermesApp {
                 ui.label(RichText::new("Last").color(p.sub).size(12.0));
                 for d in [7u32, 30, 90] {
                     let sel = cur_days == d;
-                    let b = egui::Button::new(RichText::new(format!("{d} days")).color(if sel { Color32::WHITE } else { p.sub }))
-                        .fill(if sel { p.accent } else { p.bg })
-                        .corner_radius(8)
-                        .min_size(egui::vec2(0.0, if wide { 28.0 } else { 40.0 }));
+                    let b = egui::Button::new(RichText::new(format!("{d} days")).color(if sel {
+                        Color32::WHITE
+                    } else {
+                        p.sub
+                    }))
+                    .fill(if sel { p.accent } else { p.bg })
+                    .corner_radius(8)
+                    .min_size(egui::vec2(0.0, if wide { 28.0 } else { 40.0 }));
                     if ui.add(b).clicked() && !sel {
                         new_days = Some(d);
                     }
                 }
             });
             if let Some(e) = &err {
-                ui.label(RichText::new(format!("Failed: {e}")).color(p.bad).size(12.5));
+                ui.label(
+                    RichText::new(format!("Failed: {e}"))
+                        .color(p.bad)
+                        .size(12.5),
+                );
             }
             match &usage {
                 Some(u) => {
                     ui.add_space(2.0);
                     ui.horizontal_wrapped(|ui| {
                         ct_stat(ui, p, wide, "Sessions", &format!("{}", u.sessions));
-                        ct_stat(ui, p, wide, "API calls", &u.api_calls.map(|n| ct_num(n as f64)).unwrap_or_else(|| "—".into()));
-                        ct_stat(ui, p, wide, "Tokens", &format!("{} in / {} out", ct_num(u.input.unwrap_or(0) as f64), ct_num(u.output.unwrap_or(0) as f64)));
+                        ct_stat(
+                            ui,
+                            p,
+                            wide,
+                            "API calls",
+                            &u.api_calls
+                                .map(|n| ct_num(n as f64))
+                                .unwrap_or_else(|| "—".into()),
+                        );
+                        ct_stat(
+                            ui,
+                            p,
+                            wide,
+                            "Tokens",
+                            &format!(
+                                "{} in / {} out",
+                                ct_num(u.input.unwrap_or(0) as f64),
+                                ct_num(u.output.unwrap_or(0) as f64)
+                            ),
+                        );
                         ct_stat(ui, p, wide, "Est. cost", &ct_cost(u.est_cost));
                         if u.actual_cost > 0.0 {
                             ct_stat(ui, p, wide, "Actual cost", &ct_cost(u.actual_cost));
@@ -2294,7 +3056,11 @@ impl HermesApp {
                     });
                     if let Some(cr) = u.cache_read {
                         if cr > 0 {
-                            ui.label(RichText::new(format!("Cache read: {} tokens", ct_num(cr as f64))).color(p.sub).size(12.0));
+                            ui.label(
+                                RichText::new(format!("Cache read: {} tokens", ct_num(cr as f64)))
+                                    .color(p.sub)
+                                    .size(12.0),
+                            );
                         }
                     }
                     ui.add_space(4.0);
@@ -2304,8 +3070,32 @@ impl HermesApp {
                         ui.label(RichText::new("By model").color(p.sub).size(12.0));
                         for m in u.by_model.iter().take(6) {
                             ui.horizontal_wrapped(|ui| {
-                                ui.add(egui::Label::new(RichText::new(if m.model.is_empty() { "(no model)" } else { &m.model }).color(p.head).size(if wide { 13.5 } else { 14.5 })).wrap());
-                                ui.label(RichText::new(format!("{} sessions · {} tokens · {}", m.sessions, ct_num(m.input + m.output), ct_cost(m.est_cost))).color(p.sub).size(12.0));
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(if m.model.is_empty() {
+                                            "(no model)"
+                                        } else {
+                                            &m.model
+                                        })
+                                        .color(p.head)
+                                        .size(if wide {
+                                            13.5
+                                        } else {
+                                            14.5
+                                        }),
+                                    )
+                                    .wrap(),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} sessions · {} tokens · {}",
+                                        m.sessions,
+                                        ct_num(m.input + m.output),
+                                        ct_cost(m.est_cost)
+                                    ))
+                                    .color(p.sub)
+                                    .size(12.0),
+                                );
                             });
                         }
                     }
@@ -2313,14 +3103,22 @@ impl HermesApp {
                         ui.add_space(4.0);
                         ui.label(RichText::new("Top skills").color(p.sub).size(12.0));
                         for (name, loads, edits) in u.top_skills.iter().take(5) {
-                            ui.label(RichText::new(format!("{name} · {loads} loads · {edits} edits")).color(p.text).size(12.5));
+                            ui.label(
+                                RichText::new(format!("{name} · {loads} loads · {edits} edits"))
+                                    .color(p.text)
+                                    .size(12.5),
+                            );
                         }
                     }
                     if !u.top_tools.is_empty() {
                         ui.add_space(4.0);
                         ui.label(RichText::new("Top tools").color(p.sub).size(12.0));
                         for (name, count, pct) in u.top_tools.iter().take(5) {
-                            ui.label(RichText::new(format!("{name} · {count} calls · {pct:.0}%")).color(p.text).size(12.5));
+                            ui.label(
+                                RichText::new(format!("{name} · {count} calls · {pct:.0}%"))
+                                    .color(p.text)
+                                    .size(12.5),
+                            );
                         }
                     }
                     if pending {
@@ -2337,39 +3135,85 @@ impl HermesApp {
                     });
                 }
                 None => {
-                    ui.label(RichText::new(format!("No usage data for the last {cur_days} days.")).color(p.sub).size(13.0));
-                    if ui.add(egui::Button::new("Retry").min_size(egui::vec2(0.0, touch))).clicked() {
+                    ui.label(
+                        RichText::new(format!("No usage data for the last {cur_days} days."))
+                            .color(p.sub)
+                            .size(13.0),
+                    );
+                    if ui
+                        .add(egui::Button::new("Retry").min_size(egui::vec2(0.0, touch)))
+                        .clicked()
+                    {
                         retry = true;
                     }
                 }
             }
             ui.add_space(6.0);
-            if ui.add(egui::Button::new(RichText::new(if show_ins { "Hide hermes insights" } else { "Show hermes insights" }).size(13.0)).min_size(egui::vec2(0.0, touch))).clicked() {
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new(if show_ins {
+                            "Hide hermes insights"
+                        } else {
+                            "Show hermes insights"
+                        })
+                        .size(13.0),
+                    )
+                    .min_size(egui::vec2(0.0, touch)),
+                )
+                .clicked()
+            {
                 toggle = true;
             }
             if show_ins {
                 if let Some(e) = &ins_err {
-                    ui.label(RichText::new(format!("Failed: {e}")).color(p.bad).size(12.0));
+                    ui.label(
+                        RichText::new(format!("Failed: {e}"))
+                            .color(p.bad)
+                            .size(12.0),
+                    );
                 }
                 if let Some(t) = &ins {
-                    egui::Frame::new().fill(p.bg).corner_radius(8).inner_margin(8).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.add(egui::Label::new(RichText::new(t).monospace().size(if wide { 11.5 } else { 9.5 })).wrap().selectable(true));
-                    });
+                    egui::Frame::new()
+                        .fill(p.bg)
+                        .corner_radius(8)
+                        .inner_margin(8)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.add(
+                                egui::Label::new(RichText::new(t).monospace().size(if wide {
+                                    11.5
+                                } else {
+                                    9.5
+                                }))
+                                .wrap()
+                                .selectable(true),
+                            );
+                        });
                 } else if ins_pending {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(RichText::new("Running hermes insights…").color(p.sub).size(12.0));
+                        ui.label(
+                            RichText::new("Running hermes insights…")
+                                .color(p.sub)
+                                .size(12.0),
+                        );
                     });
                 }
             }
         });
         if let Some(d) = new_days {
             self.center.usage_days = d;
-            self.center.usage_rx = Some(self.ct_req("GET", format!("/api/analytics/usage?days={d}"), None, 60));
+            self.center.usage_rx =
+                Some(self.ct_req("GET", format!("/api/analytics/usage?days={d}"), None, 60));
         }
         if retry {
-            self.center.usage_rx = Some(self.ct_req("GET", format!("/api/analytics/usage?days={cur_days}"), None, 60));
+            self.center.usage_rx = Some(self.ct_req(
+                "GET",
+                format!("/api/analytics/usage?days={cur_days}"),
+                None,
+                60,
+            ));
         }
         if toggle {
             self.center.show_insights = !self.center.show_insights;
@@ -2395,14 +3239,28 @@ impl HermesApp {
         let mut retry = false;
         ct_card(ui, p, wide, "Maintenance · skill curator", |ui| {
             if let Some(e) = &err {
-                ui.label(RichText::new(format!("Failed: {e}")).color(p.bad).size(12.5));
+                ui.label(
+                    RichText::new(format!("Failed: {e}"))
+                        .color(p.bad)
+                        .size(12.5),
+                );
             }
             match &cur {
                 Some(c) => {
-                    let (word, col) = if !c.enabled { ("disabled", p.sub) } else if c.paused { ("paused", p.warn) } else { ("active", p.ok) };
+                    let (word, col) = if !c.enabled {
+                        ("disabled", p.sub)
+                    } else if c.paused {
+                        ("paused", p.warn)
+                    } else {
+                        ("active", p.ok)
+                    };
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("●").color(col).size(15.0));
-                        ui.label(RichText::new(format!("Curator {word}")).color(p.head).font(FontId::new(if wide { 16.0 } else { 18.0 }, bold())));
+                        ui.label(
+                            RichText::new(format!("Curator {word}"))
+                                .color(p.head)
+                                .font(FontId::new(if wide { 16.0 } else { 18.0 }, bold())),
+                        );
                     });
                     let mut bits: Vec<String> = Vec::new();
                     if let Some(h) = c.interval_hours {
@@ -2410,7 +3268,10 @@ impl HermesApp {
                     }
                     if let Some(t) = c.last_run_at {
                         let r = ct_rel(t, now);
-                        bits.push(format!("last run {}", if r.is_empty() { ct_when(t) } else { r }));
+                        bits.push(format!(
+                            "last run {}",
+                            if r.is_empty() { ct_when(t) } else { r }
+                        ));
                     } else {
                         bits.push("no run recorded".into());
                     }
@@ -2423,14 +3284,33 @@ impl HermesApp {
                     if let Some(d) = c.archive_after_days {
                         bits.push(format!("archive after {}d", ct_trim_num(d)));
                     }
-                    ui.add(egui::Label::new(RichText::new(bits.join(" · ")).color(p.sub).size(12.5)).wrap());
+                    ui.add(
+                        egui::Label::new(RichText::new(bits.join(" · ")).color(p.sub).size(12.5))
+                            .wrap(),
+                    );
                     if c.enabled && c.paused {
-                        ui.label(RichText::new("Background skill maintenance is on hold.").color(p.warn).size(12.5));
+                        ui.label(
+                            RichText::new("Background skill maintenance is on hold.")
+                                .color(p.warn)
+                                .size(12.5),
+                        );
                     }
                 }
                 None => {
-                    ui.label(RichText::new(if pending { "Loading curator state…" } else { "Curator status unavailable." }).color(p.sub).size(13.0));
-                    if !pending && ui.add(egui::Button::new("Retry").min_size(egui::vec2(0.0, touch))).clicked() {
+                    ui.label(
+                        RichText::new(if pending {
+                            "Loading curator state…"
+                        } else {
+                            "Curator status unavailable."
+                        })
+                        .color(p.sub)
+                        .size(13.0),
+                    );
+                    if !pending
+                        && ui
+                            .add(egui::Button::new("Retry").min_size(egui::vec2(0.0, touch)))
+                            .clicked()
+                    {
                         retry = true;
                     }
                 }
@@ -2438,16 +3318,39 @@ impl HermesApp {
             ui.horizontal_wrapped(|ui| {
                 if let Some(c) = &cur {
                     if c.enabled {
-                        let label = if c.paused { "Resume curator" } else { "Pause curator" };
-                        if ui.add_enabled(!busy, egui::Button::new(label).min_size(egui::vec2(0.0, touch))).clicked() {
+                        let label = if c.paused {
+                            "Resume curator"
+                        } else {
+                            "Pause curator"
+                        };
+                        if ui
+                            .add_enabled(
+                                !busy,
+                                egui::Button::new(label).min_size(egui::vec2(0.0, touch)),
+                            )
+                            .clicked()
+                        {
                             pause = Some(!c.paused);
                         }
                     }
-                    if ui.add_enabled(!busy, egui::Button::new("Run curator now").min_size(egui::vec2(0.0, touch))).clicked() {
+                    if ui
+                        .add_enabled(
+                            !busy,
+                            egui::Button::new("Run curator now").min_size(egui::vec2(0.0, touch)),
+                        )
+                        .clicked()
+                    {
                         run = true;
                     }
                 }
-                if !action.is_empty() && ui.add_enabled(!checking, egui::Button::new("Check run status").min_size(egui::vec2(0.0, touch))).clicked() {
+                if !action.is_empty()
+                    && ui
+                        .add_enabled(
+                            !checking,
+                            egui::Button::new("Check run status").min_size(egui::vec2(0.0, touch)),
+                        )
+                        .clicked()
+                {
                     check = true;
                 }
             });
@@ -2458,10 +3361,24 @@ impl HermesApp {
                 });
             }
             if !action_txt.is_empty() {
-                egui::Frame::new().fill(p.bg).corner_radius(8).inner_margin(8).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.add(egui::Label::new(RichText::new(&action_txt).monospace().size(if wide { 12.0 } else { 10.5 })).wrap().selectable(true));
-                });
+                egui::Frame::new()
+                    .fill(p.bg)
+                    .corner_radius(8)
+                    .inner_margin(8)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&action_txt).monospace().size(if wide {
+                                    12.0
+                                } else {
+                                    10.5
+                                }),
+                            )
+                            .wrap()
+                            .selectable(true),
+                        );
+                    });
             }
         });
         if retry {
@@ -2496,18 +3413,36 @@ impl HermesApp {
         let mut fit = false;
         let mut filt = self.center.map.filt;
         ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(self.client.is_some() && !loading, egui::Button::new("Refresh").min_size(egui::vec2(0.0, touch))).clicked() {
+            if ui
+                .add_enabled(
+                    self.client.is_some() && !loading,
+                    egui::Button::new("Refresh").min_size(egui::vec2(0.0, touch)),
+                )
+                .clicked()
+            {
                 reload = true;
             }
-            if ui.add(egui::Button::new("Fit").min_size(egui::vec2(0.0, touch))).clicked() {
+            if ui
+                .add(egui::Button::new("Fit").min_size(egui::vec2(0.0, touch)))
+                .clicked()
+            {
                 fit = true;
             }
-            for (f, label) in [(Filter::All, "All"), (Filter::Agents, "Agents"), (Filter::Skills, "Skills"), (Filter::Memory, "Memory")] {
+            for (f, label) in [
+                (Filter::All, "All"),
+                (Filter::Agents, "Agents"),
+                (Filter::Skills, "Skills"),
+                (Filter::Memory, "Memory"),
+            ] {
                 let sel = filt == f;
-                let b = egui::Button::new(RichText::new(label).color(if sel { Color32::WHITE } else { p.sub }))
-                    .fill(if sel { p.accent } else { p.card })
-                    .corner_radius(8)
-                    .min_size(egui::vec2(0.0, touch));
+                let b = egui::Button::new(RichText::new(label).color(if sel {
+                    Color32::WHITE
+                } else {
+                    p.sub
+                }))
+                .fill(if sel { p.accent } else { p.card })
+                .corner_radius(8)
+                .min_size(egui::vec2(0.0, touch));
                 if ui.add(b).clicked() && !sel {
                     filt = f;
                 }
@@ -2526,12 +3461,20 @@ impl HermesApp {
             self.center.map.pan = egui::Vec2::ZERO;
         }
         if let Some(e) = &err {
-            ui.label(RichText::new(format!("Failed: {e}")).color(p.bad).size(12.5));
+            ui.label(
+                RichText::new(format!("Failed: {e}"))
+                    .color(p.bad)
+                    .size(12.5),
+            );
         }
         if loading && self.center.graph.nodes.is_empty() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Scanning skills and memory…").color(p.sub).size(13.0));
+                ui.label(
+                    RichText::new("Scanning skills and memory…")
+                        .color(p.sub)
+                        .size(13.0),
+                );
             });
             return;
         }
@@ -2542,10 +3485,15 @@ impl HermesApp {
             return;
         }
         if self.center.map.pos.len() != self.center.graph.nodes.len() {
-            self.center.map.pos = ct_layout_graph(&self.center.graph.nodes, &self.center.graph.edges);
+            self.center.map.pos =
+                ct_layout_graph(&self.center.graph.nodes, &self.center.graph.edges);
             self.center.map.sel = None;
         }
-        let width = if wide { ui.available_width().min(980.0) } else { ui.available_width() };
+        let width = if wide {
+            ui.available_width().min(980.0)
+        } else {
+            ui.available_width()
+        };
         ui.allocate_ui_with_layout(egui::vec2(width, ui.available_height()), Layout::top_down(Align::Min), |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let g = &self.center.graph;
@@ -2604,17 +3552,31 @@ impl HermesApp {
         let mut new_src: Option<Src> = None;
         let mut refresh = false;
         ui.horizontal_wrapped(|ui| {
-            for (s, label) in [(Src::All, "All"), (Src::Claude, "Claude Code"), (Src::Codex, "Codex")] {
+            for (s, label) in [
+                (Src::All, "All"),
+                (Src::Claude, "Claude Code"),
+                (Src::Codex, "Codex"),
+            ] {
                 let sel = self.center.src == s;
-                let b = egui::Button::new(RichText::new(label).color(if sel { Color32::WHITE } else { p.sub }))
-                    .fill(if sel { p.accent } else { p.card })
-                    .corner_radius(8)
-                    .min_size(egui::vec2(0.0, touch));
+                let b = egui::Button::new(RichText::new(label).color(if sel {
+                    Color32::WHITE
+                } else {
+                    p.sub
+                }))
+                .fill(if sel { p.accent } else { p.card })
+                .corner_radius(8)
+                .min_size(egui::vec2(0.0, touch));
                 if ui.add(b).clicked() && !sel {
                     new_src = Some(s);
                 }
             }
-            if ui.add_enabled(client_ok && !busy, egui::Button::new("Refresh").min_size(egui::vec2(0.0, touch))).clicked() {
+            if ui
+                .add_enabled(
+                    client_ok && !busy,
+                    egui::Button::new("Refresh").min_size(egui::vec2(0.0, touch)),
+                )
+                .clicked()
+            {
                 refresh = true;
             }
         });
@@ -2644,9 +3606,17 @@ impl HermesApp {
             self.center_load_foreign(0, false);
         }
         ui.add_space(4.0);
-        ui.add(egui::TextEdit::singleline(&mut self.center.fquery).hint_text("Search title, folder, excerpt").desired_width(ui.available_width()));
+        ui.add(
+            egui::TextEdit::singleline(&mut self.center.fquery)
+                .hint_text("Search title, folder, excerpt")
+                .desired_width(ui.available_width()),
+        );
         if !client_ok {
-            ui.label(RichText::new("Not connected — session import needs the gateway.").color(p.bad).size(13.0));
+            ui.label(
+                RichText::new("Not connected — session import needs the gateway.")
+                    .color(p.bad)
+                    .size(13.0),
+            );
             return;
         }
         let q = self.center.fquery.trim().to_lowercase();
@@ -2654,10 +3624,20 @@ impl HermesApp {
             .center
             .foreign
             .iter()
-            .filter(|r| q.is_empty() || format!("{} {} {}", r.title, r.cwd, r.excerpt).to_lowercase().contains(&q))
+            .filter(|r| {
+                q.is_empty()
+                    || format!("{} {} {}", r.title, r.cwd, r.excerpt)
+                        .to_lowercase()
+                        .contains(&q)
+            })
             .cloned()
             .collect();
-        let current: Option<ForeignRow> = self.center.fsel.as_ref().and_then(|id| self.center.foreign.iter().find(|r| &r.id == id)).cloned();
+        let current: Option<ForeignRow> = self
+            .center
+            .fsel
+            .as_ref()
+            .and_then(|id| self.center.foreign.iter().find(|r| &r.id == id))
+            .cloned();
         let loading = self.center.foreign_rx.is_some();
         let loading_more = self.center.foreign_loading_more;
         let next = self.center.foreign_next;
@@ -2667,71 +3647,107 @@ impl HermesApp {
         let selected = self.center.fsel.clone();
         let mut list_act: Option<ListAct> = None;
         let mut prev_act: Option<PrevAct> = None;
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            if wide {
-                ui.horizontal_top(|ui| {
-                    let total = ui.available_width();
-                    let lw = (total * 0.40).clamp(240.0, 420.0);
-                    ui.allocate_ui_with_layout(egui::vec2(lw, 0.0), Layout::top_down(Align::Min), |ui| {
-                        list_act = ct_foreign_list(ui, &p, wide, &rows, loading, loading_more, err.as_deref(), next, unreadable, selected.as_deref(), &host);
-                    });
-                    ui.add_space(10.0);
-                    ui.allocate_ui_with_layout(egui::vec2((total - lw - 10.0).max(160.0), 0.0), Layout::top_down(Align::Min), |ui| {
-                        match &current {
-                            None => {
-                                ui.label(RichText::new("Choose a chat on the left to preview it.").color(p.sub).size(13.0));
-                            }
-                            Some(row) => {
-                                prev_act = ct_preview_ui(
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                if wide {
+                    ui.horizontal_top(|ui| {
+                        let total = ui.available_width();
+                        let lw = (total * 0.40).clamp(240.0, 420.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(lw, 0.0),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                list_act = ct_foreign_list(
                                     ui,
                                     &p,
                                     wide,
-                                    row,
-                                    self.center.preview.as_ref(),
-                                    self.center.preview_err.as_deref(),
-                                    self.center.preview_rx.is_some(),
-                                    self.center.importing,
-                                    self.center.import_err.as_deref(),
-                                    self.center.imported_msg.as_deref(),
-                                    touch,
+                                    &rows,
+                                    loading,
+                                    loading_more,
+                                    err.as_deref(),
+                                    next,
+                                    unreadable,
+                                    selected.as_deref(),
+                                    &host,
                                 );
-                            }
-                        }
-                    });
-                });
-            } else {
-                let show_preview = matches!(&current, Some(_))
-                    && (self.center.preview.is_some()
-                        || self.center.preview_rx.is_some()
-                        || self.center.preview_err.is_some()
-                        || self.center.importing
-                        || self.center.import_err.is_some()
-                        || self.center.imported_msg.is_some());
-                match (&current, show_preview) {
-                    (Some(row), true) => {
-                        prev_act = ct_preview_ui(
-                            ui,
-                            &p,
-                            wide,
-                            row,
-                            self.center.preview.as_ref(),
-                            self.center.preview_err.as_deref(),
-                            self.center.preview_rx.is_some(),
-                            self.center.importing,
-                            self.center.import_err.as_deref(),
-                            self.center.imported_msg.as_deref(),
-                            touch,
+                            },
                         );
-                    }
-                    _ => {
-                        list_act = ct_foreign_list(ui, &p, wide, &rows, loading, loading_more, err.as_deref(), next, unreadable, selected.as_deref(), &host);
+                        ui.add_space(10.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2((total - lw - 10.0).max(160.0), 0.0),
+                            Layout::top_down(Align::Min),
+                            |ui| match &current {
+                                None => {
+                                    ui.label(
+                                        RichText::new("Choose a chat on the left to preview it.")
+                                            .color(p.sub)
+                                            .size(13.0),
+                                    );
+                                }
+                                Some(row) => {
+                                    prev_act = ct_preview_ui(
+                                        ui,
+                                        &p,
+                                        wide,
+                                        row,
+                                        self.center.preview.as_ref(),
+                                        self.center.preview_err.as_deref(),
+                                        self.center.preview_rx.is_some(),
+                                        self.center.importing,
+                                        self.center.import_err.as_deref(),
+                                        self.center.imported_msg.as_deref(),
+                                        touch,
+                                    );
+                                }
+                            },
+                        );
+                    });
+                } else {
+                    let show_preview = current.is_some()
+                        && (self.center.preview.is_some()
+                            || self.center.preview_rx.is_some()
+                            || self.center.preview_err.is_some()
+                            || self.center.importing
+                            || self.center.import_err.is_some()
+                            || self.center.imported_msg.is_some());
+                    match (&current, show_preview) {
+                        (Some(row), true) => {
+                            prev_act = ct_preview_ui(
+                                ui,
+                                &p,
+                                wide,
+                                row,
+                                self.center.preview.as_ref(),
+                                self.center.preview_err.as_deref(),
+                                self.center.preview_rx.is_some(),
+                                self.center.importing,
+                                self.center.import_err.as_deref(),
+                                self.center.imported_msg.as_deref(),
+                                touch,
+                            );
+                        }
+                        _ => {
+                            list_act = ct_foreign_list(
+                                ui,
+                                &p,
+                                wide,
+                                &rows,
+                                loading,
+                                loading_more,
+                                err.as_deref(),
+                                next,
+                                unreadable,
+                                selected.as_deref(),
+                                &host,
+                            );
+                        }
                     }
                 }
-            }
-            ui.add_space(16.0);
-            self.ct_migrate_ui(ui, &p, wide, touch);
-            ui.add_space(40.0);
-        });
+                ui.add_space(16.0);
+                self.ct_migrate_ui(ui, &p, wide, touch);
+                ui.add_space(40.0);
+            });
         if let Some(a) = list_act {
             match a {
                 ListAct::Pick(id) => {
@@ -2745,7 +3761,10 @@ impl HermesApp {
                     }
                 }
                 ListAct::More => {
-                    let off = self.center.foreign_next.unwrap_or(self.center.foreign.len() as u64);
+                    let off = self
+                        .center
+                        .foreign_next
+                        .unwrap_or(self.center.foreign.len() as u64);
                     self.center_load_foreign(off, true);
                 }
             }
@@ -2793,51 +3812,101 @@ impl HermesApp {
         let mut run: Option<String> = None;
         let mut toggle: Option<String> = None;
         let mut clear = false;
-        ct_card(ui, p, wide, "Move settings from another agent (hermes migrate)", |ui| {
-            ui.add(egui::Label::new(RichText::new("Previews what `hermes migrate <agent> --dry-run` would import (settings, skills, memory, MCP servers). Read-only check; the real import is interactive and asks in a terminal before changing anything.").color(p.sub).size(12.5)).wrap());
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                for (a, label) in AGENTS {
-                    let on = self.center.mig_confirm == a;
-                    let b = egui::Button::new(RichText::new(label).color(if on { Color32::WHITE } else { p.sub }))
+        ct_card(
+            ui,
+            p,
+            wide,
+            "Move settings from another agent (hermes migrate)",
+            |ui| {
+                ui.add(egui::Label::new(RichText::new("Previews what `hermes migrate <agent> --dry-run` would import (settings, skills, memory, MCP servers). Read-only check; the real import is interactive and asks in a terminal before changing anything.").color(p.sub).size(12.5)).wrap());
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    for (a, label) in AGENTS {
+                        let on = self.center.mig_confirm == a;
+                        let b = egui::Button::new(RichText::new(label).color(if on {
+                            Color32::WHITE
+                        } else {
+                            p.sub
+                        }))
                         .fill(if on { p.accent } else { p.bg })
                         .corner_radius(8)
                         .min_size(egui::vec2(0.0, touch));
-                    if ui.add_enabled(!pre, b).clicked() {
-                        toggle = Some(if on { String::new() } else { a.to_string() });
+                        if ui.add_enabled(!pre, b).clicked() {
+                            toggle = Some(if on { String::new() } else { a.to_string() });
+                        }
                     }
+                });
+                if !self.center.mig_confirm.is_empty() {
+                    let a = self.center.mig_confirm.clone();
+                    let label = AGENTS
+                        .iter()
+                        .find(|(k, _)| *k == a)
+                        .map(|(_, l)| *l)
+                        .unwrap_or(a.as_str());
+                    ui.add(egui::Label::new(RichText::new(format!("Run `hermes migrate {a} --dry-run`? It may install the agent-importers plugin first; in dry-run mode it does not change your config.")).color(p.warn).size(12.5)).wrap());
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add_enabled(
+                                !pre && connected,
+                                egui::Button::new(format!("Run dry run ({label})"))
+                                    .min_size(egui::vec2(0.0, touch)),
+                            )
+                            .clicked()
+                        {
+                            run = Some(a.clone());
+                        }
+                        if ui
+                            .add(egui::Button::new("Cancel").min_size(egui::vec2(0.0, touch)))
+                            .clicked()
+                        {
+                            clear = true;
+                        }
+                    });
                 }
-            });
-            if !self.center.mig_confirm.is_empty() {
-                let a = self.center.mig_confirm.clone();
-                let label = AGENTS.iter().find(|(k, _)| *k == a).map(|(_, l)| *l).unwrap_or(a.as_str());
-                ui.add(egui::Label::new(RichText::new(format!("Run `hermes migrate {a} --dry-run`? It may install the agent-importers plugin first; in dry-run mode it does not change your config.")).color(p.warn).size(12.5)).wrap());
-                ui.horizontal_wrapped(|ui| {
-                    if ui.add_enabled(!pre && connected, egui::Button::new(format!("Run dry run ({label})")).min_size(egui::vec2(0.0, touch))).clicked() {
-                        run = Some(a.clone());
-                    }
-                    if ui.add(egui::Button::new("Cancel").min_size(egui::vec2(0.0, touch))).clicked() {
-                        clear = true;
-                    }
-                });
-            }
-            if pre {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(RichText::new(format!("Running hermes migrate {last_agent} --dry-run…")).color(p.sub).size(12.5));
-                });
-            }
-            if let Some(e) = &err {
-                ui.label(RichText::new(format!("Failed: {e}")).color(p.bad).size(12.5));
-            }
-            if !out.is_empty() {
-                ui.label(RichText::new(format!("$ hermes migrate {last_agent} --dry-run")).font(FontId::new(12.0, FontFamily::Monospace)).color(p.sub));
-                egui::Frame::new().fill(p.bg).corner_radius(8).inner_margin(8).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.add(egui::Label::new(RichText::new(ct_trunc(&out, 8000)).monospace().size(if wide { 12.0 } else { 10.5 })).wrap().selectable(true));
-                });
-            }
-        });
+                if pre {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(
+                            RichText::new(format!(
+                                "Running hermes migrate {last_agent} --dry-run…"
+                            ))
+                            .color(p.sub)
+                            .size(12.5),
+                        );
+                    });
+                }
+                if let Some(e) = &err {
+                    ui.label(
+                        RichText::new(format!("Failed: {e}"))
+                            .color(p.bad)
+                            .size(12.5),
+                    );
+                }
+                if !out.is_empty() {
+                    ui.label(
+                        RichText::new(format!("$ hermes migrate {last_agent} --dry-run"))
+                            .font(FontId::new(12.0, FontFamily::Monospace))
+                            .color(p.sub),
+                    );
+                    egui::Frame::new()
+                        .fill(p.bg)
+                        .corner_radius(8)
+                        .inner_margin(8)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(ct_trunc(&out, 8000))
+                                        .monospace()
+                                        .size(if wide { 12.0 } else { 10.5 }),
+                                )
+                                .wrap()
+                                .selectable(true),
+                            );
+                        });
+                }
+            },
+        );
         if let Some(t) = toggle {
             self.center.mig_confirm = t;
         }
@@ -2850,7 +3919,10 @@ impl HermesApp {
             self.center.mig_out.clear();
             self.center.mig_err = None;
             if let Some(c) = &self.client {
-                let rx = c.call("cli.exec", json!({"argv": ["migrate", a, "--dry-run"], "timeout": 120}));
+                let rx = c.call(
+                    "cli.exec",
+                    json!({"argv": ["migrate", a, "--dry-run"], "timeout": 120}),
+                );
                 self.center.mig_rx = Some(rx);
             } else {
                 self.status = "Failed: not connected".into();
@@ -2889,9 +3961,15 @@ mod tests {
         assert_eq!(ct_when(0.0), "");
         assert_eq!(ct_days_from_civil(1970, 1, 1), 0);
         assert_eq!(ct_epoch_from_iso("1970-01-01T00:00:00Z"), Some(0.0));
-        assert_eq!(ct_epoch_from_iso("2026-12-18T13:30:48Z"), Some(1797600648.0));
+        assert_eq!(
+            ct_epoch_from_iso("2026-12-18T13:30:48Z"),
+            Some(1797600648.0)
+        );
         // -06:00 local == 19:30:48Z
-        assert_eq!(ct_epoch_from_iso("2026-12-18T13:30:48-06:00"), Some(1797600648.0 + 6.0 * 3600.0));
+        assert_eq!(
+            ct_epoch_from_iso("2026-12-18T13:30:48-06:00"),
+            Some(1797600648.0 + 6.0 * 3600.0)
+        );
         assert_eq!(ct_epoch_from_iso("nonsense"), None);
         let now = 1797613883.0;
         assert_eq!(ct_rel(now - 10.0, now), "just now");
@@ -2918,7 +3996,8 @@ mod tests {
         assert_eq!(st.active_agents, 1);
         assert_eq!(st.state, "running");
         assert_eq!(st.stale, None);
-        let stopped = ct_parse_status(&json!({"gateway_running": false, "gateway_exit_reason": "signal 15"}));
+        let stopped =
+            ct_parse_status(&json!({"gateway_running": false, "gateway_exit_reason": "signal 15"}));
         assert!(!stopped.running);
         assert_eq!(stopped.exit_reason, "signal 15");
         assert_eq!(stopped.active_sessions, 0);
@@ -3041,19 +4120,25 @@ mod tests {
         assert!(!p.truncated);
         assert!(p.already.is_empty());
         assert_eq!(p.cwd, "/home/hunter/Desktop/x");
-        let already = ct_parse_preview(&json!({"already_imported": "sess-1", "messages": [], "total": 0}));
+        let already =
+            ct_parse_preview(&json!({"already_imported": "sess-1", "messages": [], "total": 0}));
         assert_eq!(already.already, "sess-1");
     }
 
     #[test]
     fn estop_banner_and_action_text() {
-        assert_eq!(ct_estop_from_status("Model: x\nGateway: ✓ running").0, Estop::Running);
+        assert_eq!(
+            ct_estop_from_status("Model: x\nGateway: ✓ running").0,
+            Estop::Running
+        );
         let out = "x\n⏸️  PAUSED (global emergency stop — reason: nap; `hermes resume` to lift)\ny";
         let (e, line) = ct_estop_from_status(out);
         assert_eq!(e, Estop::Paused);
         assert!(line.starts_with("PAUSED") && line.contains("nap"));
 
-        let a = ct_action_text(&json!({"name": "curator-run", "running": false, "exit_code": 0, "lines": ["a", "b", "c"]}));
+        let a = ct_action_text(
+            &json!({"name": "curator-run", "running": false, "exit_code": 0, "lines": ["a", "b", "c"]}),
+        );
         assert!(a.starts_with("curator-run · done"));
         assert!(a.contains("b\nc"));
         let b = ct_action_text(&json!({"name": "curator-run", "running": true, "lines": []}));
@@ -3064,7 +4149,9 @@ mod tests {
 
     #[test]
     fn curator_sample() {
-        let c = ct_parse_curator(&json!({"enabled": true, "paused": true, "interval_hours": 24, "last_run_at": "2026-12-18T13:30:48Z", "min_idle_hours": 1, "stale_after_days": 30, "archive_after_days": 90}));
+        let c = ct_parse_curator(
+            &json!({"enabled": true, "paused": true, "interval_hours": 24, "last_run_at": "2026-12-18T13:30:48Z", "min_idle_hours": 1, "stale_after_days": 30, "archive_after_days": 90}),
+        );
         assert!(c.enabled && c.paused);
         assert_eq!(c.interval_hours, Some(24.0));
         assert_eq!(c.last_run_at, Some(1797600648.0));
@@ -3091,15 +4178,34 @@ mod tests {
     #[test]
     fn graph_sample_and_detail() {
         let agents = vec![
-            AgentRow { name: "default".into(), display: "default".into(), model: "deepseek/v4".into(), provider: "openrouter".into(), skill_count: 7, is_default: true, description: "Main agent".into() },
-            AgentRow { name: "eni".into(), display: "Eni".into(), model: String::new(), provider: String::new(), skill_count: 0, is_default: false, description: String::new() },
+            AgentRow {
+                name: "default".into(),
+                display: "default".into(),
+                model: "deepseek/v4".into(),
+                provider: "openrouter".into(),
+                skill_count: 7,
+                is_default: true,
+                description: "Main agent".into(),
+            },
+            AgentRow {
+                name: "eni".into(),
+                display: "Eni".into(),
+                model: String::new(),
+                provider: String::new(),
+                skill_count: 0,
+                is_default: false,
+                description: String::new(),
+            },
         ];
         let g = ct_parse_graph(&sample_graph(), &agents);
         assert_eq!(g.nodes.len(), 4);
         assert_eq!(g.nodes[0].kind, Kind::Skill);
         assert_eq!(g.nodes[0].label, "rust");
         assert_eq!(g.nodes[1].kind, Kind::Memory);
-        assert_eq!(g.nodes[1].body, "Use cargo check --lib before claiming done.");
+        assert_eq!(
+            g.nodes[1].body,
+            "Use cargo check --lib before claiming done."
+        );
         assert_eq!(g.nodes[2].kind, Kind::Agent);
         assert_eq!(g.nodes[2].label, "default");
         assert_eq!(g.nodes[2].sub, "deepseek/v4 · openrouter");
@@ -3134,15 +4240,27 @@ mod tests {
         for i in 0..(CT_MAX_NODES + 10) {
             nodes.push(json!({"id": format!("s{i:03}"), "label": format!("s{i}"), "kind": "skill", "useCount": i, "category": "c"}));
         }
-        let g = ct_parse_graph(&json!({"nodes": nodes, "edges": [{"source": "s000", "target": "s129"}]}), &[]);
+        let g = ct_parse_graph(
+            &json!({"nodes": nodes, "edges": [{"source": "s000", "target": "s129"}]}),
+            &[],
+        );
         assert_eq!(g.nodes.len(), CT_MAX_NODES);
         assert_eq!(g.omitted, 10);
-        assert!(g.nodes.iter().any(|n| n.id == format!("s{:03}", CT_MAX_NODES + 9)));
+        assert!(g
+            .nodes
+            .iter()
+            .any(|n| n.id == format!("s{:03}", CT_MAX_NODES + 9)));
 
         // layout: finite, bounded, deterministic, edge endpoints valid
         let nodes: Vec<GNode> = ["a", "b", "c", "d"]
             .iter()
-            .map(|id| GNode { id: (*id).into(), label: (*id).into(), kind: if *id == "a" { Kind::Agent } else { Kind::Skill }, category: "c".into(), ..Default::default() })
+            .map(|id| GNode {
+                id: (*id).into(),
+                label: (*id).into(),
+                kind: if *id == "a" { Kind::Agent } else { Kind::Skill },
+                category: "c".into(),
+                ..Default::default()
+            })
             .collect();
         let edges = vec![(1, 2), (2, 3)];
         let p1 = ct_layout_graph(&nodes, &edges);
@@ -3150,7 +4268,10 @@ mod tests {
         assert_eq!(p1.len(), 4);
         for (i, (x, y)) in p1.iter().enumerate() {
             assert!(x.is_finite() && y.is_finite(), "node {i} not finite");
-            assert!((x * x + y * y).sqrt() <= 1.13, "node {i} outside map radius");
+            assert!(
+                (x * x + y * y).sqrt() <= 1.13,
+                "node {i} outside map radius"
+            );
         }
         assert_eq!(p1, p2);
         assert!(ct_layout_graph(&[], &[]).is_empty());

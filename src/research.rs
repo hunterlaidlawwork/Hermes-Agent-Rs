@@ -63,6 +63,9 @@ enum Tab {
     Sources,
 }
 
+/// A past run opened from disk: (date, digest text, note files).
+type SavedRun = (String, String, Vec<(String, PathBuf)>);
+
 pub(crate) struct State {
     topic: String,
     per_source: usize,
@@ -78,7 +81,7 @@ pub(crate) struct State {
     /// Dates that have a saved `library/<date>/digest.md`, newest first.
     runs: Vec<String>,
     /// A past run opened from disk: (date, digest text, note files).
-    saved: Option<(String, String, Vec<(String, PathBuf)>)>,
+    saved: Option<SavedRun>,
     /// A note opened from a saved run: (file name, markdown).
     note: Option<(String, String)>,
 }
@@ -118,13 +121,17 @@ fn data_dir() -> PathBuf {
     }
     #[cfg(not(target_os = "android"))]
     {
-        let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
+        let home = std::env::var("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("."));
         home.join(".local/share/researcher-loop")
     }
 }
 
 fn hermes_home() -> PathBuf {
-    let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
+    let home = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
     home.join(".hermes")
 }
 
@@ -144,7 +151,12 @@ fn queries_for(topic: &str, plan: Option<&Plan>) -> Vec<String> {
 }
 
 /// The loop from `runner::run`, with progress events. Writes nothing when cancelled.
-fn run_job(job: &Job, tx: &mpsc::Sender<Ev>, cancel: &AtomicBool, ctx: &egui::Context) -> Result<Finished, String> {
+fn run_job(
+    job: &Job,
+    tx: &mpsc::Sender<Ev>,
+    cancel: &AtomicBool,
+    ctx: &egui::Context,
+) -> Result<Finished, String> {
     let send = |e: Ev| {
         let _ = tx.send(e);
         ctx.request_repaint();
@@ -168,8 +180,14 @@ fn run_job(job: &Job, tx: &mpsc::Sender<Ev>, cancel: &AtomicBool, ctx: &egui::Co
     }
     let topics = queries_for(&job.topic, plan.as_ref());
 
-    let mut stats: Vec<SourceStat> =
-        rcfg::SOURCES.iter().map(|s| SourceStat { source: (*s).to_string(), ok: true, ..Default::default() }).collect();
+    let mut stats: Vec<SourceStat> = rcfg::SOURCES
+        .iter()
+        .map(|s| SourceStat {
+            source: (*s).to_string(),
+            ok: true,
+            ..Default::default()
+        })
+        .collect();
     let mut dedupe = Dedupe::new();
     let mut picked: Vec<(Item, String)> = Vec::new();
     let mut topic_digests: Vec<TopicDigest> = Vec::new();
@@ -214,7 +232,10 @@ fn run_job(job: &Job, tx: &mpsc::Sender<Ev>, cancel: &AtomicBool, ctx: &egui::Co
             }
             send(Ev::Stats(stats.clone()));
         }
-        topic_digests.push(TopicDigest { topic: topic.clone(), items: t_items });
+        topic_digests.push(TopicDigest {
+            topic: topic.clone(),
+            items: t_items,
+        });
     }
 
     if picked.is_empty() {
@@ -222,12 +243,24 @@ fn run_job(job: &Job, tx: &mpsc::Sender<Ev>, cancel: &AtomicBool, ctx: &egui::Co
     }
     send(Ev::Stage("Writing digest, notes and dataset".into()));
     let library_dir = job.data_dir.join("library");
-    let dataset_path = job.data_dir.join("datasets").join(format!("researcher-{}.jsonl", job.date));
-    let paths = digest::write_library(&library_dir, &job.date, &topic_digests, &stats, &skipped_paid, client.is_offline())
-        .map_err(|e| format!("writing library: {e}"))?;
+    let dataset_path = job
+        .data_dir
+        .join("datasets")
+        .join(format!("researcher-{}.jsonl", job.date));
+    let paths = digest::write_library(
+        &library_dir,
+        &job.date,
+        &topic_digests,
+        &stats,
+        &skipped_paid,
+        client.is_offline(),
+    )
+    .map_err(|e| format!("writing library: {e}"))?;
     let refs: Vec<(&Item, &str)> = picked.iter().map(|(i, t)| (i, t.as_str())).collect();
-    let app = dataset::append_rows(&dataset_path, &refs, &job.date).map_err(|e| format!("writing dataset: {e}"))?;
-    let digest_text = std::fs::read_to_string(&paths.digest_path).map_err(|e| format!("reading digest: {e}"))?;
+    let app = dataset::append_rows(&dataset_path, &refs, &job.date)
+        .map_err(|e| format!("writing dataset: {e}"))?;
+    let digest_text =
+        std::fs::read_to_string(&paths.digest_path).map_err(|e| format!("reading digest: {e}"))?;
     Ok(Finished {
         date: job.date.clone(),
         digest_path: paths.digest_path,
@@ -264,7 +297,8 @@ fn load_saved(dir: &Path, date: &str) -> Result<(String, Vec<(String, PathBuf)>)
         return Err("bad run name".into());
     }
     let day = dir.join("library").join(date);
-    let text = std::fs::read_to_string(day.join("digest.md")).map_err(|e| format!("{}: {e}", day.join("digest.md").display()))?;
+    let text = std::fs::read_to_string(day.join("digest.md"))
+        .map_err(|e| format!("{}: {e}", day.join("digest.md").display()))?;
     let mut notes: Vec<(String, PathBuf)> = std::fs::read_dir(day.join("items"))
         .map(|rd| {
             rd.flatten()
@@ -500,7 +534,12 @@ impl HermesApp {
         ui.horizontal_wrapped(|ui| {
             let mut tab = self.research.tab;
             ui.selectable_value(&mut tab, Tab::Digest, "Digest");
-            let n = self.research.result.as_ref().map(|r| r.items.len()).unwrap_or(0);
+            let n = self
+                .research
+                .result
+                .as_ref()
+                .map(|r| r.items.len())
+                .unwrap_or(0);
             ui.selectable_value(&mut tab, Tab::Items, format!("Items ({n})"));
             ui.selectable_value(&mut tab, Tab::Sources, "Sources");
             self.research.tab = tab;
@@ -525,16 +564,23 @@ impl HermesApp {
                     });
                     ui.add(
                         egui::Label::new(
-                            RichText::new(format!("{} · dataset {}", f.digest_path.display(), f.dataset_path.display()))
-                                .size(12.0)
-                                .color(MUTED),
+                            RichText::new(format!(
+                                "{} · dataset {}",
+                                f.digest_path.display(),
+                                f.dataset_path.display()
+                            ))
+                            .size(12.0)
+                            .color(MUTED),
                         )
                         .wrap(),
                     );
                     markdown::render(ui, &f.digest_text);
                 }
                 None => {
-                    ui.label(RichText::new("The digest appears when every source has answered.").color(MUTED));
+                    ui.label(
+                        RichText::new("The digest appears when every source has answered.")
+                            .color(MUTED),
+                    );
                 }
             },
             Tab::Items => match &self.research.result {
@@ -562,13 +608,23 @@ impl HermesApp {
                             .color(MUTED),
                         );
                     }
-                    ui.label(RichText::new(format!("{} items fetched in total", f.fetched)).size(13.0).color(MUTED));
+                    ui.label(
+                        RichText::new(format!("{} items fetched in total", f.fetched))
+                            .size(13.0)
+                            .color(MUTED),
+                    );
                 }
             }
         }
     }
 
-    fn research_saved_ui(&mut self, ui: &mut egui::Ui, date: &str, text: &str, notes: &[(String, PathBuf)]) {
+    fn research_saved_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        date: &str,
+        text: &str,
+        notes: &[(String, PathBuf)],
+    ) {
         ui.add_space(8.0);
         ui.label(RichText::new(format!("Saved run {date}")).strong());
         if let Some((name, body)) = self.research.note.clone() {
@@ -581,22 +637,34 @@ impl HermesApp {
         }
         markdown::render(ui, text);
         ui.add_space(8.0);
-        egui::CollapsingHeader::new(format!("Notes ({})", notes.len())).id_salt("research_notes").show(ui, |ui| {
-            for (name, path) in notes {
-                if ui.add(egui::Button::new(name.as_str()).min_size(egui::vec2(0.0, 36.0))).clicked() {
-                    match std::fs::read_to_string(path) {
-                        Ok(b) => self.research.note = Some((name.clone(), b)),
-                        Err(e) => self.research.error = format!("{}: {e}", path.display()),
+        egui::CollapsingHeader::new(format!("Notes ({})", notes.len()))
+            .id_salt("research_notes")
+            .show(ui, |ui| {
+                for (name, path) in notes {
+                    if ui
+                        .add(egui::Button::new(name.as_str()).min_size(egui::vec2(0.0, 36.0)))
+                        .clicked()
+                    {
+                        match std::fs::read_to_string(path) {
+                            Ok(b) => self.research.note = Some((name.clone(), b)),
+                            Err(e) => self.research.error = format!("{}: {e}", path.display()),
+                        }
                     }
                 }
-            }
-        });
+            });
     }
 }
 
 fn sources_ui(ui: &mut egui::Ui, stats: &[SourceStat], running: bool) {
     if stats.is_empty() {
-        ui.label(RichText::new(if running { "Waiting for the first source..." } else { "No source data." }).color(MUTED));
+        ui.label(
+            RichText::new(if running {
+                "Waiting for the first source..."
+            } else {
+                "No source data."
+            })
+            .color(MUTED),
+        );
         return;
     }
     for s in stats {
@@ -610,7 +678,9 @@ fn sources_ui(ui: &mut egui::Ui, stats: &[SourceStat], running: bool) {
             };
             ui.label(RichText::new(&s.source).strong());
             ui.label(RichText::new(mark).color(col));
-            ui.label(RichText::new(format!("{} fetched, {} new", s.fetched, s.unique)).color(MUTED));
+            ui.label(
+                RichText::new(format!("{} fetched, {} new", s.fetched, s.unique)).color(MUTED),
+            );
         });
         for e in &s.errors {
             ui.add(egui::Label::new(RichText::new(e).size(12.5).color(Color32::LIGHT_RED)).wrap());
@@ -619,33 +689,53 @@ fn sources_ui(ui: &mut egui::Ui, stats: &[SourceStat], running: bool) {
 }
 
 fn item_card(ui: &mut egui::Ui, idx: usize, it: &Item, topic: &str, wide: bool) {
-    egui::Frame::new().fill(if wide { D_CARD } else { CARD }).corner_radius(12).inner_margin(10).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(&it.title).strong()).wrap());
-        let mut meta = vec![it.source.clone()];
-        if let Some(p) = &it.published {
-            meta.push(p.clone());
-        }
-        if let Some(e) = &it.extra {
-            meta.push(e.clone());
-        }
-        ui.add(egui::Label::new(RichText::new(meta.join(" · ")).size(12.5).color(MUTED)).wrap());
-        if !it.summary.trim().is_empty() {
-            egui::CollapsingHeader::new("Summary").id_salt(("research_item", idx)).show(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(it.summary.trim()).size(14.0)).wrap());
-                ui.label(RichText::new(format!("Topic: {topic}")).size(12.0).color(MUTED));
+    egui::Frame::new()
+        .fill(if wide { D_CARD } else { CARD })
+        .corner_radius(12)
+        .inner_margin(10)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(egui::Label::new(RichText::new(&it.title).strong()).wrap());
+            let mut meta = vec![it.source.clone()];
+            if let Some(p) = &it.published {
+                meta.push(p.clone());
+            }
+            if let Some(e) = &it.extra {
+                meta.push(e.clone());
+            }
+            ui.add(
+                egui::Label::new(RichText::new(meta.join(" · ")).size(12.5).color(MUTED)).wrap(),
+            );
+            if !it.summary.trim().is_empty() {
+                egui::CollapsingHeader::new("Summary")
+                    .id_salt(("research_item", idx))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(it.summary.trim()).size(14.0)).wrap(),
+                        );
+                        ui.label(
+                            RichText::new(format!("Topic: {topic}"))
+                                .size(12.0)
+                                .color(MUTED),
+                        );
+                    });
+            }
+            ui.horizontal(|ui| {
+                let h = if wide { 28.0 } else { 40.0 };
+                if ui
+                    .add(egui::Button::new("Open").min_size(egui::vec2(70.0, h)))
+                    .clicked()
+                {
+                    open_link(ui, &it.url);
+                }
+                if ui
+                    .add(egui::Button::new("Copy citation").min_size(egui::vec2(110.0, h)))
+                    .clicked()
+                {
+                    ui.ctx().copy_text(citation(it));
+                }
             });
-        }
-        ui.horizontal(|ui| {
-            let h = if wide { 28.0 } else { 40.0 };
-            if ui.add(egui::Button::new("Open").min_size(egui::vec2(70.0, h))).clicked() {
-                open_link(ui, &it.url);
-            }
-            if ui.add(egui::Button::new("Copy citation").min_size(egui::vec2(110.0, h))).clicked() {
-                ui.ctx().copy_text(citation(it));
-            }
         });
-    });
     ui.add_space(6.0);
 }
 
@@ -693,7 +783,10 @@ mod tests {
             dedupe_key: String::new(),
             id: String::new(),
         };
-        assert_eq!(citation(&it), "T. arxiv. https://a/b. https://doi.org/10.1/x");
+        assert_eq!(
+            citation(&it),
+            "T. arxiv. https://a/b. https://doi.org/10.1/x"
+        );
     }
 
     /// End to end against the crate's own recorded fixtures: no network, writes to a temp dir.
@@ -727,7 +820,11 @@ mod tests {
         assert_eq!(notes.len(), f.notes_written);
         // Stop flag: nothing written for a new date.
         let stop = AtomicBool::new(true);
-        let job2 = Job { date: "2026-01-03".into(), data_dir: dir.clone(), ..job };
+        let job2 = Job {
+            date: "2026-01-03".into(),
+            data_dir: dir.clone(),
+            ..job
+        };
         assert!(run_job(&job2, &tx, &stop, &ctx).is_err());
         assert!(!dir.join("library/2026-01-03").exists());
         let _ = std::fs::remove_dir_all(&dir);

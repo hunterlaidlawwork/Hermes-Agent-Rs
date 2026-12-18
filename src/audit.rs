@@ -795,7 +795,10 @@ impl HermesApp {
                             let secs = self.audit.started.map(|t| t.elapsed().as_secs()).unwrap_or(0);
                             let msg = if phone && self.audit.step == Step::Reading {
                                 let done = self.audit.pc_line.saturating_sub(1).min(self.audit.pc_total);
-                                let pct = if self.audit.pc_total > 0 { done * 100 / self.audit.pc_total } else { 0 };
+                                let pct = done
+                                    .saturating_mul(100)
+                                    .checked_div(self.audit.pc_total)
+                                    .unwrap_or(0);
                                 format!("Reading the {} B report from the PC ({done}/{} lines, {pct}%)…", self.audit.pc_size, self.audit.pc_total)
                             } else if phone {
                                 format!("Scanning {} on the PC… {secs}s", self.audit.path.trim())
@@ -952,11 +955,10 @@ impl HermesApp {
                         }
                         ui.add_space(4.0);
                         ui.horizontal_wrapped(|ui| {
-                            if !row.detail.is_empty() {
-                                if action_btn(ui, if is_open { "Hide details" } else { "Details" }, phone, false, accent, card_bg) {
+                            if !row.detail.is_empty()
+                                && action_btn(ui, if is_open { "Hide details" } else { "Details" }, phone, false, accent, card_bg) {
                                     toggle = Some(row.key.clone());
                                 }
-                            }
                             if action_btn(ui, "Copy", phone, false, accent, card_bg) {
                                 copy = Some(finding_copy(row));
                             }

@@ -62,7 +62,13 @@ struct Look {
 
 impl Default for Look {
     fn default() -> Self {
-        Self { preset: d_preset(), mode: d_mode(), accent: String::new(), font_scale: d_scale(), density: d_density() }
+        Self {
+            preset: d_preset(),
+            mode: d_mode(),
+            accent: String::new(),
+            font_scale: d_scale(),
+            density: d_density(),
+        }
     }
 }
 
@@ -99,16 +105,34 @@ struct Palette {
     user_bubble: Color32,
 }
 
-const fn p(bg: u32, fg: u32, card: u32, muted: u32, muted_fg: u32, primary: u32, border: u32, user_bubble: u32) -> Palette {
+#[allow(clippy::too_many_arguments)]
+const fn p(
+    bg: u32,
+    fg: u32,
+    card: u32,
+    muted: u32,
+    muted_fg: u32,
+    primary: u32,
+    border: u32,
+    user_bubble: u32,
+) -> Palette {
     Palette {
         bg: Color32::from_rgb((bg >> 16) as u8, (bg >> 8) as u8, bg as u8),
         fg: Color32::from_rgb((fg >> 16) as u8, (fg >> 8) as u8, fg as u8),
         card: Color32::from_rgb((card >> 16) as u8, (card >> 8) as u8, card as u8),
         muted: Color32::from_rgb((muted >> 16) as u8, (muted >> 8) as u8, muted as u8),
-        muted_fg: Color32::from_rgb((muted_fg >> 16) as u8, (muted_fg >> 8) as u8, muted_fg as u8),
+        muted_fg: Color32::from_rgb(
+            (muted_fg >> 16) as u8,
+            (muted_fg >> 8) as u8,
+            muted_fg as u8,
+        ),
         primary: Color32::from_rgb((primary >> 16) as u8, (primary >> 8) as u8, primary as u8),
         border: Color32::from_rgb((border >> 16) as u8, (border >> 8) as u8, border as u8),
-        user_bubble: Color32::from_rgb((user_bubble >> 16) as u8, (user_bubble >> 8) as u8, user_bubble as u8),
+        user_bubble: Color32::from_rgb(
+            (user_bubble >> 16) as u8,
+            (user_bubble >> 8) as u8,
+            user_bubble as u8,
+        ),
     }
 }
 
@@ -126,78 +150,122 @@ const PRESETS: &[Preset] = &[
         id: "nous",
         label: "Nous",
         dual: true,
-        light: p(0xffffff, 0x1f2328, 0xf6f8fa, 0xf6f6f6, 0x656d76, 0x0053fd, 0xd0d7de, 0xdae7fd),
-        dark: p(0x0d1117, 0xe6edf3, 0x010409, 0x1a1e24, 0x7d8590, 0x4a84fe, 0x30363d, 0x07162c),
+        light: p(
+            0xffffff, 0x1f2328, 0xf6f8fa, 0xf6f6f6, 0x656d76, 0x0053fd, 0xd0d7de, 0xdae7fd,
+        ),
+        dark: p(
+            0x0d1117, 0xe6edf3, 0x010409, 0x1a1e24, 0x7d8590, 0x4a84fe, 0x30363d, 0x07162c,
+        ),
     },
     Preset {
         id: "github",
         label: "GitHub",
         dual: true,
-        light: p(0xffffff, 0x1f2328, 0xf6f8fa, 0xf6f6f6, 0x656d76, 0x196d31, 0xd0d7de, 0xdbe7e2),
-        dark: p(0x0d1117, 0xe6edf3, 0x010409, 0x1a1e24, 0x7d8590, 0x4f9e5e, 0x30363d, 0x0f2018),
+        light: p(
+            0xffffff, 0x1f2328, 0xf6f8fa, 0xf6f6f6, 0x656d76, 0x196d31, 0xd0d7de, 0xdbe7e2,
+        ),
+        dark: p(
+            0x0d1117, 0xe6edf3, 0x010409, 0x1a1e24, 0x7d8590, 0x4f9e5e, 0x30363d, 0x0f2018,
+        ),
     },
     Preset {
         id: "catppuccin",
         label: "Catppuccin",
         dual: true,
-        light: p(0xeff1f5, 0x4c4f69, 0xe6e9ef, 0xe8ebef, 0x4c4f69, 0x6d2ebf, 0xacb0be, 0xd7d3e9),
-        dark: p(0x1e1e2e, 0xcdd6f4, 0x181825, 0x29293a, 0xcdd6f4, 0xcba6f7, 0x585b70, 0x38324b),
+        light: p(
+            0xeff1f5, 0x4c4f69, 0xe6e9ef, 0xe8ebef, 0x4c4f69, 0x6d2ebf, 0xacb0be, 0xd7d3e9,
+        ),
+        dark: p(
+            0x1e1e2e, 0xcdd6f4, 0x181825, 0x29293a, 0xcdd6f4, 0xcba6f7, 0x585b70, 0x38324b,
+        ),
     },
     Preset {
         id: "everforest",
         label: "Everforest",
         dual: true,
-        light: p(0xfdf6e3, 0x5c6a72, 0xfdf6e3, 0xf7f0de, 0x939f91, 0x586b35, 0xfdf6e3, 0xe9e5ce),
-        dark: p(0x2d353b, 0xd3c6aa, 0x2d353b, 0x373e42, 0x859289, 0xa7c080, 0x2d353b, 0x434e47),
+        light: p(
+            0xfdf6e3, 0x5c6a72, 0xfdf6e3, 0xf7f0de, 0x939f91, 0x586b35, 0xfdf6e3, 0xe9e5ce,
+        ),
+        dark: p(
+            0x2d353b, 0xd3c6aa, 0x2d353b, 0x373e42, 0x859289, 0xa7c080, 0x2d353b, 0x434e47,
+        ),
     },
     Preset {
         id: "solarized",
         label: "Solarized",
         dual: true,
-        light: p(0xfdf6e3, 0x1f1f1f, 0xd3cbb7, 0xf4eddb, 0x9ca8a6, 0x675e34, 0xddd6c1, 0xc6bea7),
-        dark: p(0x002b36, 0x839496, 0x002b36, 0x08313c, 0x586e75, 0x6ea1c4, 0x234751, 0x144050),
+        light: p(
+            0xfdf6e3, 0x1f1f1f, 0xd3cbb7, 0xf4eddb, 0x9ca8a6, 0x675e34, 0xddd6c1, 0xc6bea7,
+        ),
+        dark: p(
+            0x002b36, 0x839496, 0x002b36, 0x08313c, 0x586e75, 0x6ea1c4, 0x234751, 0x144050,
+        ),
     },
     Preset {
         id: "noir",
         label: "Noir",
         dual: true,
-        light: p(0xfafafa, 0x181818, 0xffffff, 0xf4f4f4, 0x525252, 0x181818, 0xd4d4d4, 0xf4f4f4),
-        dark: p(0x09090b, 0xf5f5f5, 0x101010, 0x181818, 0xa1a1a1, 0xfafafa, 0x272727, 0x141416),
+        light: p(
+            0xfafafa, 0x181818, 0xffffff, 0xf4f4f4, 0x525252, 0x181818, 0xd4d4d4, 0xf4f4f4,
+        ),
+        dark: p(
+            0x09090b, 0xf5f5f5, 0x101010, 0x181818, 0xa1a1a1, 0xfafafa, 0x272727, 0x141416,
+        ),
     },
     Preset {
         id: "midnight",
         label: "Midnight",
         dual: false,
-        light: p(0x08081c, 0xddd6ff, 0x0d0d28, 0x13133a, 0x7c7ab0, 0xddd6ff, 0x1e1e52, 0x14143a),
-        dark: p(0x08081c, 0xddd6ff, 0x0d0d28, 0x13133a, 0x7c7ab0, 0xddd6ff, 0x1e1e52, 0x14143a),
+        light: p(
+            0x08081c, 0xddd6ff, 0x0d0d28, 0x13133a, 0x7c7ab0, 0xddd6ff, 0x1e1e52, 0x14143a,
+        ),
+        dark: p(
+            0x08081c, 0xddd6ff, 0x0d0d28, 0x13133a, 0x7c7ab0, 0xddd6ff, 0x1e1e52, 0x14143a,
+        ),
     },
     Preset {
         id: "ember",
         label: "Ember",
         dual: false,
-        light: p(0x160800, 0xffd8b0, 0x1e0e04, 0x2a1408, 0xaa7a56, 0xffd8b0, 0x3a1c08, 0x2a1000),
-        dark: p(0x160800, 0xffd8b0, 0x1e0e04, 0x2a1408, 0xaa7a56, 0xffd8b0, 0x3a1c08, 0x2a1000),
+        light: p(
+            0x160800, 0xffd8b0, 0x1e0e04, 0x2a1408, 0xaa7a56, 0xffd8b0, 0x3a1c08, 0x2a1000,
+        ),
+        dark: p(
+            0x160800, 0xffd8b0, 0x1e0e04, 0x2a1408, 0xaa7a56, 0xffd8b0, 0x3a1c08, 0x2a1000,
+        ),
     },
     Preset {
         id: "mono",
         label: "Mono",
         dual: false,
-        light: p(0x0e0e0e, 0xeaeaea, 0x141414, 0x1e1e1e, 0x808080, 0xeaeaea, 0x2a2a2a, 0x1a1a1a),
-        dark: p(0x0e0e0e, 0xeaeaea, 0x141414, 0x1e1e1e, 0x808080, 0xeaeaea, 0x2a2a2a, 0x1a1a1a),
+        light: p(
+            0x0e0e0e, 0xeaeaea, 0x141414, 0x1e1e1e, 0x808080, 0xeaeaea, 0x2a2a2a, 0x1a1a1a,
+        ),
+        dark: p(
+            0x0e0e0e, 0xeaeaea, 0x141414, 0x1e1e1e, 0x808080, 0xeaeaea, 0x2a2a2a, 0x1a1a1a,
+        ),
     },
     Preset {
         id: "slate",
         label: "Slate",
         dual: false,
-        light: p(0x0d1117, 0xc9d1d9, 0x161b22, 0x21262d, 0x8b949e, 0xc9d1d9, 0x30363d, 0x1e2a38),
-        dark: p(0x0d1117, 0xc9d1d9, 0x161b22, 0x21262d, 0x8b949e, 0xc9d1d9, 0x30363d, 0x1e2a38),
+        light: p(
+            0x0d1117, 0xc9d1d9, 0x161b22, 0x21262d, 0x8b949e, 0xc9d1d9, 0x30363d, 0x1e2a38,
+        ),
+        dark: p(
+            0x0d1117, 0xc9d1d9, 0x161b22, 0x21262d, 0x8b949e, 0xc9d1d9, 0x30363d, 0x1e2a38,
+        ),
     },
     Preset {
         id: "cyberpunk",
         label: "Cyberpunk",
         dual: false,
-        light: p(0x000a00, 0x00ff41, 0x001200, 0x001a00, 0x1a8a30, 0x00ff41, 0x003000, 0x001400),
-        dark: p(0x000a00, 0x00ff41, 0x001200, 0x001a00, 0x1a8a30, 0x00ff41, 0x003000, 0x001400),
+        light: p(
+            0x000a00, 0x00ff41, 0x001200, 0x001a00, 0x1a8a30, 0x00ff41, 0x003000, 0x001400,
+        ),
+        dark: p(
+            0x000a00, 0x00ff41, 0x001200, 0x001a00, 0x1a8a30, 0x00ff41, 0x003000, 0x001400,
+        ),
     },
 ];
 
@@ -228,14 +296,28 @@ const ACCENTS: &[(&str, &str, Option<u32>)] = &[
 fn build_visuals(look: &Look, wide: bool) -> egui::Visuals {
     let accent = parse_hex(&look.accent);
     let Some(preset) = preset_by_id(&look.preset) else {
-        let mut v = if wide { desktop_visuals() } else { phone_visuals() };
+        let mut v = if wide {
+            desktop_visuals()
+        } else {
+            phone_visuals()
+        };
         v.hyperlink_color = accent.unwrap_or(if wide { D_PRIMARY } else { ACCENT });
-        v.selection.bg_fill = accent.unwrap_or(if wide { D_PRIMARY } else { ACCENT }).gamma_multiply(0.5);
+        v.selection.bg_fill = accent
+            .unwrap_or(if wide { D_PRIMARY } else { ACCENT })
+            .gamma_multiply(0.5);
         return v;
     };
-    let pal = if look.mode == Mode::Dark { preset.dark } else { preset.light };
+    let pal = if look.mode == Mode::Dark {
+        preset.dark
+    } else {
+        preset.light
+    };
     let acc = accent.unwrap_or(pal.primary);
-    let mut v = if look.mode == Mode::Dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+    let mut v = if look.mode == Mode::Dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
     v.override_text_color = Some(pal.fg);
     v.panel_fill = pal.bg;
     v.window_fill = pal.card;
@@ -348,7 +430,12 @@ fn parse_model_options(v: &Value) -> (Vec<ProviderRow>, String, String) {
         .into_iter()
         .flatten()
         .map(|p| {
-            let models: Vec<String> = p["models"].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(str::to_string)).collect();
+            let models: Vec<String> = p["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|m| m.as_str().map(str::to_string))
+                .collect();
             let total = p["total_models"].as_u64().unwrap_or(models.len() as u64);
             let slug = text_of(&p["slug"]);
             let name = {
@@ -378,7 +465,9 @@ fn provider_matches(p: &ProviderRow, q: &str) -> bool {
     if q.is_empty() {
         return true;
     }
-    p.slug.to_lowercase().contains(q) || p.name.to_lowercase().contains(q) || p.models.iter().any(|m| m.to_lowercase().contains(q))
+    p.slug.to_lowercase().contains(q)
+        || p.name.to_lowercase().contains(q)
+        || p.models.iter().any(|m| m.to_lowercase().contains(q))
 }
 
 fn provider_tags(p: &ProviderRow) -> String {
@@ -386,7 +475,11 @@ fn provider_tags(p: &ProviderRow) -> String {
     if p.is_current {
         t.push("current".into());
     }
-    t.push(if p.authenticated { "connected".into() } else { "not configured".into() });
+    t.push(if p.authenticated {
+        "connected".into()
+    } else {
+        "not configured".into()
+    });
     if p.cli {
         t.push("CLI".into());
     }
@@ -403,10 +496,18 @@ enum SetOutcome {
 
 fn parse_model_set(v: &Value) -> SetOutcome {
     if v["ok"].as_bool() == Some(true) {
-        SetOutcome::Done(format!("Default model set to {} via {}.", text_of(&v["model"]), text_of(&v["provider"])))
+        SetOutcome::Done(format!(
+            "Default model set to {} via {}.",
+            text_of(&v["model"]),
+            text_of(&v["provider"])
+        ))
     } else if v["confirm_required"].as_bool() == Some(true) {
         let m = text_of(&v["confirm_message"]);
-        SetOutcome::Confirm(if m.is_empty() { "This model needs confirmation before it can be set as the default.".into() } else { m })
+        SetOutcome::Confirm(if m.is_empty() {
+            "This model needs confirmation before it can be set as the default.".into()
+        } else {
+            m
+        })
     } else {
         let d = {
             let detail = text_of(&v["detail"]);
@@ -434,7 +535,11 @@ fn parse_status(v: &Value) -> GatewayStatus {
         gateway_state: {
             let s = text_of(&v["gateway_state"]);
             if s.is_empty() {
-                if running { "running".into() } else { "stopped".into() }
+                if running {
+                    "running".into()
+                } else {
+                    "stopped".into()
+                }
             } else {
                 s
             }
@@ -466,16 +571,43 @@ fn parse_status(v: &Value) -> GatewayStatus {
 
 fn status_rows(s: &GatewayStatus) -> Vec<(String, String)> {
     let mut rows: Vec<(String, String)> = vec![];
-    let ver = if s.release_date.is_empty() { s.version.clone() } else { format!("{} (released {})", s.version, s.release_date) };
-    rows.push(("Version".into(), if ver.is_empty() { "unknown".into() } else { ver }));
-    rows.push(("State".into(), format!("{} · {}", s.gateway_state, if s.gateway_running { "running" } else { "not running" })));
+    let ver = if s.release_date.is_empty() {
+        s.version.clone()
+    } else {
+        format!("{} (released {})", s.version, s.release_date)
+    };
+    rows.push((
+        "Version".into(),
+        if ver.is_empty() {
+            "unknown".into()
+        } else {
+            ver
+        },
+    ));
+    rows.push((
+        "State".into(),
+        format!(
+            "{} · {}",
+            s.gateway_state,
+            if s.gateway_running {
+                "running"
+            } else {
+                "not running"
+            }
+        ),
+    ));
     rows.push(("Active agents".into(), s.active_agents.to_string()));
     rows.push(("Active sessions".into(), s.active_sessions.to_string()));
     if !s.overall.is_empty() {
         rows.push(("Overall".into(), s.overall.clone()));
     }
     if !s.platforms.is_empty() {
-        let p = s.platforms.iter().map(|(n, st)| format!("{n}: {st}")).collect::<Vec<_>>().join(" · ");
+        let p = s
+            .platforms
+            .iter()
+            .map(|(n, st)| format!("{n}: {st}"))
+            .collect::<Vec<_>>()
+            .join(" · ");
         rows.push(("Platforms".into(), p));
     }
     if s.gateway_rss_mb > 0 {
@@ -484,7 +616,14 @@ fn status_rows(s: &GatewayStatus) -> Vec<(String, String)> {
     if s.disk_used_percent >= 0.0 {
         rows.push(("Disk used".into(), format!("{:.0}%", s.disk_used_percent)));
     }
-    rows.push(("Can update".into(), if s.can_update { "yes".into() } else { "no".into() }));
+    rows.push((
+        "Can update".into(),
+        if s.can_update {
+            "yes".into()
+        } else {
+            "no".into()
+        },
+    ));
     rows
 }
 
@@ -530,14 +669,28 @@ fn parse_machines(v: &Value) -> Machines {
                 })
                 .collect();
             AccountRow {
-                org: if org.is_empty() { "Hermes Cloud account".into() } else { org },
-                state: { let s = text_of(&a["state"]); if s.is_empty() { "unknown".into() } else { s } },
+                org: if org.is_empty() {
+                    "Hermes Cloud account".into()
+                } else {
+                    org
+                },
+                state: {
+                    let s = text_of(&a["state"]);
+                    if s.is_empty() {
+                        "unknown".into()
+                    } else {
+                        s
+                    }
+                },
                 error: text_of(&a["error"]),
                 machines,
             }
         })
         .collect();
-    Machines { accounts, self_id: text_of(&v["self"]["machineId"]) }
+    Machines {
+        accounts,
+        self_id: text_of(&v["self"]["machineId"]),
+    }
 }
 
 fn parse_voice_cfg(v: &Value) -> VoiceCfg {
@@ -554,7 +707,11 @@ fn parse_voice_live(v: &Value) -> VoiceLive {
     let mut engines: Vec<(String, bool, String)> = vec![];
     if let Some(e) = v["engines"].as_object() {
         for (name, info) in e {
-            engines.push((name.clone(), info["available"].as_bool().unwrap_or(false), text_of(&info["reason"])));
+            engines.push((
+                name.clone(),
+                info["available"].as_bool().unwrap_or(false),
+                text_of(&info["reason"]),
+            ));
         }
         engines.sort_by(|a, b| a.0.cmp(&b.0));
     }
@@ -575,7 +732,13 @@ fn parse_schema(v: &Value) -> Vec<FieldDef> {
         .map(|(k, f)| FieldDef {
             key: k.clone(),
             kind: text_of(&f["type"]),
-            options: f["options"].as_array().into_iter().flatten().map(text_of).filter(|s| !s.is_empty()).collect(),
+            options: f["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(text_of)
+                .filter(|s| !s.is_empty())
+                .collect(),
             desc: text_of(&f["description"]),
         })
         .collect();
@@ -621,7 +784,9 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(n) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or(""), 16) {
+            if let Ok(n) =
+                u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or(""), 16)
+            {
                 out.push(n);
                 i += 3;
                 continue;
@@ -634,8 +799,14 @@ fn percent_decode(s: &str) -> String {
 }
 
 fn split_token(url: &str) -> (String, Option<String>) {
-    let (before_frag, frag) = url.split_once('#').map(|(a, b)| (a, Some(b))).unwrap_or((url, None));
-    let (base, query) = before_frag.split_once('?').map(|(a, b)| (a, Some(b))).unwrap_or((before_frag, None));
+    let (before_frag, frag) = url
+        .split_once('#')
+        .map(|(a, b)| (a, Some(b)))
+        .unwrap_or((url, None));
+    let (base, query) = before_frag
+        .split_once('?')
+        .map(|(a, b)| (a, Some(b)))
+        .unwrap_or((before_frag, None));
     let mut token: Option<String> = None;
     let mut kept: Vec<&str> = Vec::new();
     if let Some(q) = query {
@@ -672,8 +843,14 @@ fn parse_qr(text: &str) -> (Option<String>, Option<String>) {
     }
     if t.starts_with('{') {
         if let Ok(v) = serde_json::from_str::<Value>(t) {
-            let url = ["base_url", "url", "address", "server", "host"].iter().map(|k| text_of(&v[*k])).find(|s| !s.is_empty());
-            let tok = ["token", "session_token", "sessionToken", "deployment_token"].iter().map(|k| text_of(&v[*k])).find(|s| !s.is_empty());
+            let url = ["base_url", "url", "address", "server", "host"]
+                .iter()
+                .map(|k| text_of(&v[*k]))
+                .find(|s| !s.is_empty());
+            let tok = ["token", "session_token", "sessionToken", "deployment_token"]
+                .iter()
+                .map(|k| text_of(&v[*k]))
+                .find(|s| !s.is_empty());
             if url.is_some() || tok.is_some() {
                 return (url, tok);
             }
@@ -819,7 +996,13 @@ impl Default for State {
 
 // ── REST helpers (same auth header as lib.rs's rest_call; adds PUT) ──────────────────────────
 
-fn prefs_rest_call(base: &str, token: &str, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
+fn prefs_rest_call(
+    base: &str,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> Result<Value, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(30)))
         .http_status_as_error(false)
@@ -827,15 +1010,30 @@ fn prefs_rest_call(base: &str, token: &str, method: &str, path: &str, body: Opti
         .into();
     let url = format!("{}{path}", base.trim().trim_end_matches('/'));
     let resp = match (method, body) {
-        ("GET", _) => agent.get(&url).header("X-Hermes-Session-Token", token).call(),
-        ("POST", Some(b)) => agent.post(&url).header("X-Hermes-Session-Token", token).send_json(&b),
-        ("PUT", Some(b)) => agent.put(&url).header("X-Hermes-Session-Token", token).send_json(&b),
-        ("PATCH", Some(b)) => agent.patch(&url).header("X-Hermes-Session-Token", token).send_json(&b),
+        ("GET", _) => agent
+            .get(&url)
+            .header("X-Hermes-Session-Token", token)
+            .call(),
+        ("POST", Some(b)) => agent
+            .post(&url)
+            .header("X-Hermes-Session-Token", token)
+            .send_json(&b),
+        ("PUT", Some(b)) => agent
+            .put(&url)
+            .header("X-Hermes-Session-Token", token)
+            .send_json(&b),
+        ("PATCH", Some(b)) => agent
+            .patch(&url)
+            .header("X-Hermes-Session-Token", token)
+            .send_json(&b),
         _ => return Err(format!("unsupported request {method} {path}")),
     };
     let mut resp = resp.map_err(|e| format!("network: {e}"))?;
     let status = resp.status();
-    let v: Value = resp.body_mut().read_json().map_err(|e| format!("HTTP {status}: unreadable body ({e})"))?;
+    let v: Value = resp
+        .body_mut()
+        .read_json()
+        .map_err(|e| format!("HTTP {status}: unreadable body ({e})"))?;
     if status.is_success() {
         Ok(v)
     } else {
@@ -849,20 +1047,35 @@ fn prefs_auth_test(base: &str, token: &str) -> Result<String, String> {
     prefs_rest_call(base, token, "GET", "/api/config/issues", None)?;
     let st = prefs_rest_call(base, token, "GET", "/api/status", None)?;
     let s = parse_status(&st);
-    let ver = if s.version.is_empty() { "gateway".to_string() } else { format!("gateway {}", s.version) };
-    Ok(format!("Token accepted · {} · {} · {} active agents", ver, s.gateway_state, s.active_agents))
+    let ver = if s.version.is_empty() {
+        "gateway".to_string()
+    } else {
+        format!("gateway {}", s.version)
+    };
+    Ok(format!(
+        "Token accepted · {} · {} · {} active agents",
+        ver, s.gateway_state, s.active_agents
+    ))
 }
 
 // ── UI helpers ────────────────────────────────────────────────────────────────────────────────
 
 fn dim(ui: &egui::Ui) -> Color32 {
-    ui.visuals().widgets.noninteractive.fg_stroke.color.gamma_multiply(0.9)
+    ui.visuals()
+        .widgets
+        .noninteractive
+        .fg_stroke
+        .color
+        .gamma_multiply(0.9)
 }
 
 fn card(ui: &egui::Ui, wide: bool) -> egui::Frame {
     let r: u8 = if wide { 12 } else { 20 };
     let mx: i8 = if wide { 16 } else { 14 };
-    egui::Frame::new().fill(ui.visuals().widgets.inactive.bg_fill).corner_radius(r).inner_margin(egui::Margin::symmetric(mx, 14))
+    egui::Frame::new()
+        .fill(ui.visuals().widgets.inactive.bg_fill)
+        .corner_radius(r)
+        .inner_margin(egui::Margin::symmetric(mx, 14))
 }
 
 fn card_title(ui: &mut egui::Ui, text: &str) {
@@ -876,12 +1089,18 @@ fn hint(ui: &mut egui::Ui, text: &str) {
 
 fn btn(ui: &mut egui::Ui, wide: bool, label: &str, enabled: bool) -> bool {
     let h = if wide { 32.0 } else { 44.0 };
-    ui.add_enabled(enabled, egui::Button::new(RichText::new(label).size(15.0)).min_size(egui::vec2(0.0, h))).clicked()
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(RichText::new(label).size(15.0)).min_size(egui::vec2(0.0, h)),
+    )
+    .clicked()
 }
 
 fn kv_row(ui: &mut egui::Ui, key: &str, val: &str) {
     ui.horizontal(|ui| {
-        ui.add(egui::Label::new(RichText::new(key).size(14.0).color(dim(ui))));
+        ui.add(egui::Label::new(
+            RichText::new(key).size(14.0).color(dim(ui)),
+        ));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add(egui::Label::new(RichText::new(val).size(14.0)).wrap());
         });
@@ -889,23 +1108,80 @@ fn kv_row(ui: &mut egui::Ui, key: &str, val: &str) {
 }
 
 const GET_KEYS: &[&str] = &[
-    "provider", "profile", "project", "full", "prompt", "skin", "indicator", "personality", "reasoning", "fast", "daybreak", "busy", "approval_mode",
-    "details_mode", "thinking_mode", "density", "theme", "statusbar", "focus", "mouse", "mtime",
+    "provider",
+    "profile",
+    "project",
+    "full",
+    "prompt",
+    "skin",
+    "indicator",
+    "personality",
+    "reasoning",
+    "fast",
+    "daybreak",
+    "busy",
+    "approval_mode",
+    "details_mode",
+    "thinking_mode",
+    "density",
+    "theme",
+    "statusbar",
+    "focus",
+    "mouse",
+    "mtime",
 ];
 
 const SET_KEYS: &[&str] = &[
-    "fast", "busy", "verbose", "focus", "approval_mode", "approvals.mode", "yolo", "reasoning", "details_mode", "thinking_mode", "density", "battery", "timestamps",
-    "theme", "statusbar", "mouse", "indicator", "voice.voice_chat_mode", "cwd", "prompt", "personality", "skin", "daybreak",
+    "fast",
+    "busy",
+    "verbose",
+    "focus",
+    "approval_mode",
+    "approvals.mode",
+    "yolo",
+    "reasoning",
+    "details_mode",
+    "thinking_mode",
+    "density",
+    "battery",
+    "timestamps",
+    "theme",
+    "statusbar",
+    "mouse",
+    "indicator",
+    "voice.voice_chat_mode",
+    "cwd",
+    "prompt",
+    "personality",
+    "skin",
+    "daybreak",
 ];
 
 const VOICE_KEYS: &[&str] = &[
-    "voice.voice_chat_mode", "voice.greeting", "voice.auto_tts", "voice.client_direct", "voice.barge_in", "stt.enabled", "stt.language", "tts.provider",
-    "tts.edge.voice", "wake_word.enabled", "wake_word.phrase",
+    "voice.voice_chat_mode",
+    "voice.greeting",
+    "voice.auto_tts",
+    "voice.client_direct",
+    "voice.barge_in",
+    "stt.enabled",
+    "stt.language",
+    "tts.provider",
+    "tts.edge.voice",
+    "wake_word.enabled",
+    "wake_word.phrase",
 ];
 
 const NOTIFY_KEYS: &[&str] = &[
-    "display.bell_on_complete", "display.bell_on_prompt", "display.background_process_notifications", "display.memory_notifications", "display.suppress_warning_notifications",
-    "display.credits_notices", "agent.gateway_notify_interval", "terminal.process_wait_auto_notify", "delegation.surface_child_process_notifications", "kanban.notify_in_gateway",
+    "display.bell_on_complete",
+    "display.bell_on_prompt",
+    "display.background_process_notifications",
+    "display.memory_notifications",
+    "display.suppress_warning_notifications",
+    "display.credits_notices",
+    "agent.gateway_notify_interval",
+    "terminal.process_wait_auto_notify",
+    "delegation.surface_child_process_notifications",
+    "kanban.notify_in_gateway",
     "cron.delivery.notify",
 ];
 
@@ -914,7 +1190,11 @@ const NOTIFY_KEYS: &[&str] = &[
 impl HermesApp {
     fn prefs_call(&self, method: &'static str, path: String, body: Option<Value>) -> Answer {
         let (tx, rx) = channel();
-        let (base, token, ctx) = (self.settings.base_url.clone(), self.settings.token.trim().to_string(), self.ctx.clone());
+        let (base, token, ctx) = (
+            self.settings.base_url.clone(),
+            self.settings.token.trim().to_string(),
+            self.ctx.clone(),
+        );
         std::thread::spawn(move || {
             let _ = tx.send(prefs_rest_call(&base, &token, method, &path, body));
             ctx.request_repaint();
@@ -925,18 +1205,35 @@ impl HermesApp {
     fn apply_look(&self, ctx: &egui::Context) {
         let look = &self.prefs.look;
         ctx.set_visuals(build_visuals(look, self.wide));
-        let s = if look.font_scale.is_finite() { look.font_scale.clamp(0.8, 1.4) } else { 1.0 };
+        let s = if look.font_scale.is_finite() {
+            look.font_scale.clamp(0.8, 1.4)
+        } else {
+            1.0
+        };
         let (gap, padx, pady) = match look.density {
             Density::Compact => (6.0, 6.0, 4.0),
             Density::Cozy => (10.0, 8.0, 5.0),
             Density::Spacious => (14.0, 10.0, 7.0),
         };
         ctx.global_style_mut(|st| {
-            st.text_styles.insert(TextStyle::Body, FontId::new(18.0 * s, FontFamily::Proportional));
-            st.text_styles.insert(TextStyle::Button, FontId::new(18.0 * s, FontFamily::Proportional));
-            st.text_styles.insert(TextStyle::Heading, FontId::new(26.0 * s, bold()));
-            st.text_styles.insert(TextStyle::Small, FontId::new(14.0 * s, FontFamily::Proportional));
-            st.text_styles.insert(TextStyle::Monospace, FontId::new(15.0 * s, FontFamily::Monospace));
+            st.text_styles.insert(
+                TextStyle::Body,
+                FontId::new(18.0 * s, FontFamily::Proportional),
+            );
+            st.text_styles.insert(
+                TextStyle::Button,
+                FontId::new(18.0 * s, FontFamily::Proportional),
+            );
+            st.text_styles
+                .insert(TextStyle::Heading, FontId::new(26.0 * s, bold()));
+            st.text_styles.insert(
+                TextStyle::Small,
+                FontId::new(14.0 * s, FontFamily::Proportional),
+            );
+            st.text_styles.insert(
+                TextStyle::Monospace,
+                FontId::new(15.0 * s, FontFamily::Monospace),
+            );
             st.spacing.item_spacing = egui::vec2(gap, gap);
             st.spacing.button_padding = egui::vec2(padx, pady);
         });
@@ -972,7 +1269,8 @@ impl HermesApp {
 
     fn load_prefs_models(&mut self) {
         if let Some(c) = &self.client {
-            self.prefs.models_rx = Some(c.call("model.options", json!({"include_unconfigured": true})));
+            self.prefs.models_rx =
+                Some(c.call("model.options", json!({"include_unconfigured": true})));
         }
     }
 
@@ -995,18 +1293,26 @@ impl HermesApp {
 
     fn load_prefs_voice(&mut self) {
         if self.prefs.voice_live_rx.is_none() && self.prefs.voice_live.is_none() {
-            self.prefs.voice_live_rx = Some(self.prefs_call("GET", "/api/audio/voice-live/status".into(), None));
+            self.prefs.voice_live_rx =
+                Some(self.prefs_call("GET", "/api/audio/voice-live/status".into(), None));
         }
         if self.prefs.voice_cfg_rx.is_none() && self.prefs.voice_cfg.is_none() {
-            self.prefs.voice_cfg_rx = Some(self.prefs_call("GET", "/api/audio/voice-config".into(), None));
+            self.prefs.voice_cfg_rx =
+                Some(self.prefs_call("GET", "/api/audio/voice-config".into(), None));
         }
     }
 
     fn sync_drafts(&mut self) {
-        let Some(cfg) = self.prefs.cfg.clone() else { return };
+        let Some(cfg) = self.prefs.cfg.clone() else {
+            return;
+        };
         let schema = self.prefs.schema.clone();
         for f in &schema {
-            if f.kind == "boolean" || f.kind == "select" || f.kind == "list" || f.options.len() > 0 {
+            if f.kind == "boolean"
+                || f.kind == "select"
+                || f.kind == "list"
+                || !f.options.is_empty()
+            {
                 continue;
             }
             if !self.prefs.drafts.contains_key(&f.key) {
@@ -1027,7 +1333,10 @@ impl HermesApp {
         }
         match self.prefs.tab {
             Tab::Models => {
-                if self.conn == Conn::On && self.prefs.providers.is_empty() && self.prefs.models_rx.is_none() {
+                if self.conn == Conn::On
+                    && self.prefs.providers.is_empty()
+                    && self.prefs.models_rx.is_none()
+                {
                     self.load_prefs_models();
                 }
             }
@@ -1158,7 +1467,9 @@ impl HermesApp {
             if let Ok(r) = rx.try_recv() {
                 self.prefs.cfg_put_rx = None;
                 match r {
-                    Ok(v) if v["ok"].as_bool() == Some(false) => self.prefs.cfg_note = format!("Failed: {}", v),
+                    Ok(v) if v["ok"].as_bool() == Some(false) => {
+                        self.prefs.cfg_note = format!("Failed: {}", v)
+                    }
                     Ok(_) => {
                         self.prefs.cfg_note = "Saved.".into();
                         self.prefs.cfg = None;
@@ -1231,9 +1542,22 @@ impl HermesApp {
                 (Tab::About, "About"),
             ] {
                 let sel = t == cur;
-                let fill = if sel { ui.visuals().selection.bg_fill } else { ui.visuals().widgets.inactive.weak_bg_fill };
-                let stroke = if sel { Stroke::new(1.0, ui.visuals().hyperlink_color) } else { Stroke::NONE };
-                let b = egui::Button::new(RichText::new(label).size(if wide { 14.0 } else { 15.0 })).fill(fill).stroke(stroke).corner_radius(14).min_size(egui::vec2(0.0, h));
+                let fill = if sel {
+                    ui.visuals().selection.bg_fill
+                } else {
+                    ui.visuals().widgets.inactive.weak_bg_fill
+                };
+                let stroke = if sel {
+                    Stroke::new(1.0, ui.visuals().hyperlink_color)
+                } else {
+                    Stroke::NONE
+                };
+                let b =
+                    egui::Button::new(RichText::new(label).size(if wide { 14.0 } else { 15.0 }))
+                        .fill(fill)
+                        .stroke(stroke)
+                        .corner_radius(14)
+                        .min_size(egui::vec2(0.0, h));
                 if ui.add(b).clicked() {
                     pick = Some(t);
                 }
@@ -1244,16 +1568,18 @@ impl HermesApp {
         }
         self.status_line(ui);
         ui.add_space(4.0);
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match self.prefs.tab {
-            Tab::Connection => self.connection_tab(ui, ctx),
-            Tab::Models => self.models_tab(ui),
-            Tab::Appearance => self.appearance_tab(ui),
-            Tab::Gateway => self.gateway_tab(ui),
-            Tab::Voice => self.voice_tab(ui),
-            Tab::Notifications => self.notifications_tab(ui),
-            Tab::Advanced => self.advanced_tab(ui),
-            Tab::About => self.about_tab(ui),
-        });
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| match self.prefs.tab {
+                Tab::Connection => self.connection_tab(ui, ctx),
+                Tab::Models => self.models_tab(ui),
+                Tab::Appearance => self.appearance_tab(ui),
+                Tab::Gateway => self.gateway_tab(ui),
+                Tab::Voice => self.voice_tab(ui),
+                Tab::Notifications => self.notifications_tab(ui),
+                Tab::Advanced => self.advanced_tab(ui),
+                Tab::About => self.about_tab(ui),
+            });
         ui.add_space(90.0);
         self.prefs_apply_look(ctx);
     }
@@ -1268,28 +1594,46 @@ impl HermesApp {
         card(ui, wide).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new("Hermes address").size(15.0).color(dim(ui)));
-            ui.add(egui::TextEdit::singleline(&mut self.settings.base_url).hint_text("http://192.168.1.20:9120").desired_width(f32::INFINITY));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.settings.base_url)
+                    .hint_text("http://192.168.1.20:9120")
+                    .desired_width(f32::INFINITY),
+            );
             ui.add_space(6.0);
             ui.label(RichText::new("Session token").size(15.0).color(dim(ui)));
-            ui.add(egui::TextEdit::singleline(&mut self.settings.token).password(true).desired_width(f32::INFINITY));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.settings.token)
+                    .password(true)
+                    .desired_width(f32::INFINITY),
+            );
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 #[cfg(target_os = "android")]
                 {
                     let h = if wide { 30.0 } else { 44.0 };
-                    if ui.add(egui::Button::new("Paste token").min_size(egui::vec2(0.0, h))).clicked() {
+                    if ui
+                        .add(egui::Button::new("Paste token").min_size(egui::vec2(0.0, h)))
+                        .clicked()
+                    {
                         match android_clipboard() {
                             Some(t) => self.settings.token = t.trim().to_string(),
                             None => self.status = "Failed: the clipboard is empty".into(),
                         }
                     }
-                    if ui.add(egui::Button::new("Scan QR").min_size(egui::vec2(0.0, h))).clicked() {
+                    if ui
+                        .add(egui::Button::new("Scan QR").min_size(egui::vec2(0.0, h)))
+                        .clicked()
+                    {
                         qr_clicked.set(true);
                         *got_qr.borrow_mut() = android::scan_qr();
                     }
                 }
                 let n = self.settings.token.trim().len();
-                ui.add(egui::Label::new(RichText::new(format!("{n} characters")).size(13.0).color(dim(ui))));
+                ui.add(egui::Label::new(
+                    RichText::new(format!("{n} characters"))
+                        .size(13.0)
+                        .color(dim(ui)),
+                ));
             });
             ui.add_space(8.0);
             let connected = self.conn == Conn::On;
@@ -1297,14 +1641,36 @@ impl HermesApp {
             ui.horizontal_wrapped(|ui| {
                 let label = if connected { "Reconnect" } else { "Connect" };
                 let bh = if wide { 34.0 } else { 44.0 };
-                if ui.add_enabled(!connecting, egui::Button::new(RichText::new(label).size(16.0)).min_size(egui::vec2(110.0, bh))).clicked() {
+                if ui
+                    .add_enabled(
+                        !connecting,
+                        egui::Button::new(RichText::new(label).size(16.0))
+                            .min_size(egui::vec2(110.0, bh)),
+                    )
+                    .clicked()
+                {
                     connect = true;
                 }
-                if ui.add_enabled(connected, egui::Button::new("Disconnect").min_size(egui::vec2(100.0, bh))).clicked() {
+                if ui
+                    .add_enabled(
+                        connected,
+                        egui::Button::new("Disconnect").min_size(egui::vec2(100.0, bh)),
+                    )
+                    .clicked()
+                {
                     disconnect = true;
                 }
-                let ready = !connecting && !self.settings.base_url.trim().is_empty() && !self.settings.token.trim().is_empty() && self.prefs.test_rx.is_none();
-                if ui.add_enabled(ready, egui::Button::new("Test connection").min_size(egui::vec2(130.0, bh))).clicked() {
+                let ready = !connecting
+                    && !self.settings.base_url.trim().is_empty()
+                    && !self.settings.token.trim().is_empty()
+                    && self.prefs.test_rx.is_none();
+                if ui
+                    .add_enabled(
+                        ready,
+                        egui::Button::new("Test connection").min_size(egui::vec2(130.0, bh)),
+                    )
+                    .clicked()
+                {
                     test = true;
                 }
             });
@@ -1314,7 +1680,11 @@ impl HermesApp {
                 Conn::Connecting => "Connecting…",
                 Conn::On => "Connected",
             };
-            ui.add(egui::Label::new(RichText::new(format!("State: {state}")).size(14.0).color(dim(ui))));
+            ui.add(egui::Label::new(
+                RichText::new(format!("State: {state}"))
+                    .size(14.0)
+                    .color(dim(ui)),
+            ));
         });
         ui.add_space(8.0);
         card(ui, wide).show(ui, |ui| {
@@ -1342,7 +1712,10 @@ impl HermesApp {
             self.status = "Disconnected.".into();
         }
         if test {
-            let (base, token) = (self.settings.base_url.clone(), self.settings.token.trim().to_string());
+            let (base, token) = (
+                self.settings.base_url.clone(),
+                self.settings.token.trim().to_string(),
+            );
             let (tx, rx) = channel();
             let c2 = self.ctx.clone();
             std::thread::spawn(move || {
@@ -1387,19 +1760,42 @@ impl HermesApp {
             let cur = if self.prefs.cur_model.is_empty() {
                 "…".to_string()
             } else {
-                format!("{}  ·  via {}", self.prefs.cur_model, self.prefs.cur_provider)
+                format!(
+                    "{}  ·  via {}",
+                    self.prefs.cur_model, self.prefs.cur_provider
+                )
             };
             ui.add(egui::Label::new(RichText::new(cur).font(FontId::new(18.0, bold()))).wrap());
             let h = if wide { 30.0 } else { 44.0 };
             ui.horizontal(|ui| {
-                if ui.add_enabled(self.conn == Conn::On && self.prefs.models_rx.is_none(), egui::Button::new("Refresh").min_size(egui::vec2(0.0, h))).clicked() {
+                if ui
+                    .add_enabled(
+                        self.conn == Conn::On && self.prefs.models_rx.is_none(),
+                        egui::Button::new("Refresh").min_size(egui::vec2(0.0, h)),
+                    )
+                    .clicked()
+                {
                     refresh = true;
                 }
-                ui.add(egui::Label::new(RichText::new(format!("{} providers from model.options", self.prefs.providers.len())).size(13.0).color(dim(ui))));
+                ui.add(egui::Label::new(
+                    RichText::new(format!(
+                        "{} providers from model.options",
+                        self.prefs.providers.len()
+                    ))
+                    .size(13.0)
+                    .color(dim(ui)),
+                ));
             });
             if !self.prefs.models_note.is_empty() {
-                let c = if self.prefs.models_note.starts_with("Failed") { Color32::LIGHT_RED } else { dim(ui) };
-                ui.add(egui::Label::new(RichText::new(&self.prefs.models_note).size(14.0).color(c)).wrap());
+                let c = if self.prefs.models_note.starts_with("Failed") {
+                    Color32::LIGHT_RED
+                } else {
+                    dim(ui)
+                };
+                ui.add(
+                    egui::Label::new(RichText::new(&self.prefs.models_note).size(14.0).color(c))
+                        .wrap(),
+                );
             }
         });
         if refresh {
@@ -1414,7 +1810,13 @@ impl HermesApp {
                 ui.label(RichText::new(format!("{m}  ·  via {p}")).font(FontId::new(17.0, bold())));
                 ui.add_space(4.0);
                 let h = if wide { 32.0 } else { 44.0 };
-                if ui.add_enabled(self.prefs.set_model_rx.is_none(), egui::Button::new("Set as default").min_size(egui::vec2(0.0, h))).clicked() {
+                if ui
+                    .add_enabled(
+                        self.prefs.set_model_rx.is_none(),
+                        egui::Button::new("Set as default").min_size(egui::vec2(0.0, h)),
+                    )
+                    .clicked()
+                {
                     set = true;
                 }
             });
@@ -1431,14 +1833,27 @@ impl HermesApp {
             let (mut go, mut cancel) = (false, false);
             card(ui, wide).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Confirmation needed").size(15.0).color(dim(ui)));
+                ui.label(
+                    RichText::new("Confirmation needed")
+                        .size(15.0)
+                        .color(dim(ui)),
+                );
                 ui.add(egui::Label::new(RichText::new(&msg).size(15.0)).wrap());
                 let h = if wide { 32.0 } else { 44.0 };
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(self.prefs.set_model_rx.is_none(), egui::Button::new("Confirm").min_size(egui::vec2(90.0, h))).clicked() {
+                    if ui
+                        .add_enabled(
+                            self.prefs.set_model_rx.is_none(),
+                            egui::Button::new("Confirm").min_size(egui::vec2(90.0, h)),
+                        )
+                        .clicked()
+                    {
                         go = true;
                     }
-                    if ui.add(egui::Button::new("Cancel").min_size(egui::vec2(80.0, h))).clicked() {
+                    if ui
+                        .add(egui::Button::new("Cancel").min_size(egui::vec2(80.0, h)))
+                        .clicked()
+                    {
                         cancel = true;
                     }
                 });
@@ -1455,56 +1870,104 @@ impl HermesApp {
             }
         }
         ui.add_space(8.0);
-        ui.add(egui::TextEdit::singleline(&mut self.prefs.model_q).hint_text("Filter providers and models").desired_width(f32::INFINITY));
+        ui.add(
+            egui::TextEdit::singleline(&mut self.prefs.model_q)
+                .hint_text("Filter providers and models")
+                .desired_width(f32::INFINITY),
+        );
         let q = self.prefs.model_q.trim().to_lowercase();
         let providers = self.prefs.providers.clone();
         let open = self.prefs.open_provider.clone();
         let pick = self.prefs.pick.clone();
-        let (mut open_next, mut pick_next): (Option<Option<String>>, Option<(String, String)>) = (None, None);
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            if providers.is_empty() {
-                ui.add(egui::Label::new(RichText::new("No providers loaded yet.").color(dim(ui))));
-            }
-            for pr in &providers {
-                if !provider_matches(pr, &q) {
-                    continue;
+        let (mut open_next, mut pick_next): (Option<Option<String>>, Option<(String, String)>) =
+            (None, None);
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                if providers.is_empty() {
+                    ui.add(egui::Label::new(
+                        RichText::new("No providers loaded yet.").color(dim(ui)),
+                    ));
                 }
-                let is_open = open.as_deref() == Some(pr.slug.as_str());
-                let label = format!("{}  ·  {}", pr.name, pr.slug);
-                let h = if wide { 32.0 } else { 44.0 };
-                let fill = if is_open { ui.visuals().selection.bg_fill } else { ui.visuals().widgets.inactive.weak_bg_fill };
-                let b = egui::Button::new(RichText::new(label).size(if wide { 14.0 } else { 15.0 })).fill(fill).corner_radius(8).min_size(egui::vec2(ui.available_width(), h));
-                if ui.add(b).clicked() {
-                    open_next = Some(if is_open { None } else { Some(pr.slug.clone()) });
-                }
-                let tags = if is_open && !pr.warning.is_empty() { format!("{} — {}", provider_tags(pr), pr.warning) } else { provider_tags(pr) };
-                ui.add(egui::Label::new(RichText::new(tags).size(12.0).color(dim(ui))).wrap());
-                if is_open {
-                    let prov_hit = q.is_empty() || pr.slug.to_lowercase().contains(&q) || pr.name.to_lowercase().contains(&q);
-                    let models: Vec<&String> = pr.models.iter().filter(|m| prov_hit || m.to_lowercase().contains(&q)).collect();
-                    if pr.models.is_empty() {
-                        hint(ui, "This provider offers no models in the gateway's current listing.");
-                    } else if models.is_empty() {
-                        hint(ui, "No models match the filter.");
+                for pr in &providers {
+                    if !provider_matches(pr, &q) {
+                        continue;
+                    }
+                    let is_open = open.as_deref() == Some(pr.slug.as_str());
+                    let label = format!("{}  ·  {}", pr.name, pr.slug);
+                    let h = if wide { 32.0 } else { 44.0 };
+                    let fill = if is_open {
+                        ui.visuals().selection.bg_fill
                     } else {
-                        let mh = if wide { 30.0 } else { 42.0 };
-                        egui::ScrollArea::vertical().id_salt(("prefs-models", &pr.slug)).max_height(300.0).show(ui, |ui| {
-                            for m in models {
-                                let selected = pick.as_ref().is_some_and(|(pp, mm)| pp == &pr.slug && mm == m);
-                                let mfill = if selected { ui.visuals().selection.bg_fill } else { ui.visuals().widgets.inactive.weak_bg_fill };
-                                let mb = egui::Button::new(RichText::new(m.as_str()).size(if wide { 13.0 } else { 14.0 }))
-                                    .fill(mfill)
-                                    .corner_radius(6)
-                                    .min_size(egui::vec2(ui.available_width(), mh));
-                                if ui.add(mb).clicked() {
-                                    pick_next = Some((pr.slug.clone(), m.clone()));
-                                }
-                            }
-                        });
+                        ui.visuals().widgets.inactive.weak_bg_fill
+                    };
+                    let b = egui::Button::new(RichText::new(label).size(if wide {
+                        14.0
+                    } else {
+                        15.0
+                    }))
+                    .fill(fill)
+                    .corner_radius(8)
+                    .min_size(egui::vec2(ui.available_width(), h));
+                    if ui.add(b).clicked() {
+                        open_next = Some(if is_open { None } else { Some(pr.slug.clone()) });
+                    }
+                    let tags = if is_open && !pr.warning.is_empty() {
+                        format!("{} — {}", provider_tags(pr), pr.warning)
+                    } else {
+                        provider_tags(pr)
+                    };
+                    ui.add(egui::Label::new(RichText::new(tags).size(12.0).color(dim(ui))).wrap());
+                    if is_open {
+                        let prov_hit = q.is_empty()
+                            || pr.slug.to_lowercase().contains(&q)
+                            || pr.name.to_lowercase().contains(&q);
+                        let models: Vec<&String> = pr
+                            .models
+                            .iter()
+                            .filter(|m| prov_hit || m.to_lowercase().contains(&q))
+                            .collect();
+                        if pr.models.is_empty() {
+                            hint(
+                                ui,
+                                "This provider offers no models in the gateway's current listing.",
+                            );
+                        } else if models.is_empty() {
+                            hint(ui, "No models match the filter.");
+                        } else {
+                            let mh = if wide { 30.0 } else { 42.0 };
+                            egui::ScrollArea::vertical()
+                                .id_salt(("prefs-models", &pr.slug))
+                                .max_height(300.0)
+                                .show(ui, |ui| {
+                                    for m in models {
+                                        let selected = pick
+                                            .as_ref()
+                                            .is_some_and(|(pp, mm)| pp == &pr.slug && mm == m);
+                                        let mfill = if selected {
+                                            ui.visuals().selection.bg_fill
+                                        } else {
+                                            ui.visuals().widgets.inactive.weak_bg_fill
+                                        };
+                                        let mb = egui::Button::new(
+                                            RichText::new(m.as_str()).size(if wide {
+                                                13.0
+                                            } else {
+                                                14.0
+                                            }),
+                                        )
+                                        .fill(mfill)
+                                        .corner_radius(6)
+                                        .min_size(egui::vec2(ui.available_width(), mh));
+                                        if ui.add(mb).clicked() {
+                                            pick_next = Some((pr.slug.clone(), m.clone()));
+                                        }
+                                    }
+                                });
+                        }
                     }
                 }
-            }
-        });
+            });
         if let Some(o) = open_next {
             self.prefs.open_provider = o;
         }
@@ -1521,9 +1984,19 @@ impl HermesApp {
         let before = self.prefs.look.clone();
         let mut look = before.clone();
         let mode_btn = |ui: &mut egui::Ui, label: &str, sel: bool| -> bool {
-            let fill = if sel { ui.visuals().selection.bg_fill } else { ui.visuals().widgets.inactive.weak_bg_fill };
+            let fill = if sel {
+                ui.visuals().selection.bg_fill
+            } else {
+                ui.visuals().widgets.inactive.weak_bg_fill
+            };
             let h = if wide { 32.0 } else { 44.0 };
-            ui.add(egui::Button::new(RichText::new(label).size(15.0)).fill(fill).corner_radius(8).min_size(egui::vec2(88.0, h))).clicked()
+            ui.add(
+                egui::Button::new(RichText::new(label).size(15.0))
+                    .fill(fill)
+                    .corner_radius(8)
+                    .min_size(egui::vec2(88.0, h)),
+            )
+            .clicked()
         };
         card(ui, wide).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -1532,15 +2005,34 @@ impl HermesApp {
                 let h = if wide { 32.0 } else { 44.0 };
                 let sel_app = look.preset == "app";
                 let app_fill = ui.visuals().widgets.inactive.weak_bg_fill;
-                let app_stroke = Stroke::new(if sel_app { 2.0 } else { 1.0 }, if sel_app { ui.visuals().hyperlink_color } else { ui.visuals().widgets.noninteractive.bg_stroke.color });
-                let b = egui::Button::new(RichText::new("Hermes (built-in)").size(14.0)).fill(app_fill).stroke(app_stroke).corner_radius(8).min_size(egui::vec2(0.0, h));
+                let app_stroke = Stroke::new(
+                    if sel_app { 2.0 } else { 1.0 },
+                    if sel_app {
+                        ui.visuals().hyperlink_color
+                    } else {
+                        ui.visuals().widgets.noninteractive.bg_stroke.color
+                    },
+                );
+                let b = egui::Button::new(RichText::new("Hermes (built-in)").size(14.0))
+                    .fill(app_fill)
+                    .stroke(app_stroke)
+                    .corner_radius(8)
+                    .min_size(egui::vec2(0.0, h));
                 if ui.add(b).clicked() {
                     look.preset = "app".into();
                 }
                 for p in PRESETS {
-                    let pal = if look.mode == Mode::Dark { p.dark } else { p.light };
+                    let pal = if look.mode == Mode::Dark {
+                        p.dark
+                    } else {
+                        p.light
+                    };
                     let sel = look.preset == p.id;
-                    let stroke_col = if sel { parse_hex(&look.accent).unwrap_or(pal.primary) } else { pal.border };
+                    let stroke_col = if sel {
+                        parse_hex(&look.accent).unwrap_or(pal.primary)
+                    } else {
+                        pal.border
+                    };
                     let b = egui::Button::new(RichText::new(p.label).size(14.0).color(pal.fg))
                         .fill(pal.bg)
                         .stroke(Stroke::new(if sel { 2.0 } else { 1.0 }, stroke_col))
@@ -1555,7 +2047,10 @@ impl HermesApp {
             ui.add_space(8.0);
             ui.label(RichText::new("Mode").size(15.0).color(dim(ui)));
             if !dual {
-                hint(ui, "This preset ships one palette; Light/Dark does not change it.");
+                hint(
+                    ui,
+                    "This preset ships one palette; Light/Dark does not change it.",
+                );
             }
             ui.add_enabled_ui(dual, |ui| {
                 ui.horizontal(|ui| {
@@ -1581,8 +2076,19 @@ impl HermesApp {
                         Some(_) => Color32::WHITE,
                         None => ui.visuals().text_color(),
                     };
-                    let stroke = Stroke::new(if sel { 2.0 } else { 1.0 }, if sel { ui.visuals().hyperlink_color } else { ui.visuals().widgets.noninteractive.bg_stroke.color });
-                    let b = egui::Button::new(RichText::new(*name).size(13.0).color(fg)).fill(fill).stroke(stroke).corner_radius(8).min_size(egui::vec2(0.0, h));
+                    let stroke = Stroke::new(
+                        if sel { 2.0 } else { 1.0 },
+                        if sel {
+                            ui.visuals().hyperlink_color
+                        } else {
+                            ui.visuals().widgets.noninteractive.bg_stroke.color
+                        },
+                    );
+                    let b = egui::Button::new(RichText::new(*name).size(13.0).color(fg))
+                        .fill(fill)
+                        .stroke(stroke)
+                        .corner_radius(8)
+                        .min_size(egui::vec2(0.0, h));
                     if ui.add(b).clicked() {
                         look.accent = (*hex).to_string();
                     }
@@ -1591,8 +2097,16 @@ impl HermesApp {
             ui.add_space(8.0);
             let avail = ui.available_width();
             ui.spacing_mut().slider_width = (avail - 24.0).max(120.0);
-            ui.label(RichText::new(format!("Font size  {:.0}%", look.font_scale * 100.0)).size(15.0).color(dim(ui)));
-            ui.add(egui::Slider::new(&mut look.font_scale, 0.85..=1.30).step_by(0.05).show_value(false));
+            ui.label(
+                RichText::new(format!("Font size  {:.0}%", look.font_scale * 100.0))
+                    .size(15.0)
+                    .color(dim(ui)),
+            );
+            ui.add(
+                egui::Slider::new(&mut look.font_scale, 0.85..=1.30)
+                    .step_by(0.05)
+                    .show_value(false),
+            );
             ui.add_space(8.0);
             ui.label(RichText::new("Density").size(15.0).color(dim(ui)));
             ui.horizontal(|ui| {
@@ -1612,7 +2126,17 @@ impl HermesApp {
                 look = Look::default();
             }
             if !self.prefs.persist_err.is_empty() {
-                ui.add(egui::Label::new(RichText::new(format!("Failed: prefs not saved: {}", self.prefs.persist_err)).size(13.0).color(Color32::LIGHT_RED)).wrap());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "Failed: prefs not saved: {}",
+                            self.prefs.persist_err
+                        ))
+                        .size(13.0)
+                        .color(Color32::LIGHT_RED),
+                    )
+                    .wrap(),
+                );
             }
         });
         if look != before {
@@ -1633,13 +2157,23 @@ impl HermesApp {
                 card_title(ui, "Gateway status");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let h = if wide { 28.0 } else { 40.0 };
-                    if ui.add_enabled(self.prefs.status_rx.is_none(), egui::Button::new("Reload").min_size(egui::vec2(0.0, h))).clicked() {
+                    if ui
+                        .add_enabled(
+                            self.prefs.status_rx.is_none(),
+                            egui::Button::new("Reload").min_size(egui::vec2(0.0, h)),
+                        )
+                        .clicked()
+                    {
                         reload = true;
                     }
                 });
             });
             if !snote.is_empty() {
-                let c = if snote.starts_with("Failed") { Color32::LIGHT_RED } else { dim(ui) };
+                let c = if snote.starts_with("Failed") {
+                    Color32::LIGHT_RED
+                } else {
+                    dim(ui)
+                };
                 ui.add(egui::Label::new(RichText::new(&snote).size(13.0).color(c)).wrap());
             }
             match &status {
@@ -1650,7 +2184,15 @@ impl HermesApp {
                     }
                 }
             }
-            kv_row(ui, "Address", if self.settings.base_url.trim().is_empty() { "not set" } else { self.settings.base_url.trim() });
+            kv_row(
+                ui,
+                "Address",
+                if self.settings.base_url.trim().is_empty() {
+                    "not set"
+                } else {
+                    self.settings.base_url.trim()
+                },
+            );
         });
         ui.add_space(8.0);
         let machines = self.prefs.machines.clone();
@@ -1715,7 +2257,11 @@ impl HermesApp {
         }
         if refresh_m {
             self.prefs.machines_note = "Refreshing machines…".into();
-            let rx = self.prefs_call("POST", "/api/cloud/machines/refresh".into(), Some(json!({})));
+            let rx = self.prefs_call(
+                "POST",
+                "/api/cloud/machines/refresh".into(),
+                Some(json!({})),
+            );
             self.prefs.machines_rx = Some(rx);
         }
     }
@@ -1733,7 +2279,13 @@ impl HermesApp {
                 card_title(ui, "Live voice");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let h = if wide { 28.0 } else { 40.0 };
-                    if ui.add_enabled(self.prefs.voice_live_rx.is_none(), egui::Button::new("Reload").min_size(egui::vec2(0.0, h))).clicked() {
+                    if ui
+                        .add_enabled(
+                            self.prefs.voice_live_rx.is_none(),
+                            egui::Button::new("Reload").min_size(egui::vec2(0.0, h)),
+                        )
+                        .clicked()
+                    {
                         reload = true;
                     }
                 });
@@ -1741,15 +2293,36 @@ impl HermesApp {
             match &live {
                 None => hint(ui, "…"),
                 Some(l) => {
-                    kv_row(ui, "Selected", if l.selected.is_empty() { "none" } else { &l.selected });
+                    kv_row(
+                        ui,
+                        "Selected",
+                        if l.selected.is_empty() {
+                            "none"
+                        } else {
+                            &l.selected
+                        },
+                    );
                     kv_row(ui, "Mode", if l.mode.is_empty() { "none" } else { &l.mode });
                     kv_row(ui, "Available", if l.available { "yes" } else { "no" });
                     if !l.reason.is_empty() {
                         hint(ui, &l.reason);
                     }
                     for (name, ok, why) in &l.engines {
-                        let text = if *ok { format!("{name}: ready") } else if why.is_empty() { format!("{name}: not ready") } else { format!("{name}: {why}") };
-                        ui.add(egui::Label::new(RichText::new(text).size(13.0).color(if *ok { dim(ui) } else { Color32::from_rgb(0xd2, 0x99, 0x22) })).wrap());
+                        let text = if *ok {
+                            format!("{name}: ready")
+                        } else if why.is_empty() {
+                            format!("{name}: not ready")
+                        } else {
+                            format!("{name}: {why}")
+                        };
+                        ui.add(
+                            egui::Label::new(RichText::new(text).size(13.0).color(if *ok {
+                                dim(ui)
+                            } else {
+                                Color32::from_rgb(0xd2, 0x99, 0x22)
+                            }))
+                            .wrap(),
+                        );
                     }
                 }
             }
@@ -1768,12 +2341,32 @@ impl HermesApp {
             match &vcfg {
                 None => hint(ui, "…"),
                 Some(v) => {
-                    kv_row(ui, "STT", if v.stt_mode.is_empty() { "unknown" } else { &v.stt_mode });
+                    kv_row(
+                        ui,
+                        "STT",
+                        if v.stt_mode.is_empty() {
+                            "unknown"
+                        } else {
+                            &v.stt_mode
+                        },
+                    );
                     if !v.stt_reason.is_empty() {
                         hint(ui, &v.stt_reason);
                     }
-                    kv_row(ui, "TTS", if v.tts_mode.is_empty() { "unknown" } else { &v.tts_mode });
-                    kv_row(ui, "TTS available", if v.tts_available { "yes" } else { "no" });
+                    kv_row(
+                        ui,
+                        "TTS",
+                        if v.tts_mode.is_empty() {
+                            "unknown"
+                        } else {
+                            &v.tts_mode
+                        },
+                    );
+                    kv_row(
+                        ui,
+                        "TTS available",
+                        if v.tts_available { "yes" } else { "no" },
+                    );
                     if !v.tts_reason.is_empty() {
                         hint(ui, &v.tts_reason);
                     }
@@ -1789,8 +2382,15 @@ impl HermesApp {
             }
             self.fields_ui(ui, VOICE_KEYS);
             if !self.prefs.cfg_note.is_empty() {
-                let c = if self.prefs.cfg_note.starts_with("Failed") { Color32::LIGHT_RED } else { dim(ui) };
-                ui.add(egui::Label::new(RichText::new(&self.prefs.cfg_note).size(13.0).color(c)).wrap());
+                let c = if self.prefs.cfg_note.starts_with("Failed") {
+                    Color32::LIGHT_RED
+                } else {
+                    dim(ui)
+                };
+                ui.add(
+                    egui::Label::new(RichText::new(&self.prefs.cfg_note).size(13.0).color(c))
+                        .wrap(),
+                );
             }
         });
     }
@@ -1802,11 +2402,21 @@ impl HermesApp {
         card(ui, wide).show(ui, |ui| {
             ui.set_width(ui.available_width());
             card_title(ui, "This device");
-            hint(ui, "Posts a local system notification. On desktop this is a no-op.");
+            hint(
+                ui,
+                "Posts a local system notification. On desktop this is a no-op.",
+            );
             let h = if wide { 32.0 } else { 44.0 };
-            if ui.add(egui::Button::new("Send test notification").min_size(egui::vec2(0.0, h))).clicked() {
+            if ui
+                .add(egui::Button::new("Send test notification").min_size(egui::vec2(0.0, h)))
+                .clicked()
+            {
                 let sent = android::notify("Hermes", "Test notification from Settings");
-                self.prefs.notify_note = if sent { "Test notification posted.".into() } else { "System notifications are not available on this device.".into() };
+                self.prefs.notify_note = if sent {
+                    "Test notification posted.".into()
+                } else {
+                    "System notifications are not available on this device.".into()
+                };
             }
             if !self.prefs.notify_note.is_empty() {
                 hint(ui, &self.prefs.notify_note);
@@ -1821,8 +2431,15 @@ impl HermesApp {
             }
             self.fields_ui(ui, NOTIFY_KEYS);
             if !self.prefs.cfg_note.is_empty() {
-                let c = if self.prefs.cfg_note.starts_with("Failed") { Color32::LIGHT_RED } else { dim(ui) };
-                ui.add(egui::Label::new(RichText::new(&self.prefs.cfg_note).size(13.0).color(c)).wrap());
+                let c = if self.prefs.cfg_note.starts_with("Failed") {
+                    Color32::LIGHT_RED
+                } else {
+                    dim(ui)
+                };
+                ui.add(
+                    egui::Label::new(RichText::new(&self.prefs.cfg_note).size(13.0).color(c))
+                        .wrap(),
+                );
             }
         });
     }
@@ -1841,8 +2458,20 @@ impl HermesApp {
             if def.is_none() && cur.is_none() {
                 continue;
             }
-            let label = def.as_ref().map(|d| if d.desc.is_empty() { key.to_string() } else { d.desc.clone() }).unwrap_or_else(|| (*key).to_string());
-            let kind = def.as_ref().map(|d| d.kind.clone()).unwrap_or_else(|| "string".into());
+            let label = def
+                .as_ref()
+                .map(|d| {
+                    if d.desc.is_empty() {
+                        key.to_string()
+                    } else {
+                        d.desc.clone()
+                    }
+                })
+                .unwrap_or_else(|| (*key).to_string());
+            let kind = def
+                .as_ref()
+                .map(|d| d.kind.clone())
+                .unwrap_or_else(|| "string".into());
             let options = def.as_ref().map(|d| d.options.clone()).unwrap_or_default();
             ui.add_space(6.0);
             ui.add(egui::Label::new(RichText::new(label).size(15.0)).wrap());
@@ -1859,15 +2488,24 @@ impl HermesApp {
                     opts.insert(0, current.clone());
                 }
                 let mut sel = current.clone();
-                egui::ComboBox::from_id_salt(format!("prefs-sel-{key}")).selected_text(if sel.is_empty() { "(unset)" } else { sel.as_str() }).show_ui(ui, |ui| {
-                    for o in &opts {
-                        if ui.selectable_value(&mut sel, o.clone(), o).changed() {
-                            put = Some(((*key).to_string(), json!(o)));
+                egui::ComboBox::from_id_salt(format!("prefs-sel-{key}"))
+                    .selected_text(if sel.is_empty() {
+                        "(unset)"
+                    } else {
+                        sel.as_str()
+                    })
+                    .show_ui(ui, |ui| {
+                        for o in &opts {
+                            if ui.selectable_value(&mut sel, o.clone(), o).changed() {
+                                put = Some(((*key).to_string(), json!(o)));
+                            }
                         }
-                    }
-                });
+                    });
             } else if kind == "list" {
-                let text = cur.as_ref().map(|v| v.to_string()).unwrap_or_else(|| "[]".into());
+                let text = cur
+                    .as_ref()
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| "[]".into());
                 ui.add(egui::Label::new(RichText::new(text).monospace().size(13.0)).wrap());
             } else {
                 let init = cur.as_ref().map(value_text).unwrap_or_default();
@@ -1875,10 +2513,17 @@ impl HermesApp {
                 let mut clicked = false;
                 let mut val = String::new();
                 let bh = if wide { 30.0 } else { 44.0 };
-                let field_w = if wide { (ui.available_width() - 90.0).max(160.0) } else { (ui.available_width() - 86.0).max(120.0) };
+                let field_w = if wide {
+                    (ui.available_width() - 90.0).max(160.0)
+                } else {
+                    (ui.available_width() - 86.0).max(120.0)
+                };
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(entry).desired_width(field_w));
-                    if ui.add(egui::Button::new("Save").min_size(egui::vec2(64.0, bh))).clicked() {
+                    if ui
+                        .add(egui::Button::new("Save").min_size(egui::vec2(64.0, bh)))
+                        .clicked()
+                    {
                         clicked = true;
                         val = entry.clone();
                     }
@@ -1905,7 +2550,8 @@ impl HermesApp {
 
     fn put_field(&mut self, key: &str, value: Value) {
         if !self.prefs_rest_ready() {
-            self.prefs.cfg_note = "Failed: set a gateway address and token in Connection first".into();
+            self.prefs.cfg_note =
+                "Failed: set a gateway address and token in Connection first".into();
             return;
         }
         let body = json!({ "config": nest(key, value) });
@@ -1922,17 +2568,27 @@ impl HermesApp {
         let mut get_key = self.prefs.adv_key.clone();
         let mut set_key = self.prefs.adv_set_key.clone();
         let mut set_val = self.prefs.adv_set_val.clone();
-        let (mut do_get, mut chip_get, mut do_set): (bool, Option<String>, bool) = (false, None, false);
+        let (mut do_get, mut chip_get, mut do_set): (bool, Option<String>, bool) =
+            (false, None, false);
         let busy_get = self.prefs.adv_get_rx.is_some();
         let busy_set = self.prefs.adv_set_rx.is_some();
         card(ui, wide).show(ui, |ui| {
             ui.set_width(ui.available_width());
             card_title(ui, "Read config (config.get)");
-            hint(ui, "Calls the gateway's config.get RPC with the key you choose or type.");
+            hint(
+                ui,
+                "Calls the gateway's config.get RPC with the key you choose or type.",
+            );
             let ch = if wide { 26.0 } else { 36.0 };
             ui.horizontal_wrapped(|ui| {
                 for k in GET_KEYS {
-                    if ui.add(egui::Button::new(RichText::new(*k).size(12.0)).min_size(egui::vec2(0.0, ch))).clicked() {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new(*k).size(12.0))
+                                .min_size(egui::vec2(0.0, ch)),
+                        )
+                        .clicked()
+                    {
                         get_key = (*k).to_string();
                         chip_get = Some((*k).to_string());
                     }
@@ -1940,8 +2596,18 @@ impl HermesApp {
             });
             let bh = if wide { 30.0 } else { 44.0 };
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut get_key).hint_text("config key").desired_width(220.0));
-                if ui.add_enabled(client_on && !busy_get, egui::Button::new("Get").min_size(egui::vec2(70.0, bh))).clicked() {
+                ui.add(
+                    egui::TextEdit::singleline(&mut get_key)
+                        .hint_text("config key")
+                        .desired_width(220.0),
+                );
+                if ui
+                    .add_enabled(
+                        client_on && !busy_get,
+                        egui::Button::new("Get").min_size(egui::vec2(70.0, bh)),
+                    )
+                    .clicked()
+                {
                     do_get = true;
                 }
             });
@@ -1985,7 +2651,10 @@ impl HermesApp {
         }
         if do_set {
             if let Some(c) = &self.client {
-                let (key, val) = (self.prefs.adv_set_key.clone(), self.prefs.adv_set_val.clone());
+                let (key, val) = (
+                    self.prefs.adv_set_key.clone(),
+                    self.prefs.adv_set_val.clone(),
+                );
                 self.prefs.adv_out = format!("config.set {key} = {val}…");
                 let rx = c.call("config.set", json!({"key": key, "value": val}));
                 self.prefs.adv_set_rx = Some(rx);
@@ -1994,12 +2663,25 @@ impl HermesApp {
         ui.add_space(8.0);
         if !self.prefs.adv_out.is_empty() {
             let bg = ui.visuals().extreme_bg_color;
-            egui::Frame::new().fill(bg).corner_radius(10).inner_margin(10).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                egui::ScrollArea::vertical().id_salt("prefs-adv-out").max_height(260.0).show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(&self.prefs.adv_out).monospace().size(12.0)).wrap().selectable(true));
+            egui::Frame::new()
+                .fill(bg)
+                .corner_radius(10)
+                .inner_margin(10)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical()
+                        .id_salt("prefs-adv-out")
+                        .max_height(260.0)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&self.prefs.adv_out).monospace().size(12.0),
+                                )
+                                .wrap()
+                                .selectable(true),
+                            );
+                        });
                 });
-            });
         }
     }
 
@@ -2007,9 +2689,21 @@ impl HermesApp {
 
     fn about_tab(&mut self, ui: &mut egui::Ui) {
         let wide = self.wide;
-        let model = if self.model_line.is_empty() { "…".to_string() } else { self.model_line.clone() };
-        let machine = if self.machine.is_empty() { "…".to_string() } else { self.machine.clone() };
-        let addr = if self.settings.base_url.trim().is_empty() { "not set".to_string() } else { self.settings.base_url.trim().to_string() };
+        let model = if self.model_line.is_empty() {
+            "…".to_string()
+        } else {
+            self.model_line.clone()
+        };
+        let machine = if self.machine.is_empty() {
+            "…".to_string()
+        } else {
+            self.machine.clone()
+        };
+        let addr = if self.settings.base_url.trim().is_empty() {
+            "not set".to_string()
+        } else {
+            self.settings.base_url.trim().to_string()
+        };
         let conn = match self.conn {
             Conn::Off => "not connected",
             Conn::Connecting => "connecting",
@@ -2031,7 +2725,11 @@ impl HermesApp {
             kv_row(ui, "Gateway address", &addr);
             kv_row(ui, "Connection", conn);
             if let Some(g) = &gw {
-                kv_row(ui, "Gateway version", if g.is_empty() { "unknown" } else { g });
+                kv_row(
+                    ui,
+                    "Gateway version",
+                    if g.is_empty() { "unknown" } else { g },
+                );
             }
             kv_row(ui, "Model", &model);
             kv_row(ui, "Machine", &machine);
@@ -2066,11 +2764,21 @@ mod tests {
             ]
         });
         let (providers, model, provider) = parse_model_options(&sample);
-        assert_eq!(providers.len(), 5, "every provider the gateway returns must be kept");
+        assert_eq!(
+            providers.len(),
+            5,
+            "every provider the gateway returns must be kept"
+        );
         assert_eq!(model, "deepseek/deepseek-v4.1-flash-1214");
         assert_eq!(provider, "openrouter");
         let slugs: Vec<&str> = providers.iter().map(|p| p.slug.as_str()).collect();
-        for want in ["openrouter", "sable", "claude-code-cli", "codex-cli", "opencode-cli"] {
+        for want in [
+            "openrouter",
+            "sable",
+            "claude-code-cli",
+            "codex-cli",
+            "opencode-cli",
+        ] {
             assert!(slugs.contains(&want), "missing provider {want}");
         }
         let sable = providers.iter().find(|p| p.slug == "sable").unwrap();
@@ -2089,9 +2797,16 @@ mod tests {
 
     #[test]
     fn model_set_outcomes() {
-        let done = parse_model_set(&json!({"ok": true, "provider": "openrouter", "model": "openai/gpt-6.3-astra"}));
-        assert_eq!(done, SetOutcome::Done("Default model set to openai/gpt-6.3-astra via openrouter.".into()));
-        let cf = parse_model_set(&json!({"ok": false, "confirm_required": true, "confirm_message": "Expensive model"}));
+        let done = parse_model_set(
+            &json!({"ok": true, "provider": "openrouter", "model": "openai/gpt-6.3-astra"}),
+        );
+        assert_eq!(
+            done,
+            SetOutcome::Done("Default model set to openai/gpt-6.3-astra via openrouter.".into())
+        );
+        let cf = parse_model_set(
+            &json!({"ok": false, "confirm_required": true, "confirm_message": "Expensive model"}),
+        );
         assert_eq!(cf, SetOutcome::Confirm("Expensive model".into()));
         let fail = parse_model_set(&json!({"ok": false, "detail": "nope"}));
         assert_eq!(fail, SetOutcome::Failed("nope".into()));
@@ -2126,7 +2841,9 @@ mod tests {
         assert_eq!(s.gateway_rss_mb, 961);
         assert_eq!(s.disk_used_percent, 63.0);
         let rows = status_rows(&s);
-        assert!(rows.iter().any(|(k, v)| k == "Version" && v.contains("1.0.7")));
+        assert!(rows
+            .iter()
+            .any(|(k, v)| k == "Version" && v.contains("1.0.7")));
         let empty = parse_status(&json!({"gateway_running": false}));
         assert_eq!(empty.gateway_state, "stopped");
     }
@@ -2158,7 +2875,9 @@ mod tests {
 
     #[test]
     fn voice_payloads_parse() {
-        let cfg = parse_voice_cfg(&json!({"ok": true, "stt": {"mode": "relay", "reason": "browser surface"}, "tts": {"mode": "relay", "reason": "browser surface", "available": true}}));
+        let cfg = parse_voice_cfg(
+            &json!({"ok": true, "stt": {"mode": "relay", "reason": "browser surface"}, "tts": {"mode": "relay", "reason": "browser surface", "available": true}}),
+        );
         assert_eq!(cfg.stt_mode, "relay");
         assert_eq!(cfg.tts_mode, "relay");
         assert!(cfg.tts_available);
@@ -2175,16 +2894,43 @@ mod tests {
 
     #[test]
     fn qr_parsing_cases() {
-        assert_eq!(parse_qr("http://100.64.0.1:9120?token=abc123"), (Some("http://100.64.0.1:9120".into()), Some("abc123".into())));
-        assert_eq!(parse_qr("https://pc.ts.net/?token=abc&x=1"), (Some("https://pc.ts.net?x=1".into()), Some("abc".into())));
-        assert_eq!(parse_qr("http://100.64.0.1:9120#token=abc"), (Some("http://100.64.0.1:9120".into()), Some("abc".into())));
-        assert_eq!(parse_qr("{\"base_url\": \"http://h:9120\", \"token\": \"tok\"}"), (Some("http://h:9120".into()), Some("tok".into())));
-        assert_eq!(parse_qr("{\"url\":\"http://h:9120\",\"session_token\":\"tok\"}"), (Some("http://h:9120".into()), Some("tok".into())));
-        assert_eq!(parse_qr("http://h:9120 tok"), (Some("http://h:9120".into()), Some("tok".into())));
-        assert_eq!(parse_qr("http://h:9120"), (Some("http://h:9120".into()), None));
-        assert_eq!(parse_qr("only-a-token"), (None, Some("only-a-token".into())));
+        assert_eq!(
+            parse_qr("http://100.64.0.1:9120?token=abc123"),
+            (Some("http://100.64.0.1:9120".into()), Some("abc123".into()))
+        );
+        assert_eq!(
+            parse_qr("https://pc.ts.net/?token=abc&x=1"),
+            (Some("https://pc.ts.net?x=1".into()), Some("abc".into()))
+        );
+        assert_eq!(
+            parse_qr("http://100.64.0.1:9120#token=abc"),
+            (Some("http://100.64.0.1:9120".into()), Some("abc".into()))
+        );
+        assert_eq!(
+            parse_qr("{\"base_url\": \"http://h:9120\", \"token\": \"tok\"}"),
+            (Some("http://h:9120".into()), Some("tok".into()))
+        );
+        assert_eq!(
+            parse_qr("{\"url\":\"http://h:9120\",\"session_token\":\"tok\"}"),
+            (Some("http://h:9120".into()), Some("tok".into()))
+        );
+        assert_eq!(
+            parse_qr("http://h:9120 tok"),
+            (Some("http://h:9120".into()), Some("tok".into()))
+        );
+        assert_eq!(
+            parse_qr("http://h:9120"),
+            (Some("http://h:9120".into()), None)
+        );
+        assert_eq!(
+            parse_qr("only-a-token"),
+            (None, Some("only-a-token".into()))
+        );
         assert_eq!(parse_qr("   "), (None, None));
-        assert_eq!(parse_qr("hermes://h:9120?token=t"), (Some("http://h:9120".into()), Some("t".into())));
+        assert_eq!(
+            parse_qr("hermes://h:9120?token=t"),
+            (Some("http://h:9120".into()), Some("t".into()))
+        );
         assert_eq!(parse_qr("not json {"), (None, Some("not json {".into())));
     }
 
@@ -2203,12 +2949,21 @@ mod tests {
         assert_eq!(cfg_at(&cfg, "tts.provider"), Some(json!("edge")));
         assert_eq!(cfg_at(&cfg, "display.skin"), Some(json!("hermes-purple")));
         assert_eq!(cfg_at(&cfg, "display.missing"), None);
-        assert_eq!(nest("display.skin", json!("nous")), json!({"display": {"skin": "nous"}}));
-        assert_eq!(nest("agent.gateway_notify_interval", json!(30)), json!({"agent": {"gateway_notify_interval": 30}}));
+        assert_eq!(
+            nest("display.skin", json!("nous")),
+            json!({"display": {"skin": "nous"}})
+        );
+        assert_eq!(
+            nest("agent.gateway_notify_interval", json!(30)),
+            json!({"agent": {"gateway_notify_interval": 30}})
+        );
         assert_eq!(value_text(&json!(true)), "true");
         assert_eq!(value_text(&json!("x")), "x");
         assert_eq!(value_text(&json!(12.5)), "12.5");
-        assert_eq!(parse_hex("#4a84fe"), Some(Color32::from_rgb(0x4a, 0x84, 0xfe)));
+        assert_eq!(
+            parse_hex("#4a84fe"),
+            Some(Color32::from_rgb(0x4a, 0x84, 0xfe))
+        );
         assert_eq!(parse_hex("#zzzzzz"), None);
     }
 
@@ -2224,21 +2979,48 @@ mod tests {
         assert_eq!(ids.len(), PRESETS.len(), "duplicate preset id");
         let nous = preset_by_id("nous").unwrap();
         assert!(nous.dual);
-        assert_ne!(nous.light.bg, nous.dark.bg, "nous must have distinct light and dark palettes");
-        assert_eq!(preset_by_id("slate").unwrap().light.bg, Color32::from_rgb(0x0d, 0x11, 0x17));
+        assert_ne!(
+            nous.light.bg, nous.dark.bg,
+            "nous must have distinct light and dark palettes"
+        );
+        assert_eq!(
+            preset_by_id("slate").unwrap().light.bg,
+            Color32::from_rgb(0x0d, 0x11, 0x17)
+        );
     }
 
     #[test]
     fn visuals_follow_preset_mode_and_accent() {
-        let look = Look { preset: "nous".into(), mode: Mode::Dark, accent: String::new(), font_scale: 1.0, density: Density::Cozy };
+        let look = Look {
+            preset: "nous".into(),
+            mode: Mode::Dark,
+            accent: String::new(),
+            font_scale: 1.0,
+            density: Density::Cozy,
+        };
         let v = build_visuals(&look, true);
         assert_eq!(v.panel_fill, Color32::from_rgb(0x0d, 0x11, 0x17));
-        assert_eq!(v.override_text_color, Some(Color32::from_rgb(0xe6, 0xed, 0xf3)));
+        assert_eq!(
+            v.override_text_color,
+            Some(Color32::from_rgb(0xe6, 0xed, 0xf3))
+        );
         assert_eq!(v.hyperlink_color, Color32::from_rgb(0x4a, 0x84, 0xfe));
-        let light = Look { mode: Mode::Light, ..look.clone() };
-        assert_eq!(build_visuals(&light, true).panel_fill, Color32::from_rgb(0xff, 0xff, 0xff));
-        let acc = Look { accent: "#f85149".into(), ..look.clone() };
-        assert_eq!(build_visuals(&acc, true).hyperlink_color, Color32::from_rgb(0xf8, 0x51, 0x49));
+        let light = Look {
+            mode: Mode::Light,
+            ..look.clone()
+        };
+        assert_eq!(
+            build_visuals(&light, true).panel_fill,
+            Color32::from_rgb(0xff, 0xff, 0xff)
+        );
+        let acc = Look {
+            accent: "#f85149".into(),
+            ..look.clone()
+        };
+        assert_eq!(
+            build_visuals(&acc, true).hyperlink_color,
+            Color32::from_rgb(0xf8, 0x51, 0x49)
+        );
         let app = Look::default();
         assert_eq!(build_visuals(&app, true).panel_fill, D_BG);
         assert_eq!(build_visuals(&app, false).panel_fill, Color32::BLACK);
@@ -2247,7 +3029,13 @@ mod tests {
 
     #[test]
     fn look_roundtrips_through_json_with_defaults() {
-        let look = Look { preset: "catppuccin".into(), mode: Mode::Light, accent: "#8b5cf6".into(), font_scale: 1.15, density: Density::Compact };
+        let look = Look {
+            preset: "catppuccin".into(),
+            mode: Mode::Light,
+            accent: "#8b5cf6".into(),
+            font_scale: 1.15,
+            density: Density::Compact,
+        };
         let s = serde_json::to_string(&look).unwrap();
         let back: Look = serde_json::from_str(&s).unwrap();
         assert_eq!(back, look);

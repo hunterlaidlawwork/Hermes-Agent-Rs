@@ -48,7 +48,9 @@ pub fn ws_url(base: &str, token: &str) -> String {
 fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -57,28 +59,43 @@ fn urlencode(s: &str) -> String {
 impl Client {
     /// Connects and spawns the socket thread. `wake` is called after each inbound frame so the
     /// UI repaints without polling.
-    pub fn connect(url: &str, wake: impl Fn() + Send + 'static) -> Result<(Client, Receiver<Incoming>), String> {
+    pub fn connect(
+        url: &str,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<(Client, Receiver<Incoming>), String> {
         let (mut ws, _resp) = tungstenite::connect(url).map_err(|e| format!("connect: {e}"))?;
         set_read_timeout(&mut ws);
         let (in_tx, in_rx) = channel();
         let (out_tx, out_rx) = channel::<String>();
         let pending: Pending = Arc::default();
-        let client = Client { out: out_tx, pending: pending.clone(), next_id: Arc::new(AtomicU64::new(1)) };
+        let client = Client {
+            out: out_tx,
+            pending: pending.clone(),
+            next_id: Arc::new(AtomicU64::new(1)),
+        };
 
         std::thread::spawn(move || {
             let reason = loop {
                 // Drain outbound first so sends never wait on a quiet socket.
                 while let Ok(line) = out_rx.try_recv() {
                     let r = ws.send(Message::text(line));
-                    if std::env::var_os("HERMES_RPC_DEBUG").is_some() { eprintln!(">> sent {r:?}"); }
-                    if r.is_err() { break; }
+                    if std::env::var_os("HERMES_RPC_DEBUG").is_some() {
+                        eprintln!(">> sent {r:?}");
+                    }
+                    if r.is_err() {
+                        break;
+                    }
                 }
                 match ws.read() {
                     Ok(Message::Binary(b)) => {
-                        if std::env::var_os("HERMES_RPC_DEBUG").is_some() { eprintln!("<< binary {} bytes", b.len()); }
+                        if std::env::var_os("HERMES_RPC_DEBUG").is_some() {
+                            eprintln!("<< binary {} bytes", b.len());
+                        }
                     }
                     Ok(Message::Text(t)) => {
-                        if std::env::var_os("HERMES_RPC_DEBUG").is_some() { eprintln!("<< {}", t.chars().take(300).collect::<String>()); }
+                        if std::env::var_os("HERMES_RPC_DEBUG").is_some() {
+                            eprintln!("<< {}", t.chars().take(300).collect::<String>());
+                        }
                         for line in t.lines().filter(|l| !l.trim().is_empty()) {
                             dispatch(line, &pending, &in_tx);
                         }
@@ -87,7 +104,10 @@ impl Client {
                     Ok(Message::Close(f)) => break format!("closed: {f:?}"),
                     Ok(_) => {}
                     Err(tungstenite::Error::Io(e))
-                        if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) => {}
                     Err(e) => break format!("socket: {e}"),
                 }
             };
@@ -111,12 +131,21 @@ impl Client {
     }
 
     /// Blocking convenience for worker threads.
-    pub fn call_wait(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
-        self.call(method, params).recv_timeout(timeout).map_err(|_| format!("{method}: timed out"))?
+    pub fn call_wait(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        self.call(method, params)
+            .recv_timeout(timeout)
+            .map_err(|_| format!("{method}: timed out"))?
     }
 
     pub fn respond(&self, id: Value, result: Value) {
-        let _ = self.out.send(json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string());
+        let _ = self
+            .out
+            .send(json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string());
     }
 }
 
@@ -124,14 +153,20 @@ fn set_read_timeout(ws: &mut WebSocket<MaybeTlsStream<TcpStream>>) {
     // Short read timeout = the socket thread wakes often enough to flush outbound frames.
     let t = Some(Duration::from_millis(50));
     match ws.get_mut() {
-        MaybeTlsStream::Plain(s) => { let _ = s.set_read_timeout(t); }
-        MaybeTlsStream::Rustls(s) => { let _ = s.get_mut().set_read_timeout(t); }
+        MaybeTlsStream::Plain(s) => {
+            let _ = s.set_read_timeout(t);
+        }
+        MaybeTlsStream::Rustls(s) => {
+            let _ = s.get_mut().set_read_timeout(t);
+        }
         _ => {}
     }
 }
 
 fn dispatch(line: &str, pending: &Pending, in_tx: &Sender<Incoming>) {
-    let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+    let Ok(v) = serde_json::from_str::<Value>(line) else {
+        return;
+    };
     if let Some(method) = v["method"].as_str() {
         if method == "event" {
             let p = &v["params"];
@@ -141,7 +176,11 @@ fn dispatch(line: &str, pending: &Pending, in_tx: &Sender<Incoming>) {
                 p["payload"].clone(),
             ));
         } else if !v["id"].is_null() {
-            let _ = in_tx.send(Incoming::Request(v["id"].clone(), method.into(), v["params"].clone()));
+            let _ = in_tx.send(Incoming::Request(
+                v["id"].clone(),
+                method.into(),
+                v["params"].clone(),
+            ));
         }
         return;
     }
@@ -150,7 +189,12 @@ fn dispatch(line: &str, pending: &Pending, in_tx: &Sender<Incoming>) {
             let r = if v["error"].is_null() {
                 Ok(v["result"].clone())
             } else {
-                Err(format!("{} {} {}", v["error"]["code"], v["error"]["message"].as_str().unwrap_or(""), v["error"]["data"]))
+                Err(format!(
+                    "{} {} {}",
+                    v["error"]["code"],
+                    v["error"]["message"].as_str().unwrap_or(""),
+                    v["error"]["data"]
+                ))
             };
             let _ = tx.send(r);
         }
