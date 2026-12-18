@@ -42,6 +42,8 @@ fn rail_groups() -> [NavGroup; 2] {
                 ("Jarvis Game", Screen::Jarvis, Icon::Play),
                 ("Lobby", Screen::Lobby, Icon::Users),
                 ("Powerkit", Screen::Powerkit, Icon::Bolt),
+                ("Port", Screen::Port, Icon::Tray),
+                ("Craft Studio", Screen::Craft, Icon::Chip),
             ],
         ),
     ]
@@ -70,6 +72,13 @@ pub(crate) fn more_screens() -> Vec<(&'static str, Screen, Icon)> {
         ("Jarvis Game", Screen::Jarvis, Icon::Play),
         ("Lobby", Screen::Lobby, Icon::Users),
         ("Powerkit", Screen::Powerkit, Icon::Bolt),
+        ("Platform Dev", Screen::PlatformDev, Icon::Chip),
+        ("One Stack", Screen::OneStack, Icon::Bolt),
+        ("Claude Ref", Screen::ClaudeRef, Icon::Layers),
+        ("Host Exec", Screen::HostExec, Icon::Prompt),
+        ("Privacy", Screen::Privacy, Icon::Shield),
+        ("Port", Screen::Port, Icon::Tray),
+        ("Craft Studio", Screen::Craft, Icon::Chip),
         ("Settings", Screen::Settings, Icon::Gear),
     ]
 }
@@ -105,6 +114,8 @@ fn section_name(s: Screen) -> &'static str {
         Screen::ClaudeRef => "Claude Ref",
         Screen::HostExec => "Host Exec",
         Screen::Privacy => "Privacy",
+        Screen::Port => "Port",
+        Screen::Craft => "Craft Studio",
     }
 }
 
@@ -572,5 +583,70 @@ impl HermesApp {
         if !open {
             self.more_open = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Screens the phone bottom nav already reaches (Home is Chats, Chat is a conversation).
+    fn bottom_nav() -> [Screen; 5] {
+        [
+            Screen::Home,
+            Screen::Chat,
+            Screen::Agents,
+            Screen::Market,
+            Screen::Library,
+        ]
+    }
+
+    #[test]
+    fn more_sheet_covers_every_screen() {
+        let more: Vec<Screen> = more_screens().into_iter().map(|(_, s, _)| s).collect();
+        let bottom = bottom_nav();
+        for sc in Screen::ALL {
+            assert!(
+                more.contains(&sc) || bottom.contains(&sc),
+                "screen {sc:?} is unreachable on phone (not in the More sheet or the bottom nav)"
+            );
+        }
+        for (i, sc) in more.iter().enumerate() {
+            assert!(
+                !more[i + 1..].contains(sc),
+                "duplicate More sheet entry for {sc:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rail_puts_port_and_craft_in_tools_and_has_no_duplicates() {
+        let groups = rail_groups();
+        let mut all: Vec<Screen> = Vec::new();
+        let mut tools: Vec<Screen> = Vec::new();
+        let mut labels: Vec<&str> = Vec::new();
+        for (title, items) in groups {
+            for (label, sc, _) in items {
+                assert!(
+                    !all.contains(&sc),
+                    "screen {sc:?} appears twice in the rail"
+                );
+                all.push(sc);
+                labels.push(label);
+                if title == "Tools" {
+                    tools.push(sc);
+                }
+            }
+        }
+        assert!(
+            tools.contains(&Screen::Port),
+            "Port must sit in the Tools rail"
+        );
+        assert!(
+            tools.contains(&Screen::Craft),
+            "Craft Studio must sit in the Tools rail"
+        );
+        assert!(labels.contains(&"Port"));
+        assert!(labels.contains(&"Craft Studio"));
     }
 }

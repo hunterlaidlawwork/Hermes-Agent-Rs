@@ -12,6 +12,7 @@ pub mod claude_ref;
 pub mod commands;
 pub mod composer;
 pub mod council;
+pub mod craft;
 pub mod host_exec;
 pub mod inbox;
 pub mod jarvis;
@@ -23,6 +24,7 @@ pub mod market;
 pub mod messaging;
 pub mod onestack;
 pub mod platform_dev;
+pub mod port;
 pub mod powerkit;
 pub mod prefs;
 pub mod privacy;
@@ -1014,13 +1016,15 @@ enum Screen {
     HostExec,
     Jarvis,
     Privacy,
+    Port,
+    Craft,
 }
 
 impl Screen {
     /// Every screen variant, for nav coverage tests. The compiler cannot enumerate variants, so
     /// keep this list in sync with the enum (the exhaustive matches in shell.rs catch additions).
     #[allow(dead_code)]
-    pub(crate) const ALL: [Screen; 30] = [
+    pub(crate) const ALL: [Screen; 32] = [
         Screen::Home,
         Screen::Chat,
         Screen::Settings,
@@ -1051,6 +1055,8 @@ impl Screen {
         Screen::HostExec,
         Screen::Jarvis,
         Screen::Privacy,
+        Screen::Port,
+        Screen::Craft,
     ];
 }
 
@@ -1143,6 +1149,8 @@ pub struct HermesApp {
     claude_ref: claude_ref::State,
     host_exec: host_exec::State,
     jarvis: jarvis::State,
+    port: port::State,
+    craft: craft::State,
     privacy: privacy::State,
     prefs: prefs::State,
     tr: transcript::State,
@@ -1397,6 +1405,8 @@ impl HermesApp {
             claude_ref: Default::default(),
             host_exec: Default::default(),
             jarvis: Default::default(),
+            port: Default::default(),
+            craft: Default::default(),
             privacy: Default::default(),
             prefs: Default::default(),
             tr: Default::default(),
@@ -2521,6 +2531,8 @@ impl HermesApp {
             Screen::OneStack => self.onestack_open(),
             Screen::ClaudeRef => self.claude_ref_open(),
             Screen::HostExec => self.host_exec_open(),
+            Screen::Port => self.port_open(),
+            Screen::Craft => self.craft_open(),
             Screen::Jarvis => self.jarvis_open(),
             Screen::Privacy => self.privacy_open(),
             Screen::Settings => {
@@ -3410,6 +3422,8 @@ impl eframe::App for HermesApp {
                     Screen::OneStack => self.onestack_ui(ui),
                     Screen::ClaudeRef => self.claude_ref_ui(ui),
                     Screen::HostExec => self.host_exec_ui(ui),
+                    Screen::Port => self.port_ui(ui),
+                    Screen::Craft => self.craft_ui(ui),
                     Screen::Jarvis => self.jarvis_ui(ui),
                     Screen::Privacy => self.privacy_ui(ui),
                 }

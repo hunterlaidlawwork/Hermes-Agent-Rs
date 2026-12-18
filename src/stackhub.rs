@@ -64,6 +64,8 @@ fn repo_screen(name: &str) -> Option<Screen> {
         "host-exec-rs" => Some(Screen::HostExec),
         "jarvis-vr-rs" => Some(Screen::Jarvis),
         "privacy-shield" | "privacy-shield-rs" => Some(Screen::Privacy),
+        "hermes-port-rs" => Some(Screen::Port),
+        "craft-bridge-rs" => Some(Screen::Craft),
         _ => None,
     }
 }
@@ -83,6 +85,8 @@ fn screen_label(sc: Screen) -> &'static str {
         Screen::HostExec => "Host Exec",
         Screen::Jarvis => "Jarvis Game",
         Screen::Privacy => "Privacy",
+        Screen::Port => "Port",
+        Screen::Craft => "Craft Studio",
         _ => "screen",
     }
 }
