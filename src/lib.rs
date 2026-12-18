@@ -24,6 +24,7 @@ pub mod powerkit;
 pub mod terminal;
 pub mod stackhub;
 pub mod onestack;
+pub mod privacy;
 pub mod prefs;
 pub mod markdown;
 pub mod toolcards;
@@ -666,6 +667,7 @@ enum Screen {
     Terminal,
     StackHub,
     OneStack,
+    Privacy,
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -754,6 +756,7 @@ pub struct HermesApp {
     terminal: terminal::State,
     stackhub: stackhub::State,
     onestack: onestack::State,
+    privacy: privacy::State,
     prefs: prefs::State,
     tr: transcript::State,
     voice: voice::State,
@@ -969,6 +972,7 @@ impl HermesApp {
             terminal: Default::default(),
             stackhub: Default::default(),
             onestack: Default::default(),
+            privacy: Default::default(),
             prefs: Default::default(),
             tr: Default::default(),
             voice: Default::default(),
@@ -1865,6 +1869,7 @@ impl HermesApp {
             Screen::Terminal => self.terminal_open(),
             Screen::StackHub => self.stackhub_open(),
             Screen::OneStack => self.onestack_open(),
+            Screen::Privacy => self.privacy_open(),
             Screen::Settings => {
                 self.load_about();
                 self.prefs_open();
@@ -2433,6 +2438,7 @@ impl eframe::App for HermesApp {
                 Screen::Terminal => self.terminal_ui(ui),
                 Screen::StackHub => self.stackhub_ui(ui),
                 Screen::OneStack => self.onestack_ui(ui),
+                Screen::Privacy => self.privacy_ui(ui),
             }
         });
         self.more_sheet_ui(&ctx);

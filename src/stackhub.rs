@@ -57,6 +57,7 @@ fn repo_screen(name: &str) -> Option<Screen> {
         "audit-agent-rs" => Some(Screen::Audit),
         "platform-dev-rs" => Some(Screen::PlatformDev),
         "bot-avatars-rs" => Some(Screen::Agents),
+        "privacy-shield" | "privacy-shield-rs" => Some(Screen::Privacy),
         _ => None,
     }
 }
@@ -72,6 +73,7 @@ fn screen_label(sc: Screen) -> &'static str {
         Screen::Audit => "Audit",
         Screen::PlatformDev => "Platform Dev",
         Screen::Agents => "Agents",
+        Screen::Privacy => "Privacy",
         _ => "screen",
     }
 }
