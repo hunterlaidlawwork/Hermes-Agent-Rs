@@ -1,6 +1,6 @@
 [package]
 name = "hermes-mobile"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 description = "Hermes in Rust: one egui/eframe desktop and Android client for the Hermes gateway"
