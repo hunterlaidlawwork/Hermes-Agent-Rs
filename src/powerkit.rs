@@ -675,3 +675,76 @@ mod tests {
         );
     }
 }
+
+// ── Lesson guard ─────────────────────────────────────────────────────────────────────────────
+// The gateway runs `hermes-powerkit guard` at startup and session start; the Rust client does
+// the same once per process on startup/connect when the binary is installed, so rules, skills
+// and plugins an agent made are guaranteed built, deployed and in sync from every Hermes app.
+static LESSON_GUARD_STARTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn lesson_guard_binary() -> Option<std::path::PathBuf> {
+    if let Ok(p) = std::env::var("HERMES_POWERKIT_BIN") {
+        let p = std::path::PathBuf::from(p);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let cand = dir.join("hermes-powerkit");
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    let home = home_dir()?;
+    for cand in [
+        home.join(".local/bin/hermes-powerkit"),
+        home.join("projects/hermes-stack/hermes-powerkit/target/release/hermes-powerkit"),
+    ] {
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+/// Run `hermes-powerkit guard` once in a background thread if the binary exists. Never blocks.
+pub fn run_lesson_guard() {
+    if LESSON_GUARD_STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let Some(bin) = lesson_guard_binary() else {
+        return;
+    };
+    std::thread::spawn(move || {
+        match std::process::Command::new(&bin)
+            .args(["guard", "--json"])
+            .output()
+        {
+            Ok(out) => {
+                let text = String::from_utf8_lossy(&out.stdout);
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+                    let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
+                    let fixed = v
+                        .get("fixed")
+                        .and_then(|f| f.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0);
+                    let remaining = v
+                        .get("remaining")
+                        .and_then(|f| f.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0);
+                    if ok {
+                        log::info!("lesson guard: IN SYNC (fixed {fixed})");
+                    } else {
+                        log::warn!("lesson guard: DRIFT — {remaining} item(s) remain");
+                    }
+                }
+            }
+            Err(e) => log::debug!("lesson guard: {e}"),
+        }
+    });
+}

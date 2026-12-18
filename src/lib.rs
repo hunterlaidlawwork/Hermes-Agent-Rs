@@ -1466,6 +1466,7 @@ impl HermesApp {
         if have_token {
             app.connect(&cc.egui_ctx);
         }
+        powerkit::run_lesson_guard();
         app
     }
 
@@ -1492,6 +1493,7 @@ impl HermesApp {
             return;
         }
         self.persist_settings();
+        powerkit::run_lesson_guard();
         self.conn = Conn::Connecting;
         self.status = "Connecting…".into();
         self.client = None;
