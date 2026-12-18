@@ -67,36 +67,7 @@ impl Default for Look {
 }
 
 fn look_path() -> Option<PathBuf> {
-    #[cfg(target_os = "android")]
-    {
-        return android_files_dir().map(|d| d.join("prefs.json"));
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let base = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| home_dir().map(|h| h.join(".config")))?;
-        Some(base.join("hermes-mobile").join("prefs.json"))
-    }
-}
-
-/// App-private files dir on Android (`getFilesDir()`), where the app may write without permissions.
-#[cfg(target_os = "android")]
-fn android_files_dir() -> Option<PathBuf> {
-    use jni::objects::{JObject, JString};
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
-    let mut env = vm.attach_current_thread().ok()?;
-    let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
-    let f = env.call_method(&activity, "getFilesDir", "()Ljava/io/File;", &[]).ok()?.l().ok()?;
-    if f.is_null() {
-        return None;
-    }
-    let path = env.call_method(&f, "getAbsolutePath", "()Ljava/lang/String;", &[]).ok()?.l().ok()?;
-    let s = env.call_method(&path, "toString", "()Ljava/lang/String;", &[]).ok()?.l().ok()?;
-    let js = JString::from(s);
-    let out: String = env.get_string(&js).ok()?.into();
-    Some(PathBuf::from(out))
+    secrets::config_dir().map(|d| d.join("prefs.json"))
 }
 
 fn load_look() -> Option<Look> {

@@ -7,8 +7,9 @@
 //! the deterministic synthesis (council.rs::synthesis), non-overwriting receipts (council.rs::save_receipt),
 //! the OpenRouter free-model filter (model.rs::parse_free_models) and UTC dates (date.rs).
 //! Not ported: `sync` (needs the hermes CLI), the until-done multi-round loop, the daily today.md.
-//! Keys are pasted here and kept in an app-private file (0600). They are never logged, never put in
-//! receipts, and scrubbed from every error text before it is shown or saved.
+//! Keys are pasted here and kept in the OS keychain (0600 file fallback; see `secrets.rs`).
+//! They are never logged, never put in receipts, and scrubbed from every error text before it
+//! is shown or saved.
 use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -166,6 +167,64 @@ struct ModelCache {
 
 fn load_json<T: for<'a> Deserialize<'a> + Default>(name: &str) -> T {
     std::fs::read_to_string(data_dir().join(name)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Loads council keys from the secure store. A legacy plaintext `keys.json` is migrated into
+/// the store on startup and then removed. Store values win over the legacy file.
+fn load_keys(store: &secrets::Store, legacy_path: &std::path::Path) -> BTreeMap<String, String> {
+    let mut out: BTreeMap<String, String> = std::fs::read_to_string(legacy_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    if !out.is_empty() {
+        let mut all_moved = true;
+        for (name, value) in &out {
+            let v = value.trim();
+            if v.is_empty() {
+                continue;
+            }
+            if store.set(&secrets::council_account(name), v).is_err() {
+                all_moved = false;
+            }
+        }
+        if all_moved {
+            let _ = std::fs::remove_file(legacy_path);
+        }
+    }
+    for d in DEFS {
+        for var in [d.env_var, d.extra_env] {
+            if var.is_empty() {
+                continue;
+            }
+            if let Some(v) = store.get(&secrets::council_account(var)).filter(|v| !v.trim().is_empty()) {
+                out.insert(var.to_string(), v);
+            }
+        }
+    }
+    out
+}
+
+/// Saves provider keys and extra values (account ids) to the secure store, deletes cleared
+/// entries, and removes any legacy plaintext `keys.json`.
+fn save_keys(store: &secrets::Store, keys: &BTreeMap<String, String>, legacy_path: &std::path::Path) -> Result<(), String> {
+    let mut first_err: Option<String> = None;
+    for d in DEFS {
+        for var in [d.env_var, d.extra_env] {
+            if var.is_empty() {
+                continue;
+            }
+            let account = secrets::council_account(var);
+            let val = keys.get(var).map(|v| v.trim()).unwrap_or("");
+            let r = if val.is_empty() { store.delete(&account) } else { store.set(&account, val) };
+            if let Err(e) = r {
+                if first_err.is_none() {
+                    first_err = Some(format!("{var}: {e}"));
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_file(legacy_path);
+    match first_err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 fn now_unix() -> u64 {
@@ -625,8 +684,9 @@ fn open_link(ui: &mut egui::Ui, label: &str, url: &str) {
 impl HermesApp {
     /// Called each time the user navigates here: load keys, prefs, the cached model list and past runs.
     pub(crate) fn council_open(&mut self) {
+        let store = self.secrets.clone();
         let c = &mut self.council;
-        c.keys = load_json("keys.json");
+        c.keys = load_keys(&store, &data_dir().join("keys.json"));
         c.prefs = load_json("prefs.json");
         let cache: ModelCache = load_json("openrouter-free.json");
         c.or_models = cache.models;
@@ -653,8 +713,7 @@ impl HermesApp {
     }
 
     fn council_save_keys(&mut self) {
-        let text = serde_json::to_string_pretty(&self.council.keys).unwrap_or_default();
-        if let Err(e) = write_private(&data_dir().join("keys.json"), &text) {
+        if let Err(e) = save_keys(&self.secrets, &self.council.keys, &data_dir().join("keys.json")) {
             self.council.msg = format!("Failed: could not save keys: {e}");
         }
     }
@@ -957,7 +1016,7 @@ impl HermesApp {
                 ui.spinner();
             }
         });
-        muted(ui, wide, &format!("Keys stay on this device in an app-private file ({}). They are only sent to their own provider and are never logged or saved in receipts. OpenRouter free list: {} models{}.", data_dir().display(), self.council.or_models.len(), if self.council.or_fetched == 0 { ", never fetched".to_string() } else { format!(", fetched {}", utc_stamp(self.council.or_fetched)) }));
+        muted(ui, wide, &format!("Keys stay on this device in the system keychain (0600 file fallback). They are only sent to their own provider and are never logged or saved in receipts. OpenRouter free list: {} models{}.", self.council.or_models.len(), if self.council.or_fetched == 0 { ", never fetched".to_string() } else { format!(", fetched {}", utc_stamp(self.council.or_fetched)) }));
         for seat in seats {
             let d = seat.def;
             let head = format!("{}  -  {}", d.name, if seat.ready { "ready" } else { seat.reason.as_str() });
@@ -1214,6 +1273,31 @@ mod tests {
         write_private(&path, "second").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn council_keys_migrate_to_secure_store_and_clear_plaintext() {
+        let dir = std::env::temp_dir().join(format!("council-secrets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let legacy = dir.join("keys.json");
+        std::fs::write(&legacy, r#"{"GROQ_API_KEY":"gsk-old","CLOUDFLARE_ACCOUNT_ID":"acc1"}"#).unwrap();
+        let store = secrets::Store::memory();
+        let keys = load_keys(&store, &legacy);
+        assert_eq!(keys.get("GROQ_API_KEY").map(String::as_str), Some("gsk-old"));
+        assert_eq!(keys.get("CLOUDFLARE_ACCOUNT_ID").map(String::as_str), Some("acc1"));
+        assert_eq!(store.get(&secrets::council_account("GROQ_API_KEY")).as_deref(), Some("gsk-old"));
+        assert!(!legacy.exists(), "legacy plaintext keys.json must be removed after migration");
+
+        let mut next = keys.clone();
+        next.remove("GROQ_API_KEY");
+        next.insert("COHERE_API_KEY".into(), "co-new".into());
+        save_keys(&store, &next, &legacy).unwrap();
+        assert_eq!(store.get(&secrets::council_account("GROQ_API_KEY")), None);
+        assert_eq!(store.get(&secrets::council_account("CLOUDFLARE_ACCOUNT_ID")).as_deref(), Some("acc1"));
+        assert_eq!(store.get(&secrets::council_account("COHERE_API_KEY")).as_deref(), Some("co-new"));
+        assert!(!legacy.exists(), "saving keys must not recreate plaintext keys.json");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

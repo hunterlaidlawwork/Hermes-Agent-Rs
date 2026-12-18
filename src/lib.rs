@@ -29,6 +29,7 @@ pub mod avatars;
 pub mod android;
 pub mod voice;
 pub mod rpc;
+pub mod secrets;
 
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver};
@@ -493,7 +494,10 @@ fn render_reply(ui: &mut egui::Ui, text: &str) {
 pub struct Settings {
     /// Webapp address, e.g. `http://100.x.y.z:9120` (Tailscale) or `http://192.168.x.y:9120` (LAN).
     pub base_url: String,
-    /// Deployment session token (`~/.hermes/webapp/deployment-token` on the PC).
+    /// Deployment session token (`~/.hermes/webapp/deployment-token` on the PC). Held in memory
+    /// only: the secure store (OS keychain / 0600 file) persists it, and `skip_serializing` keeps
+    /// it out of eframe's plaintext storage. `default` still reads legacy values for migration.
+    #[serde(default, skip_serializing)]
     pub token: String,
 }
 
@@ -669,6 +673,11 @@ enum Conn {
 
 pub struct HermesApp {
     settings: Settings,
+    /// OS keychain / 0600 file store for the gateway token and council keys.
+    secrets: secrets::Store,
+    /// True after migrating a legacy plaintext token: forces an immediate eframe save so the
+    /// old plaintext token is scrubbed from app.ron on the first frame.
+    scrub_legacy_storage: bool,
     screen: Screen,
     conn: Conn,
     status: String,
@@ -856,6 +865,19 @@ fn nanos() -> u128 {
 impl HermesApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut settings: Settings = cc.storage.and_then(|st| eframe::get_value(st, KEY_SETTINGS)).unwrap_or_default();
+        let secrets = secrets::Store::open();
+        // Migrate any legacy plaintext token out of eframe storage (and defensively out of
+        // prefs.json) into the secure store. `adopt_gateway_token` also loads the stored token
+        // when there is no legacy value. Saving later scrubs the token from app.ron, and
+        // `scrub_legacy_storage` triggers that save on the first frame.
+        let legacy_token = std::mem::take(&mut settings.token);
+        let mut scrub_legacy_storage = !legacy_token.trim().is_empty();
+        settings.token = secrets::adopt_gateway_token(&secrets, &legacy_token);
+        if let Some(p) = secrets::config_dir().map(|d| d.join("prefs.json")) {
+            if secrets::migrate_token_from_json(&p, &secrets) {
+                scrub_legacy_storage = true;
+            }
+        }
         // Desktop launch override, e.g. `HERMES_TOKEN=$(cat ~/.hermes/webapp/deployment-token) hermes-mobile-desktop`.
         if let Ok(u) = std::env::var("HERMES_URL") {
             settings.base_url = u;
@@ -869,6 +891,8 @@ impl HermesApp {
         let have_token = !settings.token.trim().is_empty();
         let mut app = Self {
             settings,
+            secrets,
+            scrub_legacy_storage,
             screen: if have_token { Screen::Home } else { Screen::Settings },
             conn: Conn::Off,
             status: String::new(),
@@ -2277,7 +2301,29 @@ impl HermesApp {
 
 impl eframe::App for HermesApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        // eframe storage is plaintext: persist only non-secret settings (base_url). Settings.token
+        // is `skip_serializing`, so it never reaches app.ron.
         eframe::set_value(storage, KEY_SETTINGS, &self.settings);
+        // Keep the secure store in sync with the token field (the only source of the token now).
+        let token = self.settings.token.trim();
+        let res = if token.is_empty() {
+            self.secrets.delete(secrets::GATEWAY_ACCOUNT)
+        } else {
+            self.secrets.set(secrets::GATEWAY_ACCOUNT, token)
+        };
+        if let Err(e) = res {
+            log::warn!("could not persist gateway token: {e}");
+        }
+        self.scrub_legacy_storage = false;
+    }
+
+    /// Save right away after a legacy-token migration so app.ron stops containing the token.
+    fn auto_save_interval(&self) -> Duration {
+        if self.scrub_legacy_storage {
+            Duration::ZERO
+        } else {
+            Duration::from_secs(30)
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -2388,4 +2434,61 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
     let _ = ANDROID_APP.set(app.clone());
     let options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
     eframe::run_native("Hermes", options, Box::new(|cc| Ok(Box::new(HermesApp::new(cc))))).unwrap();
+}
+
+#[cfg(test)]
+mod secret_storage_tests {
+    use super::*;
+    use eframe::Storage as _;
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    struct MemStorage(HashMap<String, String>);
+
+    impl eframe::Storage for MemStorage {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.to_string(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+
+    #[derive(Serialize)]
+    struct LegacySettings {
+        base_url: String,
+        token: String,
+    }
+
+    #[test]
+    fn eframe_migration_moves_token_and_clears_plaintext() {
+        let mut storage = MemStorage::default();
+        // Simulate an old build: plaintext token in eframe storage.
+        eframe::set_value(&mut storage, KEY_SETTINGS, &LegacySettings { base_url: "http://h:9120".into(), token: "legacy-tok".into() });
+        assert!(storage.get_string(KEY_SETTINGS).unwrap().contains("legacy-tok"));
+
+        let legacy: Settings = eframe::get_value(&storage, KEY_SETTINGS).unwrap();
+        assert_eq!(legacy.token, "legacy-tok");
+        let store = secrets::Store::memory();
+        let token = secrets::adopt_gateway_token(&store, &legacy.token);
+        assert_eq!(token, "legacy-tok");
+        assert_eq!(store.get(secrets::GATEWAY_ACCOUNT).as_deref(), Some("legacy-tok"));
+
+        // What save() now writes: base_url only, token omitted.
+        let clean = Settings { base_url: legacy.base_url.clone(), token };
+        eframe::set_value(&mut storage, KEY_SETTINGS, &clean);
+        let raw = storage.get_string(KEY_SETTINGS).unwrap();
+        assert!(!raw.contains("legacy-tok"), "token stayed in plaintext storage: {raw}");
+        assert!(raw.contains("http://h:9120"));
+
+        // Next launch: token comes back from the secure store, base_url from eframe storage.
+        let loaded: Settings = eframe::get_value(&storage, KEY_SETTINGS).unwrap();
+        assert!(loaded.token.is_empty(), "token must not come from eframe storage");
+        assert_eq!(loaded.base_url, "http://h:9120");
+        assert_eq!(secrets::adopt_gateway_token(&store, &loaded.token), "legacy-tok");
+    }
 }

@@ -32,6 +32,9 @@ rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "t
 [target.'cfg(not(target_os = "android"))'.dependencies]
 portable-pty = "0.9"
 vte = "0.15"
+# OS keychain for the gateway token and provider keys (secret-service on Linux,
+# Windows Credential Manager, macOS Keychain). Falls back to a 0600 file.
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "apple-native", "windows-native"] }
 
 # Windows and macOS: native file dialogs (rfd default backend).
 [target.'cfg(not(any(target_os = "android", target_os = "linux")))'.dependencies]
