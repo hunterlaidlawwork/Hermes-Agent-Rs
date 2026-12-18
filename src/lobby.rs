@@ -121,6 +121,16 @@ fn error_text(v: &Value) -> Option<String> {
     Some(t.to_string())
 }
 
+/// `(planner, brain, auto_mode)` from a `/api/toggles` response. A missing field reads as ON:
+/// the lobby's defaults are all ON, so an older board that omits a key still shows enabled.
+fn toggle_flags(v: &Value) -> (bool, bool, bool) {
+    (
+        v["planner"].as_bool().unwrap_or(true),
+        v["brain"].as_bool().unwrap_or(true),
+        v["auto_mode"].as_bool().unwrap_or(true),
+    )
+}
+
 /// Parse the hub's `/ask` response (`{ok, result, summary, receipt}`).
 fn parse_ask(resp: &Value) -> AskView {
     let result = &resp["result"];
@@ -325,6 +335,13 @@ pub(crate) struct State {
     post_msg: String,
     note: String,
     idea: String,
+    // board toggles: planner / master brain / auto mode (ON by default on the board)
+    toggles_rx: Option<Answer>,
+    toggle_post_rx: Option<Answer>,
+    toggles_msg: String,
+    planner_on: bool,
+    brain_on: bool,
+    auto_on: bool,
 }
 
 impl Default for State {
@@ -368,6 +385,12 @@ impl Default for State {
             post_msg: String::new(),
             note: String::new(),
             idea: String::new(),
+            toggles_rx: None,
+            toggle_post_rx: None,
+            toggles_msg: String::new(),
+            planner_on: true,
+            brain_on: true,
+            auto_on: true,
         }
     }
 }
@@ -502,6 +525,23 @@ impl HermesApp {
         }
         self.lobby_check_hub();
         self.lobby_load_brief();
+        self.lobby_load_toggles();
+    }
+
+    /// `GET /api/toggles` -> (planner, brain, auto_mode); a missing field stays ON (the default).
+    fn lobby_toggles_url(&self) -> String {
+        format!("{}/api/toggles", self.lobby.board_url.trim().trim_end_matches('/'))
+    }
+
+    fn lobby_load_toggles(&mut self) {
+        let u = self.lobby_toggles_url();
+        self.lobby.toggles_rx = Some(self.lobby_call("GET", u, self.lobby.board_token.clone(), None, 8));
+    }
+
+    fn lobby_set_toggle(&mut self, key: &'static str, on: bool) {
+        let u = self.lobby_toggles_url();
+        self.lobby.toggle_post_rx = Some(self.lobby_call("POST", u, self.lobby.board_token.clone(), Some(json!({ key: on })), 8));
+        self.lobby.toggles_msg = format!("Saving {key}…");
     }
 
     fn lobby_load_brief(&mut self) {
@@ -641,17 +681,57 @@ impl HermesApp {
                 l.board = Some(r);
             }
         }
+        let mut reload_board = false;
         if let Some(rx) = &l.post_rx {
             if let Ok(r) = rx.try_recv() {
                 l.post_rx = None;
                 match r {
                     Ok(_) => {
                         l.post_msg = "Posted.".into();
-                        self.lobby_load_board();
+                        reload_board = true;
                     }
                     Err(e) => l.post_msg = format!("Failed: {e}"),
                 }
             }
+        }
+        let mut reload_toggles = false;
+        if let Some(rx) = &l.toggles_rx {
+            if let Ok(r) = rx.try_recv() {
+                l.toggles_rx = None;
+                match r {
+                    Ok(v) => {
+                        let (p, b, a) = toggle_flags(&v);
+                        l.planner_on = p;
+                        l.brain_on = b;
+                        l.auto_on = a;
+                    }
+                    Err(e) => l.toggles_msg = format!("Failed: {e}"),
+                }
+            }
+        }
+        if let Some(rx) = &l.toggle_post_rx {
+            if let Ok(r) = rx.try_recv() {
+                l.toggle_post_rx = None;
+                match r {
+                    Ok(v) => {
+                        let (p, b, a) = toggle_flags(&v);
+                        l.planner_on = p;
+                        l.brain_on = b;
+                        l.auto_on = a;
+                        l.toggles_msg = "Saved — applies at once and persists across restarts.".into();
+                    }
+                    Err(e) => {
+                        l.toggles_msg = format!("Failed: {e}");
+                        reload_toggles = true;
+                    }
+                }
+            }
+        }
+        if reload_board {
+            self.lobby_load_board();
+        }
+        if reload_toggles {
+            self.lobby_load_toggles();
         }
     }
 
@@ -1179,6 +1259,52 @@ impl HermesApp {
         });
         if load {
             self.lobby_load_board();
+            self.lobby_load_toggles();
+        }
+        // Three board toggles: planner, master brain, auto mode (ON by default; host token needed).
+        let toggle_busy = self.lobby.toggle_post_rx.is_some();
+        let mut t_planner = self.lobby.planner_on;
+        let mut t_brain = self.lobby.brain_on;
+        let mut t_auto = self.lobby.auto_on;
+        let mut changed: Option<(&'static str, bool)> = None;
+        let mut refresh_toggles = false;
+        lobby_card(wide, ui, |ui| {
+            ui.label(RichText::new("Assistant features — Planner, Master brain, Auto mode").size(16.0).color(if self.wide { D_HEAD } else { Color32::WHITE }));
+            ui.label(
+                RichText::new("All three are ON by default. Changes go to the board's /api/toggles, apply at once and persist; changing them needs the host token.")
+                    .color(MUTED)
+                    .size(12.0),
+            );
+            ui.horizontal_wrapped(|ui| {
+                ui.add_enabled_ui(!toggle_busy, |ui| {
+                    if ui.checkbox(&mut t_planner, "Planner").changed() {
+                        changed = Some(("planner", t_planner));
+                    }
+                    if ui.checkbox(&mut t_brain, "Master brain").changed() {
+                        changed = Some(("brain", t_brain));
+                    }
+                    if ui.checkbox(&mut t_auto, "Auto mode").changed() {
+                        changed = Some(("auto_mode", t_auto));
+                    }
+                });
+                if toggle_busy {
+                    ui.spinner();
+                }
+                refresh_toggles = lobby_btn(wide, ui, "Refresh toggles").clicked();
+            });
+            if !self.lobby.toggles_msg.is_empty() {
+                let c = if self.lobby.toggles_msg.starts_with("Failed") { Color32::LIGHT_RED } else { MUTED };
+                ui.colored_label(c, &self.lobby.toggles_msg);
+            }
+        });
+        self.lobby.planner_on = t_planner;
+        self.lobby.brain_on = t_brain;
+        self.lobby.auto_on = t_auto;
+        if let Some((key, on)) = changed {
+            self.lobby_set_toggle(key, on);
+        }
+        if refresh_toggles {
+            self.lobby_load_toggles();
         }
         let board = self.lobby.board.clone();
         let head = if wide { D_HEAD } else { Color32::WHITE };
@@ -1419,6 +1545,17 @@ mod tests {
         let p = parse_invite("lobby://join?url=http%3A%2F%2Fhost%3A8790&token=zz").unwrap();
         assert_eq!((p.base.as_str(), p.token.as_str()), ("http://host:8790", "zz"));
         assert!(parse_invite("").is_none());
+    }
+
+    #[test]
+    fn toggle_flags_default_on() {
+        // The board's defaults are all ON, so a missing field must read as enabled.
+        assert_eq!(toggle_flags(&json!({})), (true, true, true));
+        assert_eq!(toggle_flags(&json!({"planner": false, "brain": true, "auto_mode": false})), (false, true, false));
+        assert_eq!(
+            toggle_flags(&json!({"planner": true, "brain": false, "auto_mode": true, "defaults": {"planner": true}})),
+            (true, false, true)
+        );
     }
 
     #[test]
