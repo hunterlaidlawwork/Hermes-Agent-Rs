@@ -927,14 +927,12 @@ fn find_math(c: &[char], from: usize) -> Option<usize> {
                 continue;
             }
             '\n' => return None,
-            '$' => {
-                if i > from && !c[i - 1].is_whitespace() {
-                    if i + 1 < c.len() && c[i + 1] == '$' {
-                        i += 2;
-                        continue;
-                    }
-                    return Some(i);
+            '$' if i > from && !c[i - 1].is_whitespace() => {
+                if i + 1 < c.len() && c[i + 1] == '$' {
+                    i += 2;
+                    continue;
                 }
+                return Some(i);
             }
             _ => {}
         }
@@ -1188,17 +1186,22 @@ fn fmt_for(st: &MdStyle, look: &Look) -> egui::text::TextFormat {
         FontFamily::Proportional
     };
     let color = if st.link { look.accent } else { st.color };
-    let mut f = egui::text::TextFormat::default();
-    f.font_id = FontId::new(st.size, fam);
-    f.color = color;
-    f.italics = st.italic;
-    if st.strike {
-        f.strikethrough = Stroke::new(1.0, color);
+    egui::text::TextFormat {
+        font_id: FontId::new(st.size, fam),
+        color,
+        italics: st.italic,
+        strikethrough: if st.strike {
+            Stroke::new(1.0, color)
+        } else {
+            Stroke::NONE
+        },
+        underline: if st.link {
+            Stroke::new(1.0, look.accent)
+        } else {
+            Stroke::NONE
+        },
+        ..Default::default()
     }
-    if st.link {
-        f.underline = Stroke::new(1.0, look.accent);
-    }
-    f
 }
 
 fn push_inlines(

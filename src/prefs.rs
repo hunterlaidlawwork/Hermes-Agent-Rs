@@ -501,7 +501,7 @@ impl HermesApp {
             let want_dark = match p.mode {
                 Mode::Dark => true,
                 Mode::Light => false,
-                Mode::System => ctx.system_theme().map_or(true, |t| t == egui::Theme::Dark),
+                Mode::System => ctx.system_theme().is_none_or(|t| t == egui::Theme::Dark),
             };
             let (pal, dark) = match (&pr.light, want_dark) {
                 (Some(l), false) => (l, false),
@@ -1407,7 +1407,7 @@ impl HermesApp {
                     let dark_now = match self.prefs.p.mode {
                         Mode::Dark => true,
                         Mode::Light => false,
-                        Mode::System => ctx.system_theme().map_or(true, |t| t == egui::Theme::Dark),
+                        Mode::System => ctx.system_theme().is_none_or(|t| t == egui::Theme::Dark),
                     };
                     let pal = match (&pr.light, dark_now) {
                         (Some(l), false) => l,

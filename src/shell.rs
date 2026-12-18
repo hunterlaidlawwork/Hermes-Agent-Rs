@@ -3,9 +3,14 @@
 //! Everything in the parent module is reachable via `super::*`.
 use super::*;
 
+/// One entry in a nav group: label, target screen, icon.
+type NavEntry = (&'static str, Screen, Icon);
+/// A titled group of nav entries.
+type NavGroup = (&'static str, Vec<NavEntry>);
+
 /// Rail sections, in official order. "Workspace" is the daily surface; "Tools" is everything
 /// else the app carries. Inbox sits at the foot as Notifications, Settings is the last pin.
-fn rail_groups() -> [(&'static str, Vec<(&'static str, Screen, Icon)>); 2] {
+fn rail_groups() -> [NavGroup; 2] {
     [
         (
             "Workspace",
@@ -160,7 +165,8 @@ fn icon_btn(ui: &mut egui::Ui, icon: Icon) -> egui::Response {
     r
 }
 
-/// One phone bottom-nav cell: icon over label, >= 44px tall, accent when current.
+/// One phone bottom-nav cell: icon over label, 56px tall, accent when current. `w` is the exact
+/// cell width the caller computed (five equal cells), so the fifth tab never falls off the edge.
 fn phone_nav_item(
     ui: &mut egui::Ui,
     w: f32,
@@ -168,7 +174,7 @@ fn phone_nav_item(
     icon: Icon,
     active: bool,
 ) -> egui::Response {
-    let (r, p) = ui.allocate_painter(egui::vec2(w.max(44.0), 56.0), Sense::click());
+    let (r, p) = ui.allocate_painter(egui::vec2(w.max(1.0), 56.0), Sense::click());
     let color = if active { ACCENT } else { MUTED };
     if active {
         p.rect_filled(
@@ -439,8 +445,9 @@ impl HermesApp {
     }
 
     /// Phone bottom navigation: Chats, Agents, Market, Library, More. Shown on every screen but
-    /// Chat (the composer owns the bottom there and Back returns to Chats).
-    pub(crate) fn phone_nav_ui(&mut self, ui: &mut egui::Ui) {
+    /// Chat (the composer owns the bottom there and Back returns to Chats). `bottom_inset` is the
+    /// gesture/nav bar height in points; the panel grows by it so the tabs sit above the pill.
+    pub(crate) fn phone_nav_ui(&mut self, ui: &mut egui::Ui, bottom_inset: f32) {
         let items: [(&str, Screen, Icon); 4] = [
             ("Chats", Screen::Home, Icon::Chat),
             ("Agents", Screen::Agents, Icon::Agent),
@@ -449,17 +456,25 @@ impl HermesApp {
         ];
         let mut goto: Option<Screen> = None;
         let mut more = false;
+        let inset = bottom_inset.clamp(0.0, 96.0);
         egui::Panel::bottom("phone_nav")
-            .exact_size(64.0)
+            .exact_size(60.0 + inset)
             .show_separator_line(true)
             .frame(
                 egui::Frame::new()
                     .fill(Color32::from_rgb(8, 8, 10))
-                    .inner_margin(egui::Margin::symmetric(3, 2)),
+                    .inner_margin(egui::Margin {
+                        left: 0,
+                        right: 0,
+                        top: 2,
+                        bottom: 2 + inset.round() as i8,
+                    }),
             )
             .show(ui, |ui| {
+                // Five equal cells, no gap between them: 5 * floor(w / 5) <= w, so all fit.
+                ui.spacing_mut().item_spacing.x = 0.0;
                 ui.horizontal(|ui| {
-                    let w = ((ui.available_width() - 8.0) / 5.0).max(44.0);
+                    let w = (ui.available_width() / 5.0).floor();
                     for (label, sc, icon) in items {
                         let active = self.screen == sc
                             || (sc == Screen::Home && self.screen == Screen::Chat);
@@ -496,7 +511,13 @@ impl HermesApp {
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .anchor(Align2::CENTER_BOTTOM, [0.0, -72.0])
+            .anchor(
+                Align2::CENTER_BOTTOM,
+                [
+                    0.0,
+                    -(72.0 + android::safe_inset(ctx.pixels_per_point()).bottom),
+                ],
+            )
             .default_width(w)
             .max_width(w + 16.0)
             .frame(

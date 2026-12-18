@@ -394,7 +394,7 @@ fn artifact_label(value: &str) -> String {
         let after = value.split_once("://").map(|(_, r)| r).unwrap_or(value);
         let path = after.split(['?', '#']).next().unwrap_or(after);
         let path = path.find('/').map(|i| &path[i..]).unwrap_or("");
-        if let Some(last) = path.split('/').filter(|s| !s.is_empty()).next_back() {
+        if let Some(last) = path.split('/').rfind(|s| !s.is_empty()) {
             return percent_decode(last);
         }
         return after.to_string();
@@ -402,8 +402,7 @@ fn artifact_label(value: &str) -> String {
     percent_decode(
         value
             .split(['/', '\\'])
-            .filter(|s| !s.is_empty())
-            .next_back()
+            .rfind(|s| !s.is_empty())
             .unwrap_or(value),
     )
 }
@@ -764,10 +763,7 @@ fn collect_from_text(text: &str, produced: bool, push: &mut impl FnMut(String, b
 fn unquote_media_value(value: &str) -> String {
     let trimmed = value.trim();
     if let Some(q) = trimmed.chars().next() {
-        if trimmed.len() >= 2
-            && trimmed.chars().next_back() == Some(q)
-            && matches!(q, '"' | '\'' | '`')
-        {
+        if trimmed.len() >= 2 && trimmed.ends_with(q) && matches!(q, '"' | '\'' | '`') {
             return trimmed[1..trimmed.len() - 1].to_string();
         }
     }
@@ -1395,7 +1391,7 @@ fn decode_data_url(url: &str) -> Result<Vec<u8>, String> {
     }
     use base64::Engine as _;
     base64::engine::general_purpose::STANDARD
-        .decode(b64.trim().split_whitespace().collect::<String>())
+        .decode(b64.split_whitespace().collect::<String>())
         .map_err(|e| format!("base64: {e}"))
 }
 
@@ -1804,14 +1800,16 @@ impl HermesApp {
         let Some(item) = self.library.items.get(idx).cloned() else {
             return;
         };
-        let mut pv = Preview::default();
-        pv.item = Some(item.clone());
-        pv.mode = match item.kind {
-            Kind::Image => PvMode::Image,
-            Kind::File => PvMode::Text,
-            Kind::Link => PvMode::Link,
+        let mut pv = Preview {
+            item: Some(item.clone()),
+            mode: match item.kind {
+                Kind::Image => PvMode::Image,
+                Kind::File => PvMode::Text,
+                Kind::Link => PvMode::Link,
+            },
+            loading: true,
+            ..Default::default()
         };
-        pv.loading = true;
         self.library.note.clear();
         let rx = match pv.mode {
             PvMode::Image if item.value.starts_with("data:image/") => {
@@ -2147,7 +2145,9 @@ impl HermesApp {
         });
         let total_n = idx.len();
 
-        let mut groups: Vec<(String, Vec<(String, String, Vec<usize>)>)> = Vec::new();
+        // (profile, [(session id, session title, item indices)])
+        type ChatGroup = (String, Vec<(String, String, Vec<usize>)>);
+        let mut groups: Vec<ChatGroup> = Vec::new();
         for i in idx {
             let it = &self.library.items[i];
             let profile = if it.profile.is_empty() {
@@ -2206,7 +2206,7 @@ impl HermesApp {
                     for (_, title, rows) in chats {
                         let newest = rows
                             .iter()
-                            .filter_map(|&i| Some(self.library.items[i].ts))
+                            .map(|&i| self.library.items[i].ts)
                             .fold(0.0f64, f64::max);
                         let ago = fmt_ago(newest, now);
                         ui.horizontal(|ui| {

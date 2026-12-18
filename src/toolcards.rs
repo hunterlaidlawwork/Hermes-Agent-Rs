@@ -615,19 +615,29 @@ fn draw_glyph(p: &egui::Painter, c: egui::Pos2, g: Glyph, color: Color32) {
     }
 }
 
-/// Paints a collapsible header row: chevron, glyph, title, muted args summary, status glyph + duration.
-/// Returns the new open state (toggles on click, stored in egui memory under `id`).
-fn header_row(
-    ui: &mut egui::Ui,
+/// What a card header shows, besides the shared `ui` and `look`.
+struct Header<'a> {
     id: egui::Id,
     open: bool,
     glyph: Option<Glyph>,
-    title: &str,
-    summary: &str,
+    title: &'a str,
+    summary: &'a str,
     status: Option<Status>,
     duration: Option<f64>,
-    look: &Look,
-) -> bool {
+}
+
+/// Paints a collapsible header row: chevron, glyph, title, muted args summary, status glyph + duration.
+/// Returns the new open state (toggles on click, stored in egui memory under `id`).
+fn header_row(ui: &mut egui::Ui, look: &Look, h: Header<'_>) -> bool {
+    let Header {
+        id,
+        open,
+        glyph,
+        title,
+        summary,
+        status,
+        duration,
+    } = h;
     let h = if look.desktop { 34.0 } else { 46.0 };
     let (resp, p) = ui.allocate_painter(egui::vec2(ui.available_width(), h), Sense::click());
     let rect = resp.rect;
@@ -777,14 +787,16 @@ pub(crate) fn render_tool(ui: &mut egui::Ui, payload: &Value) {
     let glyph = glyph_for(name);
     let open = header_row(
         ui,
-        id,
-        open,
-        Some(glyph),
-        &title_of(name),
-        &summary,
-        Some(status),
-        duration,
         &look,
+        Header {
+            id,
+            open,
+            glyph: Some(glyph),
+            title: &title_of(name),
+            summary: &summary,
+            status: Some(status),
+            duration,
+        },
     );
 
     if open {
@@ -1074,7 +1086,7 @@ fn strip_ansi(s: &str) -> String {
         if ch == '\u{1b}' {
             if chars.peek() == Some(&'[') {
                 chars.next();
-                while let Some(c) = chars.next() {
+                for c in chars.by_ref() {
                     if c.is_ascii_alphabetic() {
                         break;
                     }
@@ -1187,14 +1199,16 @@ pub(crate) fn render_reasoning(ui: &mut egui::Ui, text: &str) {
     let open = open_state(ui, id);
     let open = header_row(
         ui,
-        id,
-        open,
-        Some(Glyph::Brain),
-        "Reasoning",
-        preview,
-        None,
-        None,
         &look,
+        Header {
+            id,
+            open,
+            glyph: Some(Glyph::Brain),
+            title: "Reasoning",
+            summary: preview,
+            status: None,
+            duration: None,
+        },
     );
     if open {
         let top = ui.cursor().top();
@@ -1204,7 +1218,7 @@ pub(crate) fn render_reasoning(ui: &mut egui::Ui, text: &str) {
             ui.vertical(|ui| {
                 ui.set_width(ui.available_width());
                 let size = if look.desktop { 15.0 } else { 16.0 };
-                let body = if text.lines().count() > 40 {
+                if text.lines().count() > 40 {
                     let job = egui::text::LayoutJob::simple(
                         text.to_string(),
                         FontId::new(size, FontFamily::Proportional),
@@ -1221,8 +1235,7 @@ pub(crate) fn render_reasoning(ui: &mut egui::Ui, text: &str) {
                 } else {
                     // Official app renders reasoning as markdown too.
                     markdown::render(ui, text);
-                };
-                let _ = body;
+                }
             });
         });
         let bottom = ui.cursor().top() - 6.0;

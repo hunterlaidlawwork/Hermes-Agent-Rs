@@ -57,7 +57,12 @@ use rpc::{Client, Incoming};
 /// tungstenite both bring rustls, and an extra provider feature from any dependency leaves the
 /// auto-detection ambiguous. Idempotent: a second call is a no-op.
 pub fn install_crypto_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // ring's provider is deprecated upstream for lacking post-quantum key exchange, but aws-lc-rs
+    // is deliberately not in our build graph (Cargo.toml: ureq uses rustls-no-provider and
+    // rustls enables only `ring`), so ring is the one provider we can install.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let _ = provider.install_default();
 }
 
 #[cfg(target_os = "android")]
@@ -2487,6 +2492,9 @@ impl HermesApp {
         } else {
             sc
         };
+        if self.screen == Screen::Jarvis && sc != Screen::Jarvis {
+            self.voice_stop_speaking();
+        }
         self.screen = sc;
         match sc {
             Screen::Skills if self.skills.is_empty() => self.load_skills(),
@@ -3326,6 +3334,8 @@ impl eframe::App for HermesApp {
         if cmd_w && self.wide && !self.tabs.is_empty() {
             self.close_tab(self.tab_active);
         }
+        // System bars / display cutout in egui points (all zero on desktop).
+        let insets = android::safe_inset(ctx.pixels_per_point());
         let mut margin = egui::Margin::symmetric(16, 14);
         if self.wide {
             // Status bar spans the full width; rail and chats panel sit above it.
@@ -3343,9 +3353,21 @@ impl eframe::App for HermesApp {
             // keep the stage readable on big monitors
             let side = ((ui.available_width() - 860.0) / 2.0).clamp(16.0, 600.0) as i8;
             margin = egui::Margin::symmetric(side, 14);
-        } else if self.screen != Screen::Chat {
-            // Phone: bottom nav everywhere except Chat, where Back + the composer own the bottom.
-            self.phone_nav_ui(ui);
+        } else {
+            // Phone: keep the header clear of the status bar / cutout and the sides clear of a
+            // landscape cutout; the bottom nav pads itself above the gesture bar.
+            margin.top = margin
+                .top
+                .saturating_add(insets.top.round().clamp(0.0, 120.0) as i8);
+            margin.left = margin
+                .left
+                .saturating_add(insets.left.round().clamp(0.0, 120.0) as i8);
+            margin.right = margin
+                .right
+                .saturating_add(insets.right.round().clamp(0.0, 120.0) as i8);
+            if self.screen != Screen::Chat {
+                self.phone_nav_ui(ui, insets.bottom);
+            }
         }
         let wide = self.wide;
         egui::CentralPanel::default()
@@ -3355,11 +3377,6 @@ impl eframe::App for HermesApp {
                     .inner_margin(margin),
             )
             .show(ui, |ui| {
-                ui.add_space(if cfg!(target_os = "android") {
-                    20.0
-                } else {
-                    0.0
-                }); // clear the status bar
                 if wide && matches!(self.screen, Screen::Home | Screen::Chat) {
                     self.tab_strip_ui(ui);
                 }
@@ -3409,6 +3426,7 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
         android_logger::Config::default().with_max_level(log::LevelFilter::Info),
     );
     let _ = ANDROID_APP.set(app.clone());
+    android::set_activity(app.activity_as_ptr());
     let options = eframe::NativeOptions {
         android_app: Some(app),
         ..Default::default()

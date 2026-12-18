@@ -1,4 +1,7 @@
 //! Desktop build: the same app as the phone, with the sidebar layout once the window is wide.
+// Windows release builds: no console window behind the GUI.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 fn main() -> eframe::Result {
     hermes_mobile::install_crypto_provider();
     let options = eframe::NativeOptions {

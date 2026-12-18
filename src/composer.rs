@@ -1191,6 +1191,10 @@ impl HermesApp {
             if do_mic {
                 self.voice_toggle();
             }
+            if !wide {
+                // Phone: lift the composer above the gesture bar / nav bar.
+                ui.add_space(android::safe_inset(ui.ctx().pixels_per_point()).bottom);
+            }
         });
 
         // typing a "/" opens the popup; refresh after the field handled this frame's keys

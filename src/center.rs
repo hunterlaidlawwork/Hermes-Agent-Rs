@@ -968,7 +968,7 @@ fn ct_logs_path(file: u8, level: u8, q: &str) -> String {
         "/api/logs?file={}&lines=200",
         CT_LOG_FILES[file as usize % 4]
     );
-    if level % 4 != 0 {
+    if !level.is_multiple_of(4) {
         p.push_str(&format!("&level={}", CT_LOG_LEVELS[level as usize % 4]));
     }
     if !q.trim().is_empty() {
