@@ -2291,6 +2291,10 @@ impl eframe::App for HermesApp {
             }
         }
         // Shortcuts: Ctrl+K command palette, Ctrl+N new chat, Ctrl+W close tab (desktop).
+        // Per-frame hooks from the inbox, voice and prefs modules (all cheap no-ops when idle).
+        self.inbox_tick();
+        self.voice_poll();
+        self.prefs_apply_look(&ctx);
         let (cmd_k, cmd_n, cmd_w) = ctx.input(|i| {
             let c = i.modifiers.command;
             (c && i.key_pressed(egui::Key::K), c && i.key_pressed(egui::Key::N), c && i.key_pressed(egui::Key::W))
