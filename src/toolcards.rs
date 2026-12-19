@@ -58,10 +58,18 @@ fn glyph_for(name: &str) -> Glyph {
         "vision_analyze" | "screenshot" => Glyph::Eye,
         "clarify" | "ask" | "question" => Glyph::Question,
         "cronjob" | "cron" | "schedule" => Glyph::Watch,
-        "image_generate" | "generate_image" => Glyph::Media,
+        "image_generate" | "generate_image" | "generate_video" | "video_generate"
+        | "transcribe" | "audio_transcribe" | "tts" | "text_to_speech" => Glyph::Media,
         _ => {
             if n.starts_with("browser_") {
                 Glyph::Globe
+            } else if n.starts_with("media.")
+                || n.contains("image_generation")
+                || n.contains("video_generation")
+                || n.contains("transcrib")
+                || n.contains("text_to_speech")
+            {
+                Glyph::Media
             } else if n.starts_with("web_") || n.contains("search") {
                 Glyph::Search
             } else if n.contains("edit")
@@ -1272,6 +1280,11 @@ mod tests {
         assert!(glyph_for("memory") == Glyph::Brain);
         assert!(glyph_for("mcp__fs__read_file") == Glyph::File);
         assert!(glyph_for("unknown_thing") == Glyph::Tools);
+        assert!(glyph_for("generate_image") == Glyph::Media);
+        assert!(glyph_for("generate_video") == Glyph::Media);
+        assert!(glyph_for("media.tts") == Glyph::Media);
+        assert!(glyph_for("media.transcribe") == Glyph::Media);
+        assert!(glyph_for("transcribe") == Glyph::Media);
     }
 
     #[test]

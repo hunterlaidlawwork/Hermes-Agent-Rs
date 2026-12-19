@@ -4,6 +4,26 @@ All notable changes to Hermes-Agent-Rs.
 
 ## [Unreleased]
 
+### Added
+
+- Composer dropdowns (desktop + Android, same control row): **Mode** dropdown (Chat / Plan /
+  Build, replacing the three chips) and **Style** dropdown (Concise, Balanced, Creative, Formal,
+  Technical, Academic, Playful, Persuasive, Custom with free-text `custom_style`). Per-session
+  style persists through gateway RPC `session.style` (GET `{session_id}` / SET `{session_id,
+  style}`), syncs from `session.resume` / `session.info`, and rides `prompt.submit` as `style`
+  (+ `custom_style` for Custom); a missing RPC keeps the local choice.
+- Model dropdown capability filter: reads `model.options` capabilities/modalities and shows
+  All / Chat / Vision / Image / Video / Audio / Embeddings / Code chips only for capabilities
+  present in the catalog (name-family fallback covers Gemini, Imagen, Veo, Whisper/TTS,
+  embeddings and code models until the gateway emits modality flags).
+- Media tool glyphs for `generate_video`, `media.*`, `transcribe`, `tts` and related tool names.
+- `docs/COMPOSER-DROPDOWNS.md` with the wire contract, media-tool inventory and gaps.
+
+### Changed
+
+- Composer mode control is a dropdown list instead of inline Chat/Plan/Build chips; prompt send
+  no longer re-enters composer state while the composer lock is held.
+
 ## [0.1.5] - 2026-12-18
 
 ### Added

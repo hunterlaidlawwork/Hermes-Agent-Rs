@@ -555,6 +555,7 @@ fn tiny_lines(v: &Value) -> Vec<String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod tests {
     use super::*;
 
@@ -699,15 +700,12 @@ fn lesson_guard_binary() -> Option<std::path::PathBuf> {
         }
     }
     let home = home_dir()?;
-    for cand in [
+    [
         home.join(".local/bin/hermes-powerkit"),
         home.join("projects/hermes-stack/hermes-powerkit/target/release/hermes-powerkit"),
-    ] {
-        if cand.is_file() {
-            return Some(cand);
-        }
-    }
-    None
+    ]
+    .into_iter()
+    .find(|cand| cand.is_file())
 }
 
 /// Run `hermes-powerkit guard` once in a background thread if the binary exists. Never blocks.

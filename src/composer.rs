@@ -38,13 +38,298 @@ struct Att {
 /// Result of the file picker thread: (file name, kind, request body without session_id).
 type Picked = Result<(String, Kind, Value), String>;
 
+/// Capability flags for one model, read from `model.options` `capabilities[model]` and
+/// supplemented by well-known model-family names when the gateway catalog is silent.
+#[derive(Clone, Debug, PartialEq)]
+struct ModelCaps {
+    reasoning: bool,
+    can_disable: bool,
+    chat: bool,
+    vision: bool,
+    image: bool,
+    video: bool,
+    audio: bool,
+    embeddings: bool,
+    code: bool,
+}
+
+impl Default for ModelCaps {
+    fn default() -> Self {
+        Self {
+            reasoning: true,
+            can_disable: false,
+            chat: true,
+            vision: false,
+            image: false,
+            video: false,
+            audio: false,
+            embeddings: false,
+            code: false,
+        }
+    }
+}
+
+/// Model filters in picker order; "All" is the empty filter. Only capabilities present in the
+/// catalog are shown as chips.
+const CAP_FILTERS: [&str; 7] = [
+    "chat",
+    "vision",
+    "image",
+    "video",
+    "audio",
+    "embeddings",
+    "code",
+];
+
+fn cap_label(cap: &str) -> &'static str {
+    match cap {
+        "chat" => "Chat",
+        "vision" => "Vision",
+        "image" => "Image",
+        "video" => "Video",
+        "audio" => "Audio",
+        "embeddings" => "Embeddings",
+        "code" => "Code",
+        _ => "All",
+    }
+}
+
+fn cap_hint(cap: &str) -> &'static str {
+    match cap {
+        "chat" => "Text chat models",
+        "vision" => "Models that understand images",
+        "image" => "Image generation models (Imagen, DALL-E, …)",
+        "video" => "Video generation models (Veo, Sora, …)",
+        "audio" => "Speech, TTS and transcription models",
+        "embeddings" => "Embedding models",
+        "code" => "Coding-focused models",
+        _ => "All models",
+    }
+}
+
+impl ModelCaps {
+    fn has(&self, cap: &str) -> bool {
+        match cap {
+            "chat" => self.chat,
+            "vision" => self.vision,
+            "image" => self.image,
+            "video" => self.video,
+            "audio" => self.audio,
+            "embeddings" => self.embeddings,
+            "code" => self.code,
+            _ => true,
+        }
+    }
+
+    /// Best-known capability flags from the model id alone (lowercase substring families).
+    fn from_name(model: &str) -> Self {
+        let lower = model.to_ascii_lowercase();
+        let name = lower.rsplit('/').next().unwrap_or(&lower);
+        let has = |parts: &[&str]| parts.iter().any(|p| name.contains(p));
+        let embeddings = has(&["embed"]);
+        let image = has(&[
+            "imagen",
+            "dall-e",
+            "dalle",
+            "stable-diffusion",
+            "flux",
+            "seedream",
+            "nano-banana",
+            "gpt-image",
+        ]) || name.ends_with("-image")
+            || name.contains("-image-")
+            || name.starts_with("image-");
+        let video = has(&[
+            "veo",
+            "sora",
+            "kling",
+            "runway",
+            "hailuo",
+            "vidu",
+            "wan2",
+            "wan-2",
+            "text-to-video",
+        ]);
+        let audio = has(&[
+            "whisper",
+            "parakeet",
+            "tts",
+            "-audio",
+            "voxtral",
+            "speech",
+            "transcrib",
+        ]);
+        let vision = has(&[
+            "vision",
+            "llava",
+            "pixtral",
+            "qwen-vl",
+            "qwen2-vl",
+            "qwen2.5-vl",
+            "qwen3-vl",
+            "-vl",
+            "omni",
+            "gemma-3",
+            "gpt-4o",
+            "gpt-4.1",
+            "gpt-5",
+            "gemini",
+            "claude-3",
+            "claude-4",
+            "claude-sonnet",
+            "claude-opus",
+            "claude-haiku",
+        ]);
+        let code = has(&[
+            "codex",
+            "codestral",
+            "coder",
+            "devstral",
+            "starcoder",
+            "-code",
+        ]);
+        // Pure media / embedding families are not chat models.
+        let pure_media = name.starts_with("imagen")
+            || name.starts_with("dall-e")
+            || name.starts_with("dalle")
+            || name.starts_with("gpt-image")
+            || name.starts_with("veo")
+            || name.starts_with("sora")
+            || name.starts_with("whisper")
+            || name.starts_with("parakeet")
+            || name.starts_with("tts");
+        Self {
+            embeddings,
+            image,
+            video,
+            audio,
+            vision,
+            code,
+            chat: !(embeddings || pure_media),
+            ..Self::default()
+        }
+    }
+}
+
+fn cap_obj_flag(obj: &serde_json::Map<String, Value>, aliases: &[&str], fallback: bool) -> bool {
+    for a in aliases {
+        if let Some(b) = obj.get(*a).and_then(Value::as_bool) {
+            return b;
+        }
+    }
+    fallback
+}
+
+/// Parses `capabilities[model]` into [`ModelCaps`]. Accepts booleans under common aliases,
+/// modality arrays (`input_modalities` / `output_modalities` / `modalities`) and a string
+/// category; explicit `false` beats the name heuristic.
+fn parse_model_caps(c: &Value, model: &str) -> ModelCaps {
+    let mut out = ModelCaps::from_name(model);
+    let Some(obj) = c.as_object() else {
+        if let Some(arr) = c.as_array() {
+            for item in arr.iter().filter_map(Value::as_str) {
+                mark_modality(&mut out, item);
+            }
+        }
+        return out;
+    };
+    if let Some(b) = obj.get("reasoning").and_then(Value::as_bool) {
+        out.reasoning = b;
+    }
+    if let Some(b) = obj.get("can_disable_reasoning").and_then(Value::as_bool) {
+        out.can_disable = b;
+    }
+    out.chat = cap_obj_flag(obj, &["chat", "text"], out.chat);
+    out.vision = cap_obj_flag(
+        obj,
+        &["vision", "supports_vision", "image_input", "attachment"],
+        out.vision,
+    );
+    out.image = cap_obj_flag(
+        obj,
+        &[
+            "image",
+            "image_generation",
+            "image_output",
+            "generate_image",
+            "supports_image_generation",
+        ],
+        out.image,
+    );
+    out.video = cap_obj_flag(
+        obj,
+        &[
+            "video",
+            "video_generation",
+            "video_output",
+            "generate_video",
+            "supports_video_generation",
+        ],
+        out.video,
+    );
+    out.audio = cap_obj_flag(
+        obj,
+        &[
+            "audio",
+            "audio_generation",
+            "audio_output",
+            "tts",
+            "transcription",
+            "speech",
+            "supports_audio",
+        ],
+        out.audio,
+    );
+    out.embeddings = cap_obj_flag(obj, &["embeddings", "embedding", "embed"], out.embeddings);
+    out.code = cap_obj_flag(obj, &["code", "coding"], out.code);
+    for key in ["modalities", "input_modalities", "output_modalities"] {
+        if let Some(arr) = obj.get(key).and_then(Value::as_array) {
+            for item in arr.iter().filter_map(Value::as_str) {
+                mark_modality(&mut out, item);
+            }
+        }
+    }
+    for key in ["modality", "type", "category"] {
+        if let Some(s) = obj.get(key).and_then(Value::as_str) {
+            mark_modality(&mut out, s);
+        }
+    }
+    out
+}
+
+fn mark_modality(c: &mut ModelCaps, raw: &str) {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "image" | "images" | "vision" | "vlm" => c.vision = true,
+        "image_generation" | "image_output" | "image-gen" => c.image = true,
+        "video" | "video_generation" | "video_output" => c.video = true,
+        "audio" | "speech" | "tts" | "transcription" | "audio_output" => c.audio = true,
+        "embedding" | "embeddings" => c.embeddings = true,
+        "code" | "coding" => c.code = true,
+        "text" | "chat" | "completion" | "chat.completion" => c.chat = true,
+        _ => {}
+    }
+}
+
 struct Prov {
     slug: String,
     name: String,
     authed: bool,
     models: Vec<String>,
-    /// model -> (supports reasoning, can switch it off)
-    caps: HashMap<String, (bool, bool)>,
+    /// model -> capability flags (reasoning, modalities, …)
+    caps: HashMap<String, ModelCaps>,
+}
+
+impl Prov {
+    fn caps_for(&self, model: &str) -> ModelCaps {
+        self.caps
+            .get(model)
+            .cloned()
+            .unwrap_or_else(|| ModelCaps::from_name(model))
+    }
+
+    fn has_cap(&self, model: &str, cap: &str) -> bool {
+        self.caps_for(model).has(cap)
+    }
 }
 
 #[derive(Default)]
@@ -82,7 +367,23 @@ struct State {
     mode: String,
     /// sid -> mode, kept across tab switches (the gateway is the durable copy via session.info).
     modes: HashMap<String, String>,
+    mode_open: bool,
     mode_rx: Option<Answer>,
+    /// Writing style name (concise … custom), kept per sid; gateway `session.style` is durable.
+    style: String,
+    styles: HashMap<String, String>,
+    /// Free-text style used when style == "custom".
+    style_custom: String,
+    style_customs: HashMap<String, String>,
+    style_custom_edit: String,
+    /// True while the Custom style's free-text field is being edited (before Use).
+    style_custom_editing: bool,
+    style_open: bool,
+    style_rx: Option<Answer>,
+    style_get_rx: Option<Answer>,
+    style_synced_for: String,
+    /// Model capability filter ("" = All).
+    cap_filter: String,
     atts: Vec<Att>,
     pick_rx: Option<Receiver<Picked>>,
     menu: bool,
@@ -267,20 +568,22 @@ fn parse_models(v: &Value) -> Models {
                 .flatten()
                 .filter_map(|m| m.as_str().map(str::to_string))
                 .collect(),
-            caps: p["capabilities"]
-                .as_object()
-                .into_iter()
-                .flatten()
-                .map(|(k, c)| {
-                    (
-                        k.clone(),
-                        (
-                            c["reasoning"].as_bool().unwrap_or(true),
-                            c["can_disable_reasoning"].as_bool().unwrap_or(false),
-                        ),
-                    )
-                })
-                .collect(),
+            caps: {
+                let mut caps: HashMap<String, ModelCaps> = p["capabilities"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(k, c)| (k.clone(), parse_model_caps(c, k)))
+                    .collect();
+                // Every listed model gets flags, even when the payload omits its entry.
+                if let Some(models) = p["models"].as_array() {
+                    for m in models.iter().filter_map(Value::as_str) {
+                        caps.entry(m.to_string())
+                            .or_insert_with(|| ModelCaps::from_name(m));
+                    }
+                }
+                caps
+            },
         })
         .collect();
     Models {
@@ -295,8 +598,36 @@ impl Models {
         self.provs
             .iter()
             .find(|p| p.slug == self.provider)
-            .and_then(|p| p.caps.get(&self.model))
+            .map(|p| {
+                let c = p.caps_for(&self.model);
+                (c.reasoning, c.can_disable)
+            })
+    }
+
+    fn current_caps(&self, p: &Prov, model: &str) -> ModelCaps {
+        p.caps_for(model)
+    }
+
+    /// Capabilities present on at least one model, in CAP_FILTERS order.
+    fn available_caps(&self) -> Vec<&'static str> {
+        CAP_FILTERS
+            .iter()
             .copied()
+            .filter(|c| {
+                self.provs
+                    .iter()
+                    .any(|p| p.models.iter().any(|m| p.has_cap(m, c)))
+            })
+            .collect()
+    }
+
+    /// Models of one provider passing the search text and optional capability filter.
+    fn filtered<'a>(&self, p: &'a Prov, q: &str, cap: &str) -> Vec<&'a String> {
+        p.models
+            .iter()
+            .filter(|x| q.is_empty() || x.to_lowercase().contains(q))
+            .filter(|x| cap.is_empty() || self.current_caps(p, x).has(cap))
+            .collect()
     }
 }
 
@@ -488,6 +819,121 @@ fn with_agent_mode(mut params: Value, mode: &str) -> Value {
     params
 }
 
+/// Writing styles in picker order; `custom` takes free text (`custom_style`).
+const STYLES: [&str; 9] = [
+    "concise",
+    "balanced",
+    "creative",
+    "formal",
+    "technical",
+    "academic",
+    "playful",
+    "persuasive",
+    "custom",
+];
+
+/// Normalize a style word; unknown or empty values fall back to balanced (the gateway default).
+fn normalize_style(raw: &str) -> String {
+    let s = raw.trim().to_lowercase();
+    if STYLES.contains(&s.as_str()) {
+        s
+    } else {
+        "balanced".to_string()
+    }
+}
+
+fn style_label(style: &str) -> &'static str {
+    match normalize_style(style).as_str() {
+        "concise" => "Concise",
+        "creative" => "Creative",
+        "formal" => "Formal",
+        "technical" => "Technical",
+        "academic" => "Academic",
+        "playful" => "Playful",
+        "persuasive" => "Persuasive",
+        "custom" => "Custom",
+        _ => "Balanced",
+    }
+}
+
+fn style_hint(style: &str) -> &'static str {
+    match normalize_style(style).as_str() {
+        "concise" => "Short, direct answers",
+        "creative" => "More imaginative and expressive",
+        "formal" => "Polished, professional prose",
+        "technical" => "Precise engineering detail",
+        "academic" => "Scholarly, cited, measured",
+        "playful" => "Light, witty tone",
+        "persuasive" => "Clear argument, strong close",
+        "custom" => "Your own description",
+        _ => "Natural and balanced",
+    }
+}
+
+/// `session.style` SET params: session_id + style (+ custom_style for Custom).
+fn style_set_params(sid: &str, style: &str, custom: &str) -> Value {
+    let st = normalize_style(style);
+    let mut params = json!({"session_id": sid, "style": st});
+    if st == "custom" {
+        let text = custom.trim();
+        if !text.is_empty() {
+            if let Some(obj) = params.as_object_mut() {
+                obj.insert("custom_style".into(), json!(text));
+            }
+        }
+    }
+    params
+}
+
+/// Attach mode + style (and `custom_style` for Custom) to a prompt.submit params object.
+pub(crate) fn with_prompt_style(
+    params: Value,
+    mode: &str,
+    style: &str,
+    custom_style: &str,
+) -> Value {
+    let st = normalize_style(style);
+    let mut params = with_agent_mode(params, mode);
+    if let Some(obj) = params.as_object_mut() {
+        obj.insert("style".into(), json!(st));
+        if st == "custom" {
+            let text = custom_style.trim();
+            if !text.is_empty() {
+                obj.insert("custom_style".into(), json!(text));
+            }
+        }
+    }
+    params
+}
+
+/// Pulls `(style, custom_style)` from a `session.style`, `session.resume` or `session.info`
+/// payload. Accepts the fields at top level or nested under `info`; absent style → None.
+pub(crate) fn style_from_value(v: &Value) -> Option<(String, Option<String>)> {
+    let info = v.get("info").filter(|i| i.is_object()).unwrap_or(v);
+    let raw = info
+        .get("style")
+        .and_then(Value::as_str)
+        .or_else(|| v.get("style").and_then(Value::as_str))?;
+    let style = normalize_style(raw);
+    let custom = info
+        .get("custom_style")
+        .and_then(Value::as_str)
+        .or_else(|| v.get("custom_style").and_then(Value::as_str))
+        .map(|s| s.to_string());
+    Some((style, custom))
+}
+
+/// True when a gateway error means the RPC/method is absent (older gateway): keep the local pick.
+fn rpc_missing(err: &str) -> bool {
+    let e = err.to_ascii_lowercase();
+    e.contains("method not found")
+        || e.contains("-32601")
+        || e.contains("unknown method")
+        || e.contains("no such method")
+        || e.contains("not implemented")
+        || e.contains("unsupported method")
+}
+
 fn chip(ui: &mut egui::Ui, text: &str, on: bool, wide: bool) -> egui::Response {
     let fill = if on {
         if wide {
@@ -550,6 +996,16 @@ impl HermesApp {
         normalize_agent_mode(&state().mode)
     }
 
+    /// Mode + style fields for a prompt.submit, read from composer state (locks once).
+    pub(crate) fn composer_prompt_fields(&self) -> (String, String, String) {
+        let s = state();
+        (
+            normalize_agent_mode(&s.mode),
+            normalize_style(&s.style),
+            s.style_custom.clone(),
+        )
+    }
+
     /// Sync the picker from a gateway session.info / session.resume answer.
     #[allow(dead_code)]
     pub(crate) fn set_agent_mode_from_info(&mut self, sid: &str, mode: &str) {
@@ -565,6 +1021,29 @@ impl HermesApp {
         self.ctx.request_repaint();
     }
 
+    /// Sync the style picker from a gateway session.info / session.resume / session.style answer.
+    #[allow(dead_code)]
+    pub(crate) fn set_style_from_info(&mut self, sid: &str, style: &str, custom: Option<&str>) {
+        let st = normalize_style(style);
+        let mut s = state();
+        if let Some(c) = custom {
+            if !sid.is_empty() {
+                s.style_customs.insert(sid.to_string(), c.to_string());
+            }
+            if sid.is_empty() || s.sid.as_deref() == Some(sid) || s.sid.is_none() {
+                s.style_custom = c.to_string();
+            }
+        }
+        if !sid.is_empty() {
+            s.styles.insert(sid.to_string(), st.clone());
+        }
+        if sid.is_empty() || s.sid.as_deref() == Some(sid) || s.sid.is_none() {
+            s.style = st;
+        }
+        drop(s);
+        self.ctx.request_repaint();
+    }
+
     fn composer_poll(&mut self, s: &mut State) {
         let sid = self.sid.clone();
         if s.sid != sid {
@@ -575,11 +1054,37 @@ impl HermesApp {
                 .as_deref()
                 .and_then(|k| s.modes.get(k).cloned())
                 .unwrap_or_else(|| "build".to_string());
+            s.style = s
+                .sid
+                .as_deref()
+                .and_then(|k| s.styles.get(k).cloned())
+                .unwrap_or_else(|| "balanced".to_string());
+            s.style_custom = s
+                .sid
+                .as_deref()
+                .and_then(|k| s.style_customs.get(k).cloned())
+                .unwrap_or_default();
+            s.style_custom_edit.clear();
+            s.style_custom_editing = false;
+            s.style_synced_for.clear();
             s.atts.clear();
             s.queued.clear();
             s.clarify = None;
             s.menu = false;
+            s.mode_open = false;
+            s.style_open = false;
+            s.model_open = false;
+            s.cap_filter.clear();
             s.reason.clear();
+        }
+        // Read the durable style once per session; a missing method keeps the local choice.
+        if let Some(sid) = self.sid.clone() {
+            if self.conn == Conn::On && s.style_synced_for != sid {
+                s.style_synced_for = sid.clone();
+                s.style_get_rx = self.cx_call("session.style", json!({"session_id": sid}));
+            }
+        } else {
+            s.style_synced_for.clear();
         }
         let mut fail: Option<String> = None;
         if let Some(rx) = &s.models_rx {
@@ -623,6 +1128,64 @@ impl HermesApp {
                 s.mode_rx = None;
                 if let Err(e) = r {
                     fail = Some(format!("Failed: agent mode: {e}"));
+                }
+            }
+        }
+        if let Some(rx) = &s.style_get_rx {
+            if let Ok(r) = rx.try_recv() {
+                s.style_get_rx = None;
+                if let Ok(v) = r {
+                    if let Some((st, cu)) = style_from_value(&v) {
+                        let target = v["session_id"]
+                            .as_str()
+                            .map(str::to_string)
+                            .or_else(|| s.sid.clone());
+                        if let Some(c) = &cu {
+                            if let Some(id) = &target {
+                                s.style_customs.insert(id.clone(), c.clone());
+                            }
+                        }
+                        if let Some(id) = &target {
+                            s.styles.insert(id.clone(), st.clone());
+                        }
+                        let current = target.is_none()
+                            || s.sid.is_none()
+                            || target.as_deref() == s.sid.as_deref();
+                        if current {
+                            s.style = st;
+                            if let Some(c) = cu {
+                                s.style_custom = c;
+                            }
+                        }
+                    }
+                }
+                // Error (method missing on an older gateway): keep the local choice silently.
+            }
+        }
+        if let Some(rx) = &s.style_rx {
+            if let Ok(r) = rx.try_recv() {
+                s.style_rx = None;
+                match r {
+                    Ok(v) => {
+                        if let Some((st, cu)) = style_from_value(&v) {
+                            if let Some(id) = s.sid.clone() {
+                                s.styles.insert(id.clone(), st.clone());
+                                if let Some(c) = &cu {
+                                    s.style_customs.insert(id, c.clone());
+                                }
+                            }
+                            s.style = st;
+                            if let Some(c) = cu {
+                                s.style_custom = c;
+                            }
+                        }
+                    }
+                    Err(e) if rpc_missing(&e) => {
+                        // Older gateway without session.style: keep the local pick.
+                        self.status =
+                            "Style saved locally (gateway has no session.style yet).".into();
+                    }
+                    Err(e) => fail = Some(format!("Failed: style: {e}")),
                 }
             }
         }
@@ -701,6 +1264,8 @@ impl HermesApp {
             || s.set_rx.is_some()
             || s.slash_rx.is_some()
             || s.pick_rx.is_some()
+            || s.style_get_rx.is_some()
+            || s.style_rx.is_some()
             || s.atts.iter().any(|a| a.rx.is_some())
             || !s.ops.is_empty();
         if pending {
@@ -778,7 +1343,13 @@ impl HermesApp {
         if self.busy {
             // mid-turn: queue it (gateway `queued: true` forces queue mode; it never becomes a live correction)
             let Some(sid) = self.sid.clone() else { return };
-            if let Some(rx) = self.cx_call("prompt.submit", with_agent_mode(json!({"session_id": sid, "text": body, "queued": true, "submission_id": format!("phone-{}", nanos())}), &s.mode)) {
+            let params = with_prompt_style(
+                json!({"session_id": sid, "text": body, "queued": true, "submission_id": format!("phone-{}", nanos())}),
+                &s.mode,
+                &s.style,
+                &s.style_custom,
+            );
+            if let Some(rx) = self.cx_call("prompt.submit", params) {
                 s.ops.push(("queue", rx));
                 s.queued.push(body);
                 self.input.clear();
@@ -786,8 +1357,11 @@ impl HermesApp {
             }
             return;
         }
-        self.input = body;
-        self.send();
+        // The composer holds the state lock here, so hand mode/style straight to the shell
+        // instead of re-entering composer state from send().
+        let (mode, style, custom) = (s.mode.clone(), s.style.clone(), s.style_custom.clone());
+        self.input = body.clone();
+        self.send_message(body, &mode, &style, &custom);
         s.atts.retain(|a| !matches!(a.state, AttState::Ready));
     }
 
@@ -1070,9 +1644,28 @@ impl HermesApp {
                             ui.label(RichText::new(if s.models_rx.is_some() { "Loading models…" } else { "Models unavailable. Connect first." }).color(sub));
                         }
                         Some(m) => {
+                            let avail = m.available_caps();
+                            if !avail.is_empty() {
+                                ui.horizontal_wrapped(|ui| {
+                                    if chip(ui, "All", s.cap_filter.is_empty(), wide).clicked() {
+                                        s.cap_filter.clear();
+                                    }
+                                    for c in &avail {
+                                        if chip(ui, cap_label(c), s.cap_filter == *c, wide).on_hover_text(cap_hint(c)).clicked() {
+                                            s.cap_filter = (*c).to_string();
+                                        }
+                                    }
+                                });
+                                ui.add_space(2.0);
+                            }
+                            let active = if avail.contains(&s.cap_filter.as_str()) {
+                                s.cap_filter.as_str()
+                            } else {
+                                ""
+                            };
                             egui::ScrollArea::vertical().max_height(if wide { 300.0 } else { 340.0 }).show(ui, |ui| {
                             for p in &m.provs {
-                                let list: Vec<&String> = p.models.iter().filter(|x| q.is_empty() || x.to_lowercase().contains(&q)).collect();
+                                let list = m.filtered(p, &q, active);
                                 if list.is_empty() {
                                     continue;
                                 }
@@ -1090,6 +1683,9 @@ impl HermesApp {
                                 }
                             }
                             });
+                            if m.provs.iter().all(|p| m.filtered(p, &q, active).is_empty()) {
+                                ui.label(RichText::new("No models match this filter.").small().color(sub));
+                            }
                         }
                     }
                 });
@@ -1128,6 +1724,93 @@ impl HermesApp {
                 }
             }
 
+            // ── mode dropdown panel ──
+            let mut picked_mode: Option<&'static str> = None;
+            let mut picked_style: Option<&'static str> = None;
+            if s.mode_open {
+                egui::Frame::new().fill(if wide { D_PANEL } else { CARD }).stroke(Stroke::new(1.0, pill_edge)).corner_radius(16).inner_margin(8).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("Mode").small().color(sub));
+                    let h = if wide { 38.0 } else { 52.0 };
+                    for m in AGENT_MODES {
+                        let on = normalize_agent_mode(&s.mode) == m;
+                        let hint = match m {
+                            "chat" => "Talk only; no tools run",
+                            "plan" => "Read-only research and planning",
+                            _ => "Full agent: tools, terminal, edits",
+                        };
+                        let (r, p) = ui.allocate_painter(egui::vec2(ui.available_width(), h), Sense::click());
+                        if on || r.hovered() {
+                            p.rect_filled(r.rect, 10.0, if wide { D_ACTIVE } else { Color32::from_gray(40) });
+                        }
+                        let label = if on { format!("✓ {}", agent_mode_label(m)) } else { agent_mode_label(m).to_string() };
+                        p.text(r.rect.left_top() + egui::vec2(10.0, 4.0), Align2::LEFT_TOP, label, FontId::new(14.5, FontFamily::Proportional), fg);
+                        p.text(r.rect.left_bottom() + egui::vec2(10.0, -4.0), Align2::LEFT_BOTTOM, hint, FontId::new(12.0, FontFamily::Proportional), sub);
+                        if r.clicked() {
+                            picked_mode = Some(m);
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+            }
+
+            // ── style dropdown panel ──
+            if s.style_open {
+                egui::Frame::new().fill(if wide { D_PANEL } else { CARD }).stroke(Stroke::new(1.0, pill_edge)).corner_radius(16).inner_margin(8).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("Style").small().color(sub));
+                    ui.horizontal_wrapped(|ui| {
+                        for st in STYLES {
+                            let on = if st == "custom" {
+                                s.style_custom_editing || normalize_style(&s.style) == st
+                            } else {
+                                normalize_style(&s.style) == st
+                            };
+                            if chip(ui, style_label(st), on, wide).on_hover_text(style_hint(st)).clicked() {
+                                if st == "custom" {
+                                    s.style_custom_editing = true;
+                                    if s.style_custom_edit.is_empty() {
+                                        s.style_custom_edit = s.style_custom.clone();
+                                    }
+                                } else {
+                                    picked_style = Some(st);
+                                }
+                            }
+                        }
+                    });
+                    if s.style_custom_editing {
+                        ui.horizontal(|ui| {
+                            let w = (ui.available_width() - 96.0).max(80.0);
+                            let r = ui.add(egui::TextEdit::singleline(&mut s.style_custom_edit).desired_width(w).hint_text("Describe your style"));
+                            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            let can = !s.style_custom_edit.trim().is_empty();
+                            let b = ui.add_enabled(can, egui::Button::new("Use").min_size(egui::vec2(0.0, if wide { 30.0 } else { 38.0 })));
+                            if can && (b.clicked() || enter) {
+                                picked_style = Some("custom");
+                            }
+                        });
+                    }
+                });
+                ui.add_space(4.0);
+            }
+            if let Some(st) = picked_style {
+                let st = normalize_style(st);
+                if st == "custom" {
+                    s.style_custom = s.style_custom_edit.trim().to_string();
+                }
+                s.style = st.clone();
+                if let Some(sid) = self.sid.clone() {
+                    s.styles.insert(sid.clone(), st.clone());
+                    s.style_customs.insert(sid.clone(), s.style_custom.clone());
+                    let params = style_set_params(&sid, &st, &s.style_custom);
+                    s.style_rx = self.cx_call("session.style", params);
+                } else {
+                    self.status = "Open a chat first; style is set per chat (saved locally).".into();
+                }
+                s.style_open = false;
+                s.style_custom_editing = false;
+            }
+
             // ── attachment chips + control chips ──
             let mut remove: Option<usize> = None;
             if !s.atts.is_empty() {
@@ -1162,25 +1845,48 @@ impl HermesApp {
                 }
             }
             let has_text = !self.input.trim().is_empty();
-            let mut picked_mode: Option<&'static str> = None;
             ui.horizontal_wrapped(|ui| {
-                for m in AGENT_MODES {
-                    let on = normalize_agent_mode(&s.mode) == m;
-                    let tip = match m {
-                        "chat" => "Chat mode: talk to the agent; no tools run",
-                        "plan" => "Plan mode: read-only research and planning",
-                        _ => "Build mode: full agent with tools, terminal and edits",
-                    };
-                    if chip(ui, agent_mode_label(m), on, wide)
-                        .on_hover_text(tip)
-                        .clicked()
-                    {
-                        picked_mode = Some(m);
+                let cur_mode = normalize_agent_mode(&s.mode);
+                let mode_tip = match cur_mode.as_str() {
+                    "chat" => "Mode: Chat — talk to the agent; no tools run",
+                    "plan" => "Mode: Plan — read-only research and planning",
+                    _ => "Mode: Build — full agent with tools, terminal and edits",
+                };
+                if chip(ui, &format!("{} ▾", agent_mode_label(&cur_mode)), s.mode_open, wide)
+                    .on_hover_text(mode_tip)
+                    .clicked()
+                {
+                    s.mode_open = !s.mode_open;
+                    s.style_open = false;
+                    s.model_open = false;
+                    s.reason_open = false;
+                    s.menu = false;
+                }
+                let cur_style = normalize_style(&s.style);
+                let style_tip = if cur_style == "custom" && !s.style_custom.trim().is_empty() {
+                    format!("Style: Custom — {}", s.style_custom.trim())
+                } else {
+                    format!("Style: {} — {}", style_label(&cur_style), style_hint(&cur_style))
+                };
+                if chip(ui, &format!("{} ▾", style_label(&cur_style)), s.style_open, wide)
+                    .on_hover_text(style_tip)
+                    .clicked()
+                {
+                    s.style_open = !s.style_open;
+                    s.style_custom_editing = s.style_open && cur_style == "custom";
+                    if s.style_custom_editing {
+                        s.style_custom_edit = s.style_custom.clone();
                     }
+                    s.mode_open = false;
+                    s.model_open = false;
+                    s.reason_open = false;
+                    s.menu = false;
                 }
                 let mlabel = s.models.as_ref().filter(|m| !m.model.is_empty()).map(|m| short_model(&m.model).to_string()).unwrap_or_else(|| if self.model_line.is_empty() { "Model".into() } else { self.model_line.clone() });
                 if chip(ui, &format!("{mlabel} ▾"), s.model_open, wide).clicked() {
                     s.model_open = !s.model_open;
+                    s.mode_open = false;
+                    s.style_open = false;
                     s.reason_open = false;
                     s.menu = false;
                     if s.model_open && s.models_rx.is_none() && s.models.is_none() {
@@ -1191,6 +1897,8 @@ impl HermesApp {
                     let rl = if s.reason.is_empty() { "Reasoning".to_string() } else { level_label(&s.reason).to_string() };
                     if chip(ui, &format!("{rl} ▾"), s.reason_open, wide).clicked() {
                         s.reason_open = !s.reason_open;
+                        s.mode_open = false;
+                        s.style_open = false;
                         s.model_open = false;
                         s.menu = false;
                     }
@@ -1211,6 +1919,7 @@ impl HermesApp {
             });
             if let Some(m) = picked_mode {
                 s.mode = normalize_agent_mode(m);
+                s.mode_open = false;
                 if let Some(sid) = self.sid.clone() {
                     s.modes.insert(sid.clone(), s.mode.clone());
                     s.mode_rx = self.cx_call(
@@ -1230,6 +1939,8 @@ impl HermesApp {
                 ui.horizontal(|ui| {
                     if icon_btn(ui, G::Plus, None, fg, "Attach").clicked() {
                         s.menu = !s.menu;
+                        s.mode_open = false;
+                        s.style_open = false;
                         s.model_open = false;
                         s.reason_open = false;
                     }
@@ -1250,6 +1961,8 @@ impl HermesApp {
                     }
                     if icon_btn(ui, G::Model, None, if wide { D_PRIMARY } else { ACCENT }, "Model").clicked() {
                         s.model_open = !s.model_open;
+                        s.mode_open = false;
+                        s.style_open = false;
                         s.reason_open = false;
                         s.menu = false;
                     }
@@ -1437,6 +2150,173 @@ mod tests {
         );
         assert_eq!(p["mode"], "plan");
         assert_eq!(p["session_id"], "s1");
-        assert_eq!(with_agent_mode(json!({"session_id": "s1"}), "CHA.T")["mode"], "build");
+        assert_eq!(
+            with_agent_mode(json!({"session_id": "s1"}), "CHA.T")["mode"],
+            "build"
+        );
+    }
+
+    #[test]
+    fn style_state_and_wire() {
+        assert_eq!(STYLES.len(), 9);
+        assert_eq!(normalize_style(" CONCISE "), "concise");
+        assert_eq!(normalize_style("academic"), "academic");
+        assert_eq!(normalize_style("nonsense"), "balanced");
+        assert_eq!(normalize_style(""), "balanced");
+        assert_eq!(style_label("persuasive"), "Persuasive");
+        assert_eq!(style_label("custom"), "Custom");
+        assert_eq!(style_label("weird"), "Balanced");
+        assert_eq!(style_label("technical"), "Technical");
+
+        // session.style SET params
+        let p = style_set_params("s1", "custom", "  pirate slang ");
+        assert_eq!(p["session_id"], "s1");
+        assert_eq!(p["style"], "custom");
+        assert_eq!(p["custom_style"], "pirate slang");
+        let p = style_set_params("s1", "formal", "ignored");
+        assert_eq!(p["style"], "formal");
+        assert!(p.get("custom_style").is_none());
+        assert_eq!(style_set_params("s1", "bogus", "")["style"], "balanced");
+
+        // prompt.submit carries mode + style (+ custom_style only for custom)
+        let p = with_prompt_style(
+            json!({"session_id": "s1", "text": "hi", "submission_id": "phone-1"}),
+            "plan",
+            "concise",
+            "ignored",
+        );
+        assert_eq!(p["mode"], "plan");
+        assert_eq!(p["style"], "concise");
+        assert!(p.get("custom_style").is_none());
+        let p = with_prompt_style(json!({"session_id": "s1"}), "chat", "custom", " terse ");
+        assert_eq!(p["mode"], "chat");
+        assert_eq!(p["style"], "custom");
+        assert_eq!(p["custom_style"], "terse");
+
+        // style_from_value: session.style answer, session.resume/info nested info, absent
+        let (st, cu) = style_from_value(&json!({"session_id": "s1", "style": "creative"})).unwrap();
+        assert_eq!((st.as_str(), cu), ("creative", None));
+        let (st, cu) =
+            style_from_value(&json!({"info": {"style": "custom", "custom_style": "dry"}})).unwrap();
+        assert_eq!((st.as_str(), cu.as_deref()), ("custom", Some("dry")));
+        let (st, _) = style_from_value(&json!({"info": null, "style": "ACADEMIC"})).unwrap();
+        assert_eq!(st, "academic");
+        assert!(style_from_value(&json!({"info": {"agent_mode": "plan"}})).is_none());
+        assert!(style_from_value(&json!({"style": 3})).is_none());
+
+        // old gateways without session.style: keep the local choice
+        assert!(rpc_missing("method not found: session.style"));
+        assert!(rpc_missing(
+            "{\"code\": -32601, \"message\": \"Method not found\"}"
+        ));
+        assert!(!rpc_missing("4 unauthorized"));
+    }
+
+    #[test]
+    fn style_hints_cover_every_style() {
+        for s in STYLES {
+            assert_ne!(style_hint(s), "");
+            assert_ne!(style_label(s), "");
+            assert_eq!(normalize_style(s), s);
+        }
+    }
+
+    #[test]
+    fn model_capability_filter() {
+        let v = json!({
+            "model": "gemini-2.5-pro",
+            "provider": "gemini-cli",
+            "providers": [
+                {
+                    "slug": "gemini-cli",
+                    "name": "Gemini CLI",
+                    "authenticated": true,
+                    "models": ["gemini-2.5-pro", "gemini-2.5-flash-image", "imagen-4", "veo-3"],
+                    "capabilities": {
+                        "gemini-2.5-pro": {"reasoning": true, "can_disable_reasoning": true, "vision": true},
+                        "gemini-2.5-flash-image": {"reasoning": false, "image_generation": true},
+                        "imagen-4": {"image": true},
+                        "veo-3": {"video": true}
+                    }
+                },
+                {
+                    "slug": "openai",
+                    "name": "OpenAI",
+                    "authenticated": true,
+                    "models": ["gpt-4o", "text-embedding-3-large", "gpt-4o-mini-tts", "codex-mini"],
+                    "capabilities": {}
+                }
+            ]
+        });
+        let m = parse_models(&v);
+        let gem = &m.provs[0];
+        let oa = &m.provs[1];
+
+        let caps = m.available_caps();
+        for c in [
+            "chat",
+            "vision",
+            "image",
+            "video",
+            "audio",
+            "embeddings",
+            "code",
+        ] {
+            assert!(caps.contains(&c), "missing capability {c}: {caps:?}");
+        }
+
+        // Capability flags from JSON and from model-family names.
+        assert!(gem.has_cap("gemini-2.5-pro", "chat"));
+        assert!(gem.has_cap("gemini-2.5-pro", "vision"));
+        assert!(!gem.has_cap("gemini-2.5-pro", "image"));
+        assert!(gem.has_cap("gemini-2.5-flash-image", "image"));
+        assert!(gem.has_cap("gemini-2.5-flash-image", "chat"));
+        assert!(!gem.has_cap("imagen-4", "chat"));
+        assert!(gem.has_cap("imagen-4", "image"));
+        assert!(gem.has_cap("veo-3", "video"));
+        assert!(!gem.has_cap("veo-3", "chat"));
+        assert!(oa.has_cap("gpt-4o", "vision"));
+        assert!(oa.has_cap("text-embedding-3-large", "embeddings"));
+        assert!(!oa.has_cap("text-embedding-3-large", "chat"));
+        assert!(oa.has_cap("gpt-4o-mini-tts", "audio"));
+        assert!(oa.has_cap("codex-mini", "code"));
+
+        // Filtering: Image shows only image models, Video only Veo, Chat hides media-only.
+        let img = m.filtered(gem, "", "image");
+        assert_eq!(img.len(), 2);
+        assert!(img.iter().any(|x| x.as_str() == "gemini-2.5-flash-image"));
+        assert!(img.iter().any(|x| x.as_str() == "imagen-4"));
+        let vid = m.filtered(gem, "", "video");
+        assert_eq!(vid.len(), 1);
+        assert_eq!(vid[0].as_str(), "veo-3");
+        let chat = m.filtered(gem, "", "chat");
+        assert_eq!(chat.len(), 2);
+        assert!(!chat
+            .iter()
+            .any(|x| x.as_str() == "imagen-4" || x.as_str() == "veo-3"));
+        // Search text + capability combine.
+        let none = m.filtered(gem, "imagen", "video");
+        assert!(none.is_empty());
+
+        // A catalog with only chat models exposes only the Chat chip.
+        let only_chat = parse_models(&json!({
+            "providers": [{"slug": "x", "name": "X", "models": ["tiny-model"], "capabilities": {}}]
+        }));
+        assert_eq!(only_chat.available_caps(), vec!["chat"]);
+        assert_eq!(only_chat.provs[0].models.len(), 1);
+        assert!(only_chat.provs[0].caps_for("tiny-model").reasoning);
+
+        // Explicit false beats the name heuristic (a "vision" model marked non-vision).
+        let mc = parse_model_caps(&json!({"vision": false}), "qwen3-vl");
+        assert!(!mc.vision);
+        assert!(mc.chat);
+        // Modality arrays also map to capabilities.
+        let mc = parse_model_caps(
+            &json!({"output_modalities": ["image", "text"]}),
+            "foo-image-model",
+        );
+        assert!(mc.image && mc.chat);
+        assert!(parse_model_caps(&json!({"input_modalities": ["image"]}), "plain").vision);
+        assert!(parse_model_caps(&json!({"transcription": true}), "plain").audio);
     }
 }

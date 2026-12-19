@@ -1764,6 +1764,12 @@ impl HermesApp {
 
     fn send(&mut self) {
         let text = self.input.trim().to_string();
+        let (mode, style, custom) = self.composer_prompt_fields();
+        self.send_message(text, &mode, &style, &custom);
+    }
+
+    /// Sends one prompt with explicit composer fields (safe to call while the composer holds its lock).
+    fn send_message(&mut self, text: String, mode: &str, style: &str, custom_style: &str) {
         if text.is_empty() || self.busy {
             return;
         }
@@ -1789,8 +1795,12 @@ impl HermesApp {
         }
         self.busy = true;
         self.status = "Hermes is working…".into();
-        let params =
-            json!({"session_id": sid, "text": text, "mode": self.agent_mode_now(), "submission_id": format!("phone-{}", nanos())});
+        let params = composer::with_prompt_style(
+            json!({"session_id": sid, "text": text, "submission_id": format!("phone-{}", nanos())}),
+            mode,
+            style,
+            custom_style,
+        );
         self.submit_rx = Some(c.call("prompt.submit", params));
     }
 
@@ -1915,6 +1925,11 @@ impl HermesApp {
                         {
                             if let Some(id) = sid.as_deref() {
                                 self.set_agent_mode_from_info(id, mode);
+                            }
+                        }
+                        if let Some((style, custom)) = composer::style_from_value(&v) {
+                            if let Some(id) = sid.as_deref() {
+                                self.set_style_from_info(id, &style, custom.as_deref());
                             }
                         }
                         let msgs = parse_messages(&v["messages"]);
@@ -2276,6 +2291,9 @@ impl HermesApp {
                 .or_else(|| p["info"]["agent_mode"].as_str())
             {
                 self.set_agent_mode_from_info(sid, mode);
+            }
+            if let Some((style, custom)) = composer::style_from_value(p) {
+                self.set_style_from_info(sid, &style, custom.as_deref());
             }
             return;
         }

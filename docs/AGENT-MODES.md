@@ -1,7 +1,8 @@
 # Agent modes — Chat / Plan / Build
 
 Every Hermes surface carries the same three modes. In this Rust client (desktop + Android) the chat
-composer shows **Chat · Plan · Build** chips above the input.
+composer shows a **Mode** dropdown (Chat / Plan / Build) in the composer control row, next to the
+Style, Model and Reasoning controls.
 
 | Mode | What the agent may do |
 |------|------------------------|
@@ -11,7 +12,8 @@ composer shows **Chat · Plan · Build** chips above the input.
 
 ## Switching
 
-- **Phone / desktop (this app):** tap **Chat**, **Plan** or **Build** above the message input.
+- **Phone / desktop (this app):** open the **Mode** dropdown above the message input and pick
+  **Chat**, **Plan** or **Build**.
   The choice is kept per session in the app and sent as the `mode` field on every
   `prompt.submit`; the gateway also stores it and echoes it back in `session.info.agent_mode` on
   resume, so reopening the chat restores the mode.
@@ -33,7 +35,7 @@ composer shows **Chat · Plan · Build** chips above the input.
 
 ## Files in this repo
 
-- `src/composer.rs` — Chat/Plan/Build chips, per-session mode state, mode RPC on pick, `mode`
-  field on queued `prompt.submit`.
+- `src/composer.rs` — Mode dropdown (Chat/Plan/Build), per-session mode state, mode RPC on pick,
+  `mode` field on queued `prompt.submit`.
 - `src/lib.rs` — `mode` on `prompt.submit`, sync from `session.resume` / `session.info`.
 - `src/composer.rs` tests — `agent_mode_state_and_wire` (normalization, labels, wire JSON).
