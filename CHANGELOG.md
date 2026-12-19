@@ -6,6 +6,11 @@ All notable changes to Hermes-Agent-Rs.
 
 ### Added
 
+- Settings > **Delegation** (desktop + Android): `delegation.*` subagent model and provider (empty =
+  inherit the parent), reasoning effort, iterations per child (unlimited = `null`), parallel children,
+  inactivity timeout (30 s floor when set), spawn depth and orchestrator children. Reads
+  `config.get full`, saves with one `PUT /api/config`.
+
 - Settings > **Security** safety extras (desktop + Android): `approvals.timeout`, `approvals.mcp_reload_confirm`,
   `approvals.destructive_slash_confirm`, an editable `command_allowlist`, `checkpoints.*` (enabled, max
   snapshots, size cap) and `security.redact_secrets` / `redact_phone_numbers` / `allow_private_urls`.

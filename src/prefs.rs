@@ -173,6 +173,7 @@ enum Sec {
     Model,
     Voice,
     Memory,
+    Delegation,
     Advanced,
     Gateway,
     About,
@@ -189,6 +190,7 @@ impl Sec {
             Sec::Model => "Model & provider",
             Sec::Voice => "Voice",
             Sec::Memory => "Memory & context",
+            Sec::Delegation => "Delegation",
             Sec::Advanced => "Advanced",
             Sec::Gateway => "Gateway",
             Sec::About => "About",
@@ -293,6 +295,7 @@ const VOICE_MODES: [&str; 6] = [
 
 enum Kind {
     MemSave,
+    DelSave,
     SafeSave,
     Cfg(&'static str),
     Set(&'static str, String),
@@ -488,8 +491,87 @@ fn allow_add(list: &mut Vec<String>, pat: &str) -> bool {
     true
 }
 
+/// Subagent delegation settings as the gateway keeps them: `delegation.*`.
+/// Defaults mirror hermes_cli/config_defaults.py so an absent key shows what the agent really uses.
+#[derive(Clone, PartialEq, Debug)]
+struct DelCfg {
+    model: String,
+    provider: String,
+    /// Per-child iteration cap; 0 = unlimited (`null` in config.yaml).
+    max_iterations: u32,
+    max_concurrent_children: u32,
+    /// Inactivity cap per child in seconds; 0 = no cap.
+    child_timeout_seconds: u32,
+    /// Empty = inherit the parent's effort.
+    reasoning_effort: String,
+    max_spawn_depth: u32,
+    orchestrator_enabled: bool,
+}
+
+impl Default for DelCfg {
+    fn default() -> Self {
+        DelCfg {
+            model: String::new(),
+            provider: String::new(),
+            max_iterations: 0,
+            max_concurrent_children: 10,
+            child_timeout_seconds: 0,
+            reasoning_effort: String::new(),
+            max_spawn_depth: 1,
+            orchestrator_enabled: true,
+        }
+    }
+}
+
+/// `delegation.reasoning_effort` words, weakest first; empty means inherit.
+const DELEGATION_EFFORTS: [&str; 9] = [
+    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "inherit",
+];
+
+/// Reads `delegation.*` out of `config.get full`'s `config`; missing or mistyped keys keep their default.
+fn del_from(cfg: &Value) -> DelCfg {
+    let d = DelCfg::default();
+    let c = &cfg["delegation"];
+    let n = |v: &Value, d: u32| v.as_u64().map_or(d, |x| x.min(u32::MAX as u64) as u32);
+    let t = |v: &Value| v.as_str().unwrap_or_default().trim().to_string();
+    DelCfg {
+        model: t(&c["model"]),
+        provider: t(&c["provider"]),
+        max_iterations: n(&c["max_iterations"], d.max_iterations),
+        max_concurrent_children: n(&c["max_concurrent_children"], d.max_concurrent_children).max(1),
+        child_timeout_seconds: n(&c["child_timeout_seconds"], d.child_timeout_seconds),
+        reasoning_effort: t(&c["reasoning_effort"]).to_lowercase(),
+        max_spawn_depth: n(&c["max_spawn_depth"], d.max_spawn_depth).max(1),
+        orchestrator_enabled: c["orchestrator_enabled"]
+            .as_bool()
+            .unwrap_or(d.orchestrator_enabled),
+    }
+}
+
+/// Body for `PUT /api/config` (deep-merged over config.yaml, so only these keys change). The gateway floors
+/// a nonzero timeout at 30 s, so we do too; an unlimited iteration cap is written as `null` like the default.
+fn del_body(d: &DelCfg) -> Value {
+    let timeout = if d.child_timeout_seconds == 0 {
+        0
+    } else {
+        d.child_timeout_seconds.max(30)
+    };
+    json!({"config": {"delegation": {
+        "model": d.model.trim(),
+        "provider": d.provider.trim(),
+        "max_iterations": if d.max_iterations == 0 { Value::Null } else { json!(d.max_iterations) },
+        "max_concurrent_children": d.max_concurrent_children.max(1),
+        "child_timeout_seconds": timeout,
+        "reasoning_effort": d.reasoning_effort,
+        "max_spawn_depth": d.max_spawn_depth.max(1),
+        "orchestrator_enabled": d.orchestrator_enabled,
+    }}})
+}
+
 #[derive(Default)]
 pub(crate) struct State {
+    del: DelCfg,
+    del_loaded: bool,
     mem: MemCfg,
     mem_loaded: bool,
     safe: SafeCfg,
@@ -840,9 +922,15 @@ impl HermesApp {
                 (Kind::Facts | Kind::Models, Err(e)) => self.prefs.note = format!("Failed: {e}"),
                 (Kind::MemSave, Ok(_)) => self.status = "Saved memory & context settings".into(),
                 (Kind::MemSave, Err(e)) => self.status = format!("Failed: memory & context: {e}"),
+                (Kind::DelSave, Ok(_)) => self.status = "Saved delegation settings".into(),
+                (Kind::DelSave, Err(e)) => {
+                    self.status = format!("Failed: delegation settings: {e}")
+                }
                 (Kind::SafeSave, Ok(_)) => self.status = "Saved safety settings".into(),
                 (Kind::SafeSave, Err(e)) => self.status = format!("Failed: safety settings: {e}"),
                 (Kind::Full, Ok(v)) => {
+                    self.prefs.del = del_from(&v["config"]);
+                    self.prefs.del_loaded = true;
                     self.prefs.mem = mem_from(&v["config"]);
                     self.prefs.mem_loaded = true;
                     self.prefs.safe = safe_from(&v["config"]);
@@ -930,6 +1018,14 @@ impl HermesApp {
                 "Off"
             }
             .into(),
+            Sec::Delegation if self.prefs.del_loaded => {
+                let d = &self.prefs.del;
+                if d.model.is_empty() {
+                    "Inherit".into()
+                } else {
+                    d.model.clone()
+                }
+            }
             Sec::Gateway => self
                 .prefs
                 .gw
@@ -975,6 +1071,7 @@ impl HermesApp {
                                     Sec::Chat,
                                     Sec::Voice,
                                     Sec::Memory,
+                                    Sec::Delegation,
                                     Sec::Notifications,
                                     Sec::Security,
                                     Sec::Gateway,
@@ -1085,7 +1182,14 @@ impl HermesApp {
                 });
                 for group in [
                     vec![Sec::Notifications, Sec::Security],
-                    vec![Sec::Look, Sec::Chat, Sec::Model, Sec::Voice, Sec::Memory],
+                    vec![
+                        Sec::Look,
+                        Sec::Chat,
+                        Sec::Model,
+                        Sec::Voice,
+                        Sec::Memory,
+                        Sec::Delegation,
+                    ],
                     vec![Sec::Advanced, Sec::Gateway],
                 ] {
                     card(ui, false, |ui| {
@@ -1180,6 +1284,124 @@ impl HermesApp {
                 .color(Color32::LIGHT_RED)
                 .size(15.0),
             );
+        }
+    }
+
+    /// Delegation page: `delegation.*` (subagent model, provider, iterations, concurrency, timeout, reasoning),
+    /// saved with one `PUT /api/config`.
+    fn prefs_delegation(&mut self, ui: &mut egui::Ui) {
+        let (wide, muted) = (self.wide, self.prefs_muted());
+        let h = if wide { 28.0 } else { 44.0 };
+        let mut save = false;
+        let mut reload = false;
+        card(ui, wide, |ui| {
+            if self.prefs_need_conn(ui) {
+                return;
+            }
+            let d = &mut self.prefs.del;
+            ui.label(
+                RichText::new("Subagent model (delegation.*)")
+                    .color(muted)
+                    .size(15.0),
+            );
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Model");
+                ui.add(
+                    egui::TextEdit::singleline(&mut d.model)
+                        .hint_text("inherit parent")
+                        .desired_width(240.0),
+                );
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Provider");
+                ui.add(
+                    egui::TextEdit::singleline(&mut d.provider)
+                        .hint_text("inherit parent")
+                        .desired_width(160.0),
+                );
+            });
+            ui.add(egui::Label::new(RichText::new("Empty model and provider make delegated children use the parent's, with its credentials.").color(muted).size(14.0)).wrap());
+            ui.separator();
+            ui.label(RichText::new("Reasoning effort").color(muted).size(15.0));
+            ui.horizontal_wrapped(|ui| {
+                for e in DELEGATION_EFFORTS {
+                    let inherit = e == "inherit";
+                    let on = if inherit {
+                        d.reasoning_effort.is_empty()
+                    } else {
+                        d.reasoning_effort == e
+                    };
+                    if chip(ui, wide, e, on).clicked() {
+                        d.reasoning_effort = if inherit {
+                            String::new()
+                        } else {
+                            e.to_string()
+                        };
+                    }
+                }
+            });
+        });
+        card(ui, wide, |ui| {
+            if self.conn != Conn::On {
+                return;
+            }
+            let d = &mut self.prefs.del;
+            ui.label(RichText::new("Limits").color(muted).size(15.0));
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Iterations per child");
+                ui.add(
+                    egui::DragValue::new(&mut d.max_iterations)
+                        .range(0..=1000)
+                        .custom_formatter(|n, _| {
+                            if n == 0.0 {
+                                "unlimited".into()
+                            } else {
+                                format!("{n:.0}")
+                            }
+                        }),
+                );
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Parallel children");
+                ui.add(egui::DragValue::new(&mut d.max_concurrent_children).range(1..=50));
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Inactivity timeout");
+                ui.add(
+                    egui::DragValue::new(&mut d.child_timeout_seconds)
+                        .range(0..=7200)
+                        .custom_formatter(|n, _| {
+                            if n == 0.0 {
+                                "no cap".into()
+                            } else {
+                                format!("{n:.0} s")
+                            }
+                        }),
+                );
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Spawn depth");
+                ui.add(egui::DragValue::new(&mut d.max_spawn_depth).range(1..=5));
+            });
+            ui.checkbox(&mut d.orchestrator_enabled, "Allow orchestrator children");
+            ui.add(egui::Label::new(RichText::new("The timeout counts time with no progress, not total runtime (30 s minimum when set). Depth 1 keeps children flat; each deeper level multiplies cost.").color(muted).size(14.0)).wrap());
+            ui.horizontal(|ui| {
+                save = ui
+                    .add(egui::Button::new("Save").min_size(egui::vec2(0.0, h)))
+                    .clicked();
+                reload = ui
+                    .add(egui::Button::new("Reload").min_size(egui::vec2(0.0, h)))
+                    .clicked();
+            });
+            self.status_line(ui);
+        });
+        if save {
+            let body = del_body(&self.prefs.del);
+            let rx = self.rest("PUT", "/api/config".into(), Some(body));
+            self.prefs.pend.push((Kind::DelSave, rx));
+        }
+        if reload {
+            self.prefs_fetch();
         }
     }
 
@@ -1658,6 +1880,7 @@ impl HermesApp {
                 });
             }
             Sec::Memory => self.prefs_memory(ui),
+            Sec::Delegation => self.prefs_delegation(ui),
             Sec::Advanced => {
                 card(ui, wide, |ui| {
                     if self.prefs_need_conn(ui) {
@@ -2149,6 +2372,71 @@ mod tests {
         assert_eq!(
             PRESETS.iter().find(|p| p.id == "nous").unwrap().dark.5,
             0x4a84fe
+        );
+    }
+
+    #[test]
+    fn del_defaults_when_config_is_empty() {
+        assert_eq!(del_from(&json!({})), DelCfg::default());
+        assert_eq!(del_from(&json!({"delegation": 7})), DelCfg::default());
+    }
+
+    #[test]
+    fn del_reads_real_config_keys() {
+        let d = del_from(&json!({"delegation": {
+            "model": " google/gemini-3-flash ", "provider": "openrouter", "max_iterations": 30,
+            "max_concurrent_children": 4, "child_timeout_seconds": 300, "reasoning_effort": "High",
+            "max_spawn_depth": 2, "orchestrator_enabled": false}}));
+        assert_eq!(
+            (d.model.as_str(), d.provider.as_str()),
+            ("google/gemini-3-flash", "openrouter")
+        );
+        assert_eq!(
+            (
+                d.max_iterations,
+                d.max_concurrent_children,
+                d.child_timeout_seconds
+            ),
+            (30, 4, 300)
+        );
+        assert_eq!(d.reasoning_effort, "high");
+        assert_eq!(d.max_spawn_depth, 2);
+        assert!(!d.orchestrator_enabled);
+        // null iterations (the shipped default) means unlimited; a zero child count is floored to 1
+        let z = del_from(
+            &json!({"delegation": {"max_iterations": null, "max_concurrent_children": 0}}),
+        );
+        assert_eq!((z.max_iterations, z.max_concurrent_children), (0, 1));
+    }
+
+    #[test]
+    fn del_body_roundtrips_and_clamps() {
+        let d = DelCfg {
+            model: "m".into(),
+            provider: "p".into(),
+            max_iterations: 25,
+            reasoning_effort: "low".into(),
+            child_timeout_seconds: 10,
+            ..DelCfg::default()
+        };
+        let body = del_body(&d);
+        assert_eq!(
+            body["config"]["delegation"]["child_timeout_seconds"],
+            json!(30)
+        );
+        assert_eq!(body["config"]["delegation"]["max_iterations"], json!(25));
+        assert_eq!(
+            del_from(&body["config"]),
+            DelCfg {
+                child_timeout_seconds: 30,
+                ..d
+            }
+        );
+        let open = del_body(&DelCfg::default());
+        assert!(open["config"]["delegation"]["max_iterations"].is_null());
+        assert_eq!(
+            open["config"]["delegation"]["child_timeout_seconds"],
+            json!(0)
         );
     }
 
