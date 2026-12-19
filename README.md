@@ -33,7 +33,10 @@ cargo build --release            # target/release/hermes-mobile-desktop
 3. Pick a profile; the chats, agents, market, library, routines and stack screens load from the
    gateway over its WebSocket JSON-RPC and REST API.
 
-Android: build an APK with `cargo apk build --lib` (see [ANDROID-BUILD.md](ANDROID-BUILD.md)).
+Android: install the release APK (`Hermes-Agent-Rs-v<X>-android-arm64-v8a.apk`) and connect it to
+your gateway — phone taps, USB and wireless debugging, token, logs and fixes are in
+[docs/ANDROID-SETUP.md](docs/ANDROID-SETUP.md). Build an APK from source with
+`cargo apk build --lib` (see [ANDROID-BUILD.md](ANDROID-BUILD.md)).
 
 ## Requirements
 
@@ -75,6 +78,7 @@ Prebuilt binaries are attached to each tag's GitHub Release. The `v0.1.2` artifa
 | iOS simulator (experimental) | arm64 simulator | [`Hermes-Agent-Rs-v0.1.2-iossim-arm64.tar.gz`](https://github.com/Hermes-cli-rs/Hermes-Agent-Rs/releases/download/v0.1.2/Hermes-Agent-Rs-v0.1.2-iossim-arm64.tar.gz) |
 
 Verify with [`SHA256SUMS.txt`](https://github.com/Hermes-cli-rs/Hermes-Agent-Rs/releases/download/v0.1.2/SHA256SUMS.txt).
+Android install and gateway connection: [docs/ANDROID-SETUP.md](docs/ANDROID-SETUP.md).
 macOS builds are ad-hoc signed; iOS artifacts are unsigned and experimental.
 
 ## Install

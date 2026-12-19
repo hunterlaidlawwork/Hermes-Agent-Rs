@@ -4,6 +4,13 @@ All notable changes to Hermes-Agent-Rs.
 
 ## [Unreleased]
 
+### Docs
+
+- `docs/ANDROID-SETUP.md` (linked from the README): install the release APK, connect to the
+  gateway (URL + deployment token), developer options and USB debugging, wireless debugging
+  (`adb pair` / `adb connect`, `adb tcpip 5555`), one Hermes per device, screencap/logcat,
+  optional Quest/Jarvis, troubleshooting.
+
 ## [0.1.3] - 2026-12-18
 
 ### Added
