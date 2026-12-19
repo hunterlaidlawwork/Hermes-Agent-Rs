@@ -19,6 +19,37 @@ impl log::Log for StderrLog {
 
 static STDERR_LOG: StderrLog = StderrLog;
 
+/// wgpu device limits for iOS. egui-wgpu's default descriptor requests
+/// `wgpu::Limits::default()`, whose `max_inter_stage_shader_variables` is 16 (the WebGPU
+/// default). The iOS Simulator's Metal GPU ("Apple iOS simulator GPU") allows at most 15, so
+/// `request_device` fails with "Limit 'max_inter_stage_shader_variables' value 16 is better
+/// than allowed 15" and eframe exits. Request the adapter's own limits instead.
+#[cfg(target_os = "ios")]
+fn ios_wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
+    use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
+    use eframe::wgpu;
+    use std::sync::Arc;
+
+    let mut config = WgpuConfiguration::default();
+    config.wgpu_setup = WgpuSetup::CreateNew(WgpuSetupCreateNew {
+        device_descriptor: Arc::new(|adapter| {
+            let supported = adapter.limits();
+            let limits = wgpu::Limits {
+                // egui uses a depth buffer sized to the surface; keep 4k+ displays in mind.
+                max_texture_dimension_2d: 8192.min(supported.max_texture_dimension_2d),
+                ..supported
+            };
+            wgpu::DeviceDescriptor {
+                label: Some("egui wgpu device"),
+                required_limits: limits,
+                ..Default::default()
+            }
+        }),
+        ..WgpuSetupCreateNew::without_display_handle()
+    });
+    config
+}
+
 fn main() -> eframe::Result {
     if std::env::var_os("HERMES_LOG").is_some() {
         let _ = log::set_logger(&STDERR_LOG);
@@ -30,6 +61,8 @@ fn main() -> eframe::Result {
             .with_inner_size([1180.0, 780.0])
             .with_min_inner_size([360.0, 560.0]),
         persist_window: false,
+        #[cfg(target_os = "ios")]
+        wgpu_options: ios_wgpu_options(),
         ..Default::default()
     };
     eframe::run_native(
