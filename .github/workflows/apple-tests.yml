@@ -293,6 +293,8 @@ jobs:
         id: sim
         run: |
           mkdir -p out
+          system_profiler SPDisplaysDataType > out/host-displays.txt 2>&1 || true
+          grep -i -E "Chipset|Metal|Vendor|VRAM" out/host-displays.txt | head -10 || true
           xcrun simctl list devices available > out/simctl-devices.txt
           cat out/simctl-devices.txt
           UDID=$(xcrun simctl list devices available -j | python3 -c '
@@ -358,14 +360,18 @@ jobs:
           cat out/launchctl-hermes.txt || true
           pgrep -fl HermesAgentRs > out/host-pgrep.txt 2>&1 || true
           cat out/host-pgrep.txt || true
-          xcrun simctl spawn "$UDID" log show --last 2m --style compact \
-            --predicate 'process == "HermesAgentRs" OR process == "Hermes"' \
+          # Simulator `log show` scans the full guest log archive and can take minutes; bound it
+          # with perl alarm (macOS has no coreutils timeout) so it can never stall the job.
+          perl -e 'alarm 30; exec @ARGV' xcrun simctl spawn "$UDID" log show --last 1m --style compact \
+            --predicate 'process == "HermesAgentRs"' \
             > out/sim-unified.log 2>&1 || true
           tail -60 out/sim-unified.log || true
           xcrun simctl listapps "$UDID" > out/listapps.txt 2>&1 || true
           grep -i -B2 -A8 "hermes" out/listapps.txt > out/listapps-hermes.txt 2>&1 || true
           ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -20 > out/host-crashes.txt || true
           cat out/host-crashes.txt || true
+          find ~/Library/Logs/DiagnosticReports -maxdepth 2 -iname "*Hermes*" -o -iname "*.ips" 2>/dev/null | head -20 > out/crash-files.txt || true
+          cat out/crash-files.txt || true
 
       - name: Capture app console (if it exited early)
         if: always()
@@ -382,8 +388,10 @@ jobs:
           BUNDLE_ID=$(plutil -extract CFBundleIdentifier raw dist/HermesAgentRs.app/Info.plist 2>/dev/null || echo ai.hermes.mobile)
           xcrun simctl terminate "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
           # --console attaches the app's stdout/stderr and returns when the app exits, so a Rust
-          # panic or eframe error is captured verbatim. Bounded wait in case the app stays up.
-          xcrun simctl launch --console "$UDID" "$BUNDLE_ID" > out/console.log 2>&1 &
+          # panic or eframe/wgpu error is captured verbatim. HERMES_LOG turns on the app's stderr
+          # logger (eframe logs init errors via `log`). Bounded wait in case the app stays up.
+          SIMCTL_CHILD_HERMES_LOG=1 SIMCTL_CHILD_RUST_BACKTRACE=1 \
+            xcrun simctl launch --console "$UDID" "$BUNDLE_ID" > out/console.log 2>&1 &
           CPID=$!
           i=0
           while [ "$i" -lt 15 ]; do
