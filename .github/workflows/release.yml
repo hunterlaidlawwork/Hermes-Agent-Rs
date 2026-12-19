@@ -38,10 +38,17 @@ jobs:
         run: cargo build --release --locked --bin hermes-mobile-desktop
       - name: Package
         run: tar -czf "Hermes-Agent-Rs-${{ github.ref_name }}-linux-x86_64.tar.gz" -C target/release hermes-mobile-desktop
+      - name: Package Debian (.deb)
+        run: |
+          mkdir -p dist
+          sh tools/package-linux-deb.sh amd64 "${GITHUB_REF_NAME#v}" target/release/hermes-mobile-desktop "$PWD" dist
+          dpkg-deb -I "dist/Hermes-Agent-Rs-${GITHUB_REF_NAME}-linux-amd64.deb"
       - uses: actions/upload-artifact@v4
         with:
           name: Hermes-Agent-Rs-${{ github.ref_name }}-linux-x86_64.tar.gz
-          path: Hermes-Agent-Rs-${{ github.ref_name }}-linux-x86_64.tar.gz
+          path: |
+            Hermes-Agent-Rs-${{ github.ref_name }}-linux-x86_64.tar.gz
+            dist/Hermes-Agent-Rs-${{ github.ref_name }}-linux-amd64.deb
 
   desktop-arm64:
     name: desktop aarch64-unknown-linux-gnu
@@ -61,10 +68,17 @@ jobs:
         run: cargo build --release --locked --bin hermes-mobile-desktop
       - name: Package
         run: tar -czf "Hermes-Agent-Rs-${{ github.ref_name }}-linux-aarch64.tar.gz" -C target/release hermes-mobile-desktop
+      - name: Package Debian (.deb)
+        run: |
+          mkdir -p dist
+          sh tools/package-linux-deb.sh arm64 "${GITHUB_REF_NAME#v}" target/release/hermes-mobile-desktop "$PWD" dist
+          dpkg-deb -I "dist/Hermes-Agent-Rs-${GITHUB_REF_NAME}-linux-arm64.deb"
       - uses: actions/upload-artifact@v4
         with:
           name: Hermes-Agent-Rs-${{ github.ref_name }}-linux-aarch64.tar.gz
-          path: Hermes-Agent-Rs-${{ github.ref_name }}-linux-aarch64.tar.gz
+          path: |
+            Hermes-Agent-Rs-${{ github.ref_name }}-linux-aarch64.tar.gz
+            dist/Hermes-Agent-Rs-${{ github.ref_name }}-linux-arm64.deb
 
   android:
     name: android apk

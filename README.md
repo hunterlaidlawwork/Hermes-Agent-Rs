@@ -105,6 +105,17 @@ cargo install --path . --locked --bin hermes-mobile-desktop   # optional: put it
 Prebuilt Linux, Windows, macOS, Android and (experimental) iOS artifacts are attached to each
 release — see [Download](#download).
 
+Debian/Ubuntu packages for Linux:
+
+```bash
+sudo apt install ./Hermes-Agent-Rs-v0.1.6-linux-amd64.deb   # arm64: ...-linux-arm64.deb
+```
+
+The `.deb` installs `/usr/bin/hermes-agent-desktop`, the desktop entry
+(`/usr/share/applications/com.hunter.hermes-agent-rs.desktop`) and the app icon
+(`/usr/share/icons/hicolor/256x256/apps/hermes-agent-rs-desktop.png`), with dependencies
+`libc6, libx11-6, libxkbcommon0, libgl1, libegl1, libfontconfig1`.
+
 ## Tests
 
 ```bash
