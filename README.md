@@ -22,6 +22,14 @@ Hermes gateway over the same WebSocket JSON-RPC and REST API the official apps u
 - **Agent modes**: Chat / Plan / Build chips in the chat composer, persisted per session and sent
   with each turn — see [docs/AGENT-MODES.md](docs/AGENT-MODES.md).
 
+## Architecture
+
+<img src="docs/architecture.svg" width="1200" alt="How Hermes-Agent-Rs fits together: desktop and Android clients, shared Rust app core, Hermes gateway over WebSocket JSON-RPC and REST">
+
+One Rust crate holds both clients; the gateway stays the brain and is reached over the same
+WebSocket JSON-RPC and REST endpoints the official apps use. See [docs/AGENT-MODES.md](docs/AGENT-MODES.md)
+for the Chat / Plan / Build modes.
+
 ## Quick start
 
 ```bash

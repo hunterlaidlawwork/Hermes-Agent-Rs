@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-label="How Hermes-Agent-Rs fits together: desktop and Android clients, shared app core, Hermes gateway over WebSocket JSON-RPC and REST">
+  <defs>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#14141f" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="glow" cx="0.5" cy="-0.1" r="0.9">
+      <stop offset="0" stop-color="#8b5cf6" stop-opacity="0.22"/>
+      <stop offset="0.6" stop-color="#8b5cf6" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/>
+    </radialGradient>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8b5cf6"/>
+    </marker>
+    <clipPath id="card"><rect x="0" y="0" width="1200" height="560" rx="20"/></clipPath>
+  </defs>
+  <g clip-path="url(#card)">
+    <rect width="1200" height="560" fill="#0b0b0f"/>
+    <rect width="1200" height="560" fill="url(#grid)"/>
+    <rect width="1200" height="560" fill="url(#glow)"/>
+  </g>
+  <rect x="0.5" y="0.5" width="1199" height="559" rx="19.5" fill="none" stroke="#23233a"/>
+  <text x="48" y="56" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="28" font-weight="700" fill="#f6f6fa">How Hermes-Agent-Rs fits together</text>
+  <text x="48" y="84" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="14" fill="#9a9ab0">One Rust codebase for desktop and phone, talking to the Hermes gateway over the same API as the official apps.</text>
+
+  <line x1="328" y1="290" x2="392" y2="290" stroke="#8b5cf6" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="760" y1="290" x2="826" y2="290" stroke="#8b5cf6" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="360" y="276" text-anchor="middle" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="9" fill="#8f8fa8">calls</text>
+  <text x="793" y="276" text-anchor="middle" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="9" fill="#8f8fa8">JSON-RPC · REST</text>
+
+  <rect x="48" y="112" width="280" height="336" rx="14" fill="#0c1418" stroke="#1e4a5a"/>
+  <text x="68" y="142" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="11" font-weight="700" letter-spacing="1.2" fill="#22d3ee">CLIENTS</text>
+  <rect x="64" y="160" width="248" height="88" rx="10" fill="#0b0b0f" stroke="#22d3ee" stroke-opacity="0.55"/>
+  <text x="80" y="190" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#e8f6fa">Desktop app</text>
+  <text x="80" y="210" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#93a6b2">egui + eframe · Linux / macOS / Windows</text>
+  <text x="80" y="229" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="10" fill="#6f8593">chats · agents · market · library · terminal</text>
+  <rect x="64" y="262" width="248" height="88" rx="10" fill="#0b0b0f" stroke="#22d3ee" stroke-opacity="0.55"/>
+  <text x="80" y="292" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#e8f6fa">Android app</text>
+  <text x="80" y="312" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#93a6b2">same crate · cargo apk · arm64-v8a</text>
+  <text x="80" y="331" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="10" fill="#6f8593">chats · agents · market · library · routines</text>
+  <text x="68" y="384" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#7c8a96">Agent modes: Chat / Plan / Build</text>
+  <text x="68" y="404" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#7c8a96">persisted per session, sent with the turn</text>
+  <text x="68" y="430" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="10" fill="#5f6b76">shares the screen set with the official apps</text>
+
+  <rect x="400" y="112" width="360" height="336" rx="14" fill="#12101c" stroke="#3b2e6b"/>
+  <text x="420" y="142" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="11" font-weight="700" letter-spacing="1.2" fill="#a78bfa">APP CORE</text>
+  <rect x="416" y="160" width="328" height="56" rx="10" fill="#0b0b0f" stroke="#8b5cf6" stroke-opacity="0.5"/>
+  <text x="432" y="184" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="13.5" font-weight="600" fill="#f0ecff">WebSocket JSON-RPC client</text>
+  <text x="432" y="202" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="10.5" fill="#a4a4ba">streamed chat turns, tool cards, reconnect backoff</text>
+  <rect x="416" y="224" width="328" height="56" rx="10" fill="#0b0b0f" stroke="#8b5cf6" stroke-opacity="0.5"/>
+  <text x="432" y="248" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="13.5" font-weight="600" fill="#f0ecff">REST client</text>
+  <text x="432" y="266" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="10.5" fill="#a4a4ba">profiles, chats, skills, inbox, routines, files</text>
+  <rect x="416" y="288" width="328" height="56" rx="10" fill="#0b0b0f" stroke="#8b5cf6" stroke-opacity="0.5"/>
+  <text x="432" y="312" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="13.5" font-weight="600" fill="#f0ecff">Session + UI state</text>
+  <text x="432" y="330" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="10.5" fill="#a4a4ba">resume, mobile prefs, agent modes per chat</text>
+  <rect x="416" y="352" width="328" height="56" rx="10" fill="#0b0b0f" stroke="#8b5cf6" stroke-opacity="0.5"/>
+  <text x="432" y="376" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="13.5" font-weight="600" fill="#f0ecff">Voice · terminal · files</text>
+  <text x="432" y="394" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="10.5" fill="#a4a4ba">screen-shared with the official desktop app</text>
+  <text x="420" y="432" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="10" fill="#7c7c94">gateway URL + token live in the local secret store</text>
+
+  <rect x="834" y="112" width="318" height="336" rx="14" fill="#101a14" stroke="#1e4a34"/>
+  <text x="854" y="142" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="11" font-weight="700" letter-spacing="1.2" fill="#4ade80">HERMES GATEWAY</text>
+  <rect x="850" y="160" width="286" height="64" rx="10" fill="#0b0b0f" stroke="#22c55e" stroke-opacity="0.5"/>
+  <text x="866" y="186" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="14" font-weight="600" fill="#eafaf0">Gateway (Python Hermes)</text>
+  <text x="866" y="205" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="10.5" fill="#93b2a0">the brain; this app is the native front end</text>
+  <rect x="850" y="232" width="286" height="48" rx="10" fill="#0b0b0f" stroke="#22c55e" stroke-opacity="0.4"/>
+  <text x="866" y="261" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#eafaf0">WebSocket JSON-RPC  /ws</text>
+  <rect x="850" y="288" width="286" height="48" rx="10" fill="#0b0b0f" stroke="#22c55e" stroke-opacity="0.4"/>
+  <text x="866" y="317" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#eafaf0">REST API  /api</text>
+  <rect x="850" y="344" width="286" height="48" rx="10" fill="#0b0b0f" stroke="#22c55e" stroke-opacity="0.4"/>
+  <text x="866" y="373" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="12.5" fill="#eafaf0">gateway token auth</text>
+  <text x="854" y="424" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="10" fill="#7c9488">localhost · LAN · Tailscale address</text>
+
+  <rect x="48" y="472" width="1104" height="56" rx="12" fill="#0e0e16" stroke="#23233a"/>
+  <text x="68" y="496" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="12" font-weight="600" fill="#c8c8d8">Companion Rust stack, built alongside</text>
+  <text x="68" y="515" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="11" fill="#8f8fa8">hermes-powerkit · free-council-rs · lobby-hub-rs · lobby-multiplayer-rs · researcher-loop-rs · audit-agent-rs · littlebit-hermes-rs · hermes-tui-rs · bot-avatars-rs</text>
+</svg>
