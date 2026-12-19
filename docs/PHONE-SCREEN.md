@@ -17,6 +17,12 @@ It mirrors the OG desktop phone-stack/plugin capabilities on the `platform-dev` 
 - **Wireless debugging & gateway link card**: pair address (ip:pair-port), 6-digit code, connect
   address (ip:connect-port), `Pair wireless`, `Reverse tcp:9120`, `List reverse rules`.
 - **Screenshot & logcat card**: PNG output path + `Screenshot`; lines/tag + `Dump logcat`.
+  On desktop the saved PNG is decoded and shown inline as a **Screenshot preview** (the path is
+  tilde-expanded locally); a preview error names the path without hiding the command output.
+- **Android "Mirror on the PC" card**: step-by-step instructions for the PC side (USB debugging,
+  `adb reverse`, scrcpy, wireless pairing, APK install) plus the gateway-side mirror commands
+  (`platform-dev phone launch --app ai.hermes.mobile [--serial …]`, `phone mirror`, `phone reverse
+  --port 9120`) for the selected/default serial.
 - **Install APK card**: APK path + `Install APK`.
 - **Result card**: red error banner, green success banner and monospace stdout/stderr output.
 
@@ -65,4 +71,6 @@ POST /api/plugins/phone/{launch,mirror,reverse,screenshot,logcat,wireless-pair,i
 
 `src/phone.rs` unit tests: device JSON parsing and default/selected picking (phone over headset,
 unauthorized/offline), fixed argv builders, plugin paths/bodies, shell quoting fallback, plugin
-reply shapes (spawn pid/argv, quick stdout/stderr, error detail), friendly error hints.
+reply shapes (spawn pid/argv, quick stdout/stderr, error detail), friendly error hints, tilde
+expansion for the screenshot preview, PNG decode into a texture and Android mirror
+instructions/commands.

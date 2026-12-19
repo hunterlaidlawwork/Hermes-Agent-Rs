@@ -406,6 +406,57 @@ fn friendly(msg: &str) -> String {
     msg.to_string()
 }
 
+/// Expand a leading `~/` against `home` (pure: tests pass a fixed home).
+fn expand_tilde(path: &str, home: Option<&std::path::Path>) -> std::path::PathBuf {
+    let p = path.trim();
+    if p == "~" {
+        if let Some(h) = home {
+            return h.to_path_buf();
+        }
+    } else if let Some(rest) = p.strip_prefix("~/") {
+        if let Some(h) = home {
+            return h.join(rest);
+        }
+    }
+    std::path::PathBuf::from(p)
+}
+
+/// Commands the gateway/PC must run to mirror the phone (shown on Android, where adb/scrcpy
+/// belong to the PC). Empty serial means the default phone chosen by `platform-dev`.
+fn gateway_mirror_commands(serial: &str) -> Vec<String> {
+    let serial = serial.trim();
+    let suffix = if serial.is_empty() {
+        String::new()
+    } else {
+        format!(" --serial {serial}")
+    };
+    vec![
+        format!("platform-dev phone launch --app {DEFAULT_APP}{suffix}"),
+        format!("platform-dev phone mirror{suffix}"),
+        format!("platform-dev phone reverse --port {GATEWAY_PORT}{suffix}"),
+    ]
+}
+
+/// Step-by-step Android instructions for running the Phone stack from the PC.
+fn android_mirror_steps() -> Vec<&'static str> {
+    vec![
+        "1. Plug the phone into the PC over USB (Developer options → USB debugging → Allow on the phone), or pair wirelessly below.",
+        "2. On the PC run the gateway-side command below — it starts Hermes, sets adb reverse tcp:9120 and opens scrcpy.",
+        "3. Or connect this app to the gateway and use the buttons below: they call /api/plugins/phone/* on the PC.",
+        "4. Wireless: Developer options → Wireless debugging → Pair device with pairing code; enter ip:pair-port and the 6-digit code below.",
+        "5. Install an APK: put the file on the PC and press Install APK (adb install -r on the selected phone).",
+    ]
+}
+
+/// Decode PNG bytes into an egui texture for the Screenshot preview.
+fn shot_texture(ctx: &egui::Context, bytes: &[u8]) -> Result<egui::TextureHandle, String> {
+    let img = image::load_from_memory(bytes).map_err(|e| format!("image: {e}"))?;
+    let rgba = img.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+    Ok(ctx.load_texture("phone-screenshot", color, egui::TextureOptions::LINEAR))
+}
+
 fn combined_failure(op: Op, code: i32, stdout: &str, stderr: &str) -> String {
     let detail = if !stderr.trim().is_empty() {
         stderr.trim()
@@ -459,6 +510,9 @@ pub(crate) struct State {
     error: String,
     output: String,
     output_title: String,
+    /// Last phone screenshot decoded for the preview card (desktop).
+    shot_tex: Option<egui::TextureHandle>,
+    shot_preview_err: String,
     last_on: bool,
 }
 
@@ -638,6 +692,10 @@ impl HermesApp {
         }
         self.phone.error.clear();
         self.phone.info.clear();
+        if op == Op::Screenshot {
+            self.phone.shot_tex = None;
+            self.phone.shot_preview_err.clear();
+        }
         let argv = argv_for(op, &self.phone);
 
         if cfg!(target_os = "android") {
@@ -712,6 +770,9 @@ impl HermesApp {
                     } else {
                         format!("{} ok.", op.title())
                     };
+                    if op == Op::Screenshot {
+                        self.phone_load_screenshot();
+                    }
                 } else {
                     self.phone.output_title = op.title().into();
                     let detail = if !se.trim().is_empty() {
@@ -724,6 +785,34 @@ impl HermesApp {
                 }
             }
             Err(e) => self.phone.error = friendly(&format!("Failed: {e}")),
+        }
+    }
+
+    /// Load the PNG written by the last Screenshot action into an egui texture (desktop; on
+    /// Android the file lives on the PC and the preview stays there).
+    fn phone_load_screenshot(&mut self) {
+        self.phone.shot_tex = None;
+        self.phone.shot_preview_err.clear();
+        if cfg!(target_os = "android") {
+            return;
+        }
+        let path = expand_tilde(&self.phone.shot_out, home_dir().as_deref());
+        match std::fs::read(&path) {
+            Ok(bytes) => match shot_texture(&self.ctx, &bytes) {
+                Ok(tex) => self.phone.shot_tex = Some(tex),
+                Err(e) => {
+                    self.phone.shot_preview_err = format!(
+                        "Screenshot saved to {} (preview failed: {e})",
+                        path.display()
+                    );
+                }
+            },
+            Err(e) => {
+                self.phone.shot_preview_err = format!(
+                    "Screenshot saved to {} (preview unavailable: {e})",
+                    path.display()
+                );
+            }
         }
     }
 
@@ -943,8 +1032,45 @@ impl HermesApp {
             .and_then(|d| d.selected(&self.phone.serial))
             .is_some_and(|d| d.usable());
         let busy = self.phone_busy();
+        let selected_serial = {
+            let s = self.phone.serial.trim();
+            if !s.is_empty() {
+                s.to_string()
+            } else {
+                self.phone
+                    .dev
+                    .as_ref()
+                    .and_then(|d| d.selected("").map(|dev| dev.serial.clone()))
+                    .unwrap_or_default()
+            }
+        };
+        let gateway_cmds = gateway_mirror_commands(&selected_serial);
 
         egui::ScrollArea::vertical().id_salt("phone-scroll").show(ui, |ui| {
+            // ── Android: the phone cannot run adb/scrcpy itself — show the PC steps ──
+            if phone {
+                card(ui, card_bg, border, |ui| {
+                    heading(ui, fg, "Mirror on the PC", wide);
+                    for step in android_mirror_steps() {
+                        ui.add(egui::Label::new(RichText::new(step).small().color(fg)).wrap());
+                    }
+                    ui.add_space(4.0);
+                    heading(ui, fg, "Gateway-side mirror command", wide);
+                    for cmd in &gateway_cmds {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(cmd).monospace().size(12.5).color(fg),
+                            )
+                            .wrap(),
+                        );
+                    }
+                    ui.label(
+                        RichText::new("Run these on the PC that has the phone attached (or press the buttons below to call the gateway phone plugin).")
+                            .small()
+                            .color(sub),
+                    );
+                });
+            }
             // ── connection status ──
             let (gw_col, gw_text) = match self.conn {
                 Conn::On => (
@@ -1219,6 +1345,30 @@ impl HermesApp {
                         self.phone_run(Op::Logcat);
                     }
                 });
+                if let Some(tex) = &self.phone.shot_tex {
+                    let sz = tex.resolution_vec2();
+                    let max_w = ui.available_width().min(if wide { 520.0 } else { 300.0 });
+                    let scale = (max_w / sz.x.max(1.0)).min(1.0);
+                    let draw = egui::vec2((sz.x * scale).max(1.0), (sz.y * scale).max(1.0));
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::Image::new(egui::load::SizedTexture::new(tex.id(), draw))
+                            .fit_to_exact_size(draw),
+                    );
+                    ui.label(RichText::new("Screenshot preview").small().color(sub));
+                } else if !self.phone.shot_preview_err.is_empty() {
+                    ui.label(
+                        RichText::new(&self.phone.shot_preview_err).small().color(sub),
+                    );
+                } else if phone {
+                    ui.label(
+                        RichText::new(
+                            "Screenshot is saved on the PC; the preview shows in the desktop app.",
+                        )
+                        .small()
+                        .color(sub),
+                    );
+                }
             });
 
             // ── install APK ──
@@ -1589,6 +1739,53 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(e, "platform-dev missing");
+    }
+
+    #[test]
+    fn android_instructions_and_screenshot_paths() {
+        let home = std::path::Path::new("/home/x");
+        assert_eq!(
+            expand_tilde("~/phone.png", Some(home)),
+            std::path::PathBuf::from("/home/x/phone.png")
+        );
+        assert_eq!(
+            expand_tilde("~", Some(home)),
+            std::path::PathBuf::from("/home/x")
+        );
+        assert_eq!(
+            expand_tilde("/tmp/shot.png", Some(home)),
+            std::path::PathBuf::from("/tmp/shot.png")
+        );
+        assert_eq!(
+            expand_tilde(" ~/a/b.png ", None),
+            std::path::PathBuf::from("~/a/b.png")
+        );
+
+        let cmds = gateway_mirror_commands("R5CY");
+        assert_eq!(
+            cmds[0],
+            "platform-dev phone launch --app ai.hermes.mobile --serial R5CY"
+        );
+        assert_eq!(cmds[1], "platform-dev phone mirror --serial R5CY");
+        assert_eq!(
+            cmds[2],
+            "platform-dev phone reverse --port 9120 --serial R5CY"
+        );
+        let bare = gateway_mirror_commands("  ");
+        assert_eq!(bare[0], "platform-dev phone launch --app ai.hermes.mobile");
+        assert_eq!(bare[1], "platform-dev phone mirror");
+        assert!(!bare[2].contains("--serial"));
+        let steps = android_mirror_steps();
+        assert_eq!(steps.len(), 5);
+        assert!(steps.iter().any(|s| s.contains("Wireless debugging")));
+        assert!(steps.iter().any(|s| s.contains("Install APK")));
+
+        // A valid PNG decodes into a texture; garbage is rejected with a message.
+        let ctx = egui::Context::default();
+        let png = avatars::png("phone-shot", 16).expect("png");
+        let tex = shot_texture(&ctx, &png).expect("texture");
+        assert_eq!(tex.resolution_vec2(), egui::vec2(64.0, 64.0));
+        assert!(shot_texture(&ctx, b"not a png").is_err());
     }
 
     #[test]
