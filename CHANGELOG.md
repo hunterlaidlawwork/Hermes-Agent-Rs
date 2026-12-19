@@ -6,6 +6,11 @@ All notable changes to Hermes-Agent-Rs.
 
 ### Added
 
+- Settings > **Security** safety extras (desktop + Android): `approvals.timeout`, `approvals.mcp_reload_confirm`,
+  `approvals.destructive_slash_confirm`, an editable `command_allowlist`, `checkpoints.*` (enabled, max
+  snapshots, size cap) and `security.redact_secrets` / `redact_phone_numbers` / `allow_private_urls`.
+  Reads `config.get full`, saves with one `PUT /api/config`.
+
 - Settings > **Memory & context** (desktop + Android): `memory.*` (agent memory, user profile, write
   approval, char limits, review nudge, provider), `context.engine` and `compression.*` (enabled,
   threshold, target ratio, protected tail, tail mode). Reads `config.get full`, saves with one

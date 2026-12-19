@@ -293,6 +293,7 @@ const VOICE_MODES: [&str; 6] = [
 
 enum Kind {
     MemSave,
+    SafeSave,
     Cfg(&'static str),
     Set(&'static str, String),
     Status,
@@ -395,10 +396,105 @@ fn mem_body(m: &MemCfg) -> Value {
     }})
 }
 
+/// Safety settings as the gateway keeps them: `approvals.timeout`, `approvals.mcp_reload_confirm`,
+/// `approvals.destructive_slash_confirm`, `command_allowlist`, `checkpoints.*` and `security.redact_*`.
+/// Defaults mirror hermes_cli/config_defaults.py so an absent key shows what the agent really uses.
+#[derive(Clone, PartialEq, Debug)]
+struct SafeCfg {
+    timeout: u32,
+    mcp_reload_confirm: bool,
+    destructive_confirm: bool,
+    command_allowlist: Vec<String>,
+    ckpt_enabled: bool,
+    ckpt_max_snapshots: u32,
+    ckpt_max_total_mb: u32,
+    redact_secrets: bool,
+    redact_phones: bool,
+    allow_private_urls: bool,
+}
+
+impl Default for SafeCfg {
+    fn default() -> Self {
+        SafeCfg {
+            timeout: 300,
+            mcp_reload_confirm: true,
+            destructive_confirm: true,
+            command_allowlist: vec![],
+            ckpt_enabled: false,
+            ckpt_max_snapshots: 20,
+            ckpt_max_total_mb: 500,
+            redact_secrets: true,
+            redact_phones: true,
+            allow_private_urls: false,
+        }
+    }
+}
+
+/// Reads the safety keys out of `config.get full`'s `config`; missing or mistyped keys keep their default.
+fn safe_from(cfg: &Value) -> SafeCfg {
+    let d = SafeCfg::default();
+    let (a, k, s) = (&cfg["approvals"], &cfg["checkpoints"], &cfg["security"]);
+    let b = |v: &Value, d: bool| v.as_bool().unwrap_or(d);
+    let n = |v: &Value, d: u32| v.as_u64().map_or(d, |x| x.min(u32::MAX as u64) as u32);
+    SafeCfg {
+        timeout: n(&a["timeout"], d.timeout),
+        mcp_reload_confirm: b(&a["mcp_reload_confirm"], d.mcp_reload_confirm),
+        destructive_confirm: b(&a["destructive_slash_confirm"], d.destructive_confirm),
+        command_allowlist: cfg["command_allowlist"]
+            .as_array()
+            .map_or(d.command_allowlist, |l| {
+                l.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            }),
+        ckpt_enabled: b(&k["enabled"], d.ckpt_enabled),
+        ckpt_max_snapshots: n(&k["max_snapshots"], d.ckpt_max_snapshots),
+        ckpt_max_total_mb: n(&k["max_total_size_mb"], d.ckpt_max_total_mb),
+        redact_secrets: b(&s["redact_secrets"], d.redact_secrets),
+        redact_phones: b(&s["redact_phone_numbers"], d.redact_phones),
+        allow_private_urls: b(&s["allow_private_urls"], d.allow_private_urls),
+    }
+}
+
+/// Body for `PUT /api/config`; deep-merged by the gateway, so only these keys change (the allowlist is replaced whole).
+fn safe_body(c: &SafeCfg) -> Value {
+    json!({"config": {
+        "approvals": {
+            "timeout": c.timeout,
+            "mcp_reload_confirm": c.mcp_reload_confirm,
+            "destructive_slash_confirm": c.destructive_confirm,
+        },
+        "command_allowlist": c.command_allowlist,
+        "checkpoints": {
+            "enabled": c.ckpt_enabled,
+            "max_snapshots": c.ckpt_max_snapshots,
+            "max_total_size_mb": c.ckpt_max_total_mb,
+        },
+        "security": {
+            "redact_secrets": c.redact_secrets,
+            "redact_phone_numbers": c.redact_phones,
+            "allow_private_urls": c.allow_private_urls,
+        },
+    }})
+}
+
+/// Adds one pattern to the allowlist; returns false for blank input or a pattern already present.
+fn allow_add(list: &mut Vec<String>, pat: &str) -> bool {
+    let p = pat.trim();
+    if p.is_empty() || list.iter().any(|x| x == p) {
+        return false;
+    }
+    list.push(p.to_string());
+    true
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     mem: MemCfg,
     mem_loaded: bool,
+    safe: SafeCfg,
+    safe_loaded: bool,
+    allow_new: String,
     p: Prefs,
     loaded: bool,
     sec: Option<Sec>,
@@ -744,9 +840,13 @@ impl HermesApp {
                 (Kind::Facts | Kind::Models, Err(e)) => self.prefs.note = format!("Failed: {e}"),
                 (Kind::MemSave, Ok(_)) => self.status = "Saved memory & context settings".into(),
                 (Kind::MemSave, Err(e)) => self.status = format!("Failed: memory & context: {e}"),
+                (Kind::SafeSave, Ok(_)) => self.status = "Saved safety settings".into(),
+                (Kind::SafeSave, Err(e)) => self.status = format!("Failed: safety settings: {e}"),
                 (Kind::Full, Ok(v)) => {
                     self.prefs.mem = mem_from(&v["config"]);
                     self.prefs.mem_loaded = true;
+                    self.prefs.safe = safe_from(&v["config"]);
+                    self.prefs.safe_loaded = true;
                     let m = text_of(&v["config"]["voice"]["voice_chat_mode"]);
                     self.prefs.voice_mode = if m.is_empty() { "auto".into() } else { m };
                 }
@@ -1198,6 +1298,165 @@ impl HermesApp {
         }
     }
 
+    /// Security page: approval mode, then the safety extras saved with one `PUT /api/config`.
+    fn prefs_security(&mut self, ui: &mut egui::Ui) {
+        let (wide, muted) = (self.wide, self.prefs_muted());
+        let h = if wide { 28.0 } else { 44.0 };
+        card(ui, wide, |ui| {
+            if self.prefs_need_conn(ui) {
+                return;
+            }
+            self.prefs_opt(ui, &O_APPROVAL);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(
+                        "manual asks every time, smart asks for risky actions, off never asks.",
+                    )
+                    .color(muted)
+                    .size(14.0),
+                )
+                .wrap(),
+            );
+        });
+        if self.conn != Conn::On {
+            return;
+        }
+        let (mut save, mut reload) = (false, false);
+        card(ui, wide, |ui| {
+            let c = &mut self.prefs.safe;
+            ui.label(
+                RichText::new("Approvals (approvals.*)")
+                    .color(muted)
+                    .size(15.0),
+            );
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Unanswered prompt fails closed after");
+                ui.add(
+                    egui::DragValue::new(&mut c.timeout)
+                        .range(30..=3600)
+                        .suffix(" s"),
+                );
+            });
+            ui.checkbox(
+                &mut c.mcp_reload_confirm,
+                "Confirm before /reload mcp rebuilds the MCP tools",
+            );
+            ui.checkbox(
+                &mut c.destructive_confirm,
+                "Confirm before /clear, /new, /reset, /undo discard state",
+            );
+            ui.add(egui::Label::new(RichText::new("Reloading MCP invalidates the prompt cache, so it asks first. Timeout is 30 s to 1 h.").color(muted).size(14.0)).wrap());
+            ui.separator();
+            ui.label(
+                RichText::new("Command allowlist (command_allowlist)")
+                    .color(muted)
+                    .size(15.0),
+            );
+            let mut drop = None;
+            for (i, p) in c.command_allowlist.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(p).monospace().size(14.0));
+                    if ui.small_button("Remove").clicked() {
+                        drop = Some(i);
+                    }
+                });
+            }
+            if let Some(i) = drop {
+                c.command_allowlist.remove(i);
+            }
+            if c.command_allowlist.is_empty() {
+                ui.label(
+                    RichText::new("No permanently allowed dangerous commands.")
+                        .color(muted)
+                        .size(14.0),
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.prefs.allow_new)
+                        .hint_text("pattern the agent may always run")
+                        .desired_width(220.0),
+                );
+                if ui
+                    .add(egui::Button::new("Add").min_size(egui::vec2(0.0, h)))
+                    .clicked()
+                    && allow_add(&mut c.command_allowlist, &self.prefs.allow_new)
+                {
+                    self.prefs.allow_new.clear();
+                }
+            });
+            ui.separator();
+            ui.label(
+                RichText::new("Checkpoints (checkpoints.*)")
+                    .color(muted)
+                    .size(15.0),
+            );
+            ui.checkbox(
+                &mut c.ckpt_enabled,
+                "Snapshot the working directory before the agent edits files (/rollback)",
+            );
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Keep");
+                ui.add(
+                    egui::DragValue::new(&mut c.ckpt_max_snapshots)
+                        .range(1..=500)
+                        .suffix(" per directory"),
+                );
+                ui.label("Size cap");
+                ui.add(
+                    egui::DragValue::new(&mut c.ckpt_max_total_mb)
+                        .range(0..=100_000)
+                        .suffix(" MB"),
+                );
+            });
+            ui.separator();
+            ui.label(
+                RichText::new("Redaction & network (security.*)")
+                    .color(muted)
+                    .size(15.0),
+            );
+            ui.checkbox(
+                &mut c.redact_secrets,
+                "Redact API keys and tokens in tool output and logs",
+            );
+            ui.checkbox(
+                &mut c.redact_phones,
+                "Redact phone numbers in model context",
+            );
+            ui.checkbox(
+                &mut c.allow_private_urls,
+                "Let web tools reach private-network addresses",
+            );
+            if !c.redact_secrets {
+                ui.label(
+                    RichText::new("Secrets will reach the model and the chat unmasked.")
+                        .color(Color32::LIGHT_RED)
+                        .size(14.0),
+                );
+            }
+            ui.horizontal(|ui| {
+                save = ui
+                    .add_enabled(
+                        self.prefs.safe_loaded,
+                        egui::Button::new("Save").min_size(egui::vec2(0.0, h)),
+                    )
+                    .clicked();
+                reload = ui
+                    .add(egui::Button::new("Reload").min_size(egui::vec2(0.0, h)))
+                    .clicked();
+            });
+            self.status_line(ui);
+        });
+        if save {
+            let body = safe_body(&self.prefs.safe);
+            let rx = self.rest("PUT", "/api/config".into(), Some(body));
+            self.prefs.pend.push((Kind::SafeSave, rx));
+        }
+        if reload {
+            self.prefs_fetch();
+        }
+    }
+
     fn prefs_body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, sec: Sec) {
         let wide = self.wide;
         let muted = self.prefs_muted();
@@ -1345,15 +1604,7 @@ impl HermesApp {
                     self.status_line(ui);
                 });
             }
-            Sec::Security => {
-                card(ui, wide, |ui| {
-                    if self.prefs_need_conn(ui) {
-                        return;
-                    }
-                    self.prefs_opt(ui, &O_APPROVAL);
-                    ui.add(egui::Label::new(RichText::new("manual asks every time, smart asks for risky actions, off never asks.").color(muted).size(14.0)).wrap());
-                });
-            }
+            Sec::Security => self.prefs_security(ui),
             Sec::Look => self.prefs_look(ui, ctx),
             Sec::Chat => {
                 card(ui, wide, |ui| {
@@ -1945,6 +2196,60 @@ mod tests {
         assert_eq!(body["config"]["context"]["engine"], json!("lcm"));
         assert_eq!(body["config"]["memory"]["provider"], json!("mem0"));
         assert_eq!(mem_from(&body["config"]), m);
+    }
+
+    #[test]
+    fn safe_defaults_when_config_is_empty() {
+        assert_eq!(safe_from(&json!({})), SafeCfg::default());
+        assert_eq!(
+            safe_from(&json!({"approvals": 7, "command_allowlist": "x", "security": []})),
+            SafeCfg::default()
+        );
+    }
+
+    #[test]
+    fn safe_reads_real_config_keys() {
+        let c = safe_from(&json!({
+            "approvals": {"timeout": 90, "mcp_reload_confirm": false, "destructive_slash_confirm": false},
+            "command_allowlist": ["git push*", 4, "rm -rf build"],
+            "checkpoints": {"enabled": true, "max_snapshots": 5, "max_total_size_mb": 0},
+            "security": {"redact_secrets": false, "redact_phone_numbers": false, "allow_private_urls": true},
+        }));
+        assert_eq!(c.timeout, 90);
+        assert!(!c.mcp_reload_confirm && !c.destructive_confirm);
+        assert_eq!(c.command_allowlist, ["git push*", "rm -rf build"]);
+        assert!(c.ckpt_enabled);
+        assert_eq!((c.ckpt_max_snapshots, c.ckpt_max_total_mb), (5, 0));
+        assert!(!c.redact_secrets && !c.redact_phones && c.allow_private_urls);
+    }
+
+    #[test]
+    fn safe_body_roundtrips_and_keeps_real_key_names() {
+        let c = SafeCfg {
+            timeout: 120,
+            command_allowlist: vec!["make install".into()],
+            ckpt_enabled: true,
+            redact_secrets: false,
+            ..SafeCfg::default()
+        };
+        let body = safe_body(&c);
+        assert_eq!(body["config"]["approvals"]["timeout"], json!(120));
+        assert_eq!(body["config"]["command_allowlist"], json!(["make install"]));
+        assert_eq!(
+            body["config"]["checkpoints"]["max_total_size_mb"],
+            json!(500)
+        );
+        assert_eq!(body["config"]["security"]["redact_secrets"], json!(false));
+        assert_eq!(safe_from(&body["config"]), c);
+    }
+
+    #[test]
+    fn allow_add_rejects_blank_and_duplicates() {
+        let mut l = vec![];
+        assert!(allow_add(&mut l, "  git push*  "));
+        assert!(!allow_add(&mut l, "git push*"));
+        assert!(!allow_add(&mut l, "   "));
+        assert_eq!(l, ["git push*"]);
     }
 
     #[test]
