@@ -4,12 +4,28 @@ All notable changes to Hermes-Agent-Rs.
 
 ## [Unreleased]
 
-### Docs
+## [0.1.4] - 2026-12-18
+
+### Added
 
 - `docs/ANDROID-SETUP.md` (linked from the README): install the release APK, connect to the
   gateway (URL + deployment token), developer options and USB debugging, wireless debugging
   (`adb pair` / `adb connect`, `adb tcpip 5555`), one Hermes per device, screencap/logcat,
   optional Quest/Jarvis, troubleshooting.
+
+### Changed
+
+- App icon set regenerated from the reference drawing (assets, ICO/ICNS, Android mipmaps,
+  adaptive foreground keeps the art tile inside the 72/108 safe zone).
+- Agent/chat portraits from `bot-avatars-rs` 0.4.0 realistic-anime style.
+- iOS simulator builds: borrow adapter limits from the adapter (max inter-stage shader
+  variables 15) and surface wgpu/eframe console errors.
+
+### Fixed
+
+- Android release APKs are zipaligned and signed in CI with the repo keystore secrets
+  (`ANDROID_KEYSTORE_B64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` /
+  `ANDROID_KEY_PASSWORD`), verified with `apksigner verify`; installs update in place.
 
 ## [0.1.3] - 2026-12-18
 

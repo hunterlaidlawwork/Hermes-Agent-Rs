@@ -88,14 +88,14 @@ jobs:
           yes | "$SDKM" --licenses >/dev/null 2>&1 || true
           "$SDKM" "ndk;27.0.12077973" >/dev/null
           echo "ANDROID_NDK_HOME=$SDK/ndk/27.0.12077973" >> "$GITHUB_ENV"
-      - name: Release keystore (CI-generated)
+      - name: Release keystore (from secrets)
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
+          test -n "$ANDROID_KEYSTORE_B64" || { echo "ANDROID_KEYSTORE_B64 secret is missing"; exit 1; }
           KS="$RUNNER_TEMP/hermes-release.keystore"
-          PASS=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
-          keytool -genkeypair -v -keystore "$KS" -alias hermes -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass "$PASS" -keypass "$PASS" -dname "CN=Hermes-Agent-Rs, O=Hermes, C=US"
-          echo "CARGO_APK_RELEASE_KEYSTORE=$KS" >> "$GITHUB_ENV"
-          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$KS"
+          test -s "$KS"
       - name: cargo-apk
         run: cargo install cargo-apk --locked
       - name: Build APK
@@ -122,6 +122,33 @@ jobs:
           APK=$(find target -path '*release/apk/*.apk' -printf '%T@ %p\n' | sort -n | tail -n 1 | cut -d' ' -f2-)
           test -n "$APK"
           cp "$APK" "dist/Hermes-Agent-Rs-${{ github.ref_name }}-android-armeabi-v7a.apk"
+      - name: Zipalign + sign + verify APKs
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if ! ls "$SDK"/build-tools/*/apksigner >/dev/null 2>&1; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0" >/dev/null
+          fi
+          BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -n 1)
+          echo "build-tools: $BT"
+          KS="$RUNNER_TEMP/hermes-release.keystore"
+          test -s "$KS"
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          test -n "$ANDROID_KEY_ALIAS"
+          test -n "$ANDROID_KEY_PASSWORD"
+          for apk in dist/*.apk; do
+            "$BT/zipalign" -f -p 4 "$apk" "$apk.aligned"
+            mv "$apk.aligned" "$apk"
+            "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+              --out "$apk.signed" "$apk"
+            mv "$apk.signed" "$apk"
+            "$BT/apksigner" verify --verbose --print-certs "$apk"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
