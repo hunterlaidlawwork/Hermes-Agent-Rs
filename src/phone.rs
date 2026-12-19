@@ -421,6 +421,20 @@ fn expand_tilde(path: &str, home: Option<&std::path::Path>) -> std::path::PathBu
     std::path::PathBuf::from(p)
 }
 
+/// Expand `~/…` path arguments before handing them to a local CLI (`platform-dev` does not
+/// expand `~` itself when spawned without a shell).
+fn expand_local_argv(argv: Vec<String>, home: Option<&std::path::Path>) -> Vec<String> {
+    argv.into_iter()
+        .map(|a| {
+            if a.starts_with("~/") || a == "~" {
+                expand_tilde(&a, home).to_string_lossy().into_owned()
+            } else {
+                a
+            }
+        })
+        .collect()
+}
+
 /// Commands the gateway/PC must run to mirror the phone (shown on Android, where adb/scrcpy
 /// belong to the PC). Empty serial means the default phone chosen by `platform-dev`.
 fn gateway_mirror_commands(serial: &str) -> Vec<String> {
@@ -587,7 +601,13 @@ impl HermesApp {
                 self.phone.app = DEFAULT_APP.into();
             }
             if self.phone.shot_out.trim().is_empty() {
-                self.phone.shot_out = "~/phone.png".into();
+                self.phone.shot_out = if cfg!(target_os = "android") {
+                    "~/phone.png".into()
+                } else {
+                    expand_tilde("~/phone.png", home_dir().as_deref())
+                        .to_string_lossy()
+                        .into_owned()
+                };
             }
             if self.phone.log_lines.trim().is_empty() {
                 self.phone.log_lines = "200".into();
@@ -625,6 +645,7 @@ impl HermesApp {
     }
 
     fn phone_spawn_local(&mut self, op: Op, argv: Vec<String>) {
+        let argv = expand_local_argv(argv, home_dir().as_deref());
         let (tx, rx) = channel();
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
@@ -1779,6 +1800,27 @@ mod tests {
         assert_eq!(steps.len(), 5);
         assert!(steps.iter().any(|s| s.contains("Wireless debugging")));
         assert!(steps.iter().any(|s| s.contains("Install APK")));
+
+        // Local CLI args expand ~ (platform-dev does not when spawned without a shell).
+        assert_eq!(
+            expand_local_argv(
+                vec![
+                    "phone".into(),
+                    "screenshot".into(),
+                    "--out".into(),
+                    "~/phone.png".into(),
+                    "/abs/a.apk".into(),
+                ],
+                Some(home)
+            ),
+            vec![
+                "phone".to_string(),
+                "screenshot".to_string(),
+                "--out".to_string(),
+                "/home/x/phone.png".to_string(),
+                "/abs/a.apk".to_string(),
+            ]
+        );
 
         // A valid PNG decodes into a texture; garbage is rejected with a message.
         let ctx = egui::Context::default();
