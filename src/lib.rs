@@ -11,6 +11,7 @@ pub mod chatlist;
 pub mod claude_ref;
 pub mod commands;
 pub mod composer;
+pub mod composer_assist;
 pub mod council;
 pub mod craft;
 pub mod errfix;
@@ -24,6 +25,7 @@ pub mod markdown;
 pub mod market;
 pub mod messaging;
 pub mod onestack;
+pub mod phone;
 pub mod platform_dev;
 pub mod port;
 pub mod powerkit;
@@ -1023,6 +1025,7 @@ enum Screen {
     Research,
     Audit,
     PlatformDev,
+    Phone,
     LittleBit,
     Lobby,
     Powerkit,
@@ -1043,7 +1046,7 @@ impl Screen {
     /// Every screen variant, for nav coverage tests. The compiler cannot enumerate variants, so
     /// keep this list in sync with the enum (the exhaustive matches in shell.rs catch additions).
     #[allow(dead_code)]
-    pub(crate) const ALL: [Screen; 34] = [
+    pub(crate) const ALL: [Screen; 35] = [
         Screen::Home,
         Screen::Chat,
         Screen::Settings,
@@ -1064,6 +1067,7 @@ impl Screen {
         Screen::Research,
         Screen::Audit,
         Screen::PlatformDev,
+        Screen::Phone,
         Screen::LittleBit,
         Screen::Lobby,
         Screen::Powerkit,
@@ -1164,6 +1168,7 @@ pub struct HermesApp {
     research: research::State,
     audit: audit::State,
     platform_dev: platform_dev::State,
+    phone: phone::State,
     littlebit: littlebit::State,
     lobby: lobby::State,
     powerkit: powerkit::State,
@@ -1429,6 +1434,7 @@ impl HermesApp {
             research: Default::default(),
             audit: Default::default(),
             platform_dev: Default::default(),
+            phone: Default::default(),
             littlebit: Default::default(),
             lobby: Default::default(),
             powerkit: Default::default(),
@@ -2625,6 +2631,7 @@ impl HermesApp {
             Screen::Research => self.research_open(),
             Screen::Audit => self.audit_open(),
             Screen::PlatformDev => self.platform_dev_open(),
+            Screen::Phone => self.phone_open(),
             Screen::LittleBit => self.littlebit_open(),
             Screen::Lobby => self.lobby_open(),
             Screen::Powerkit => self.powerkit_open(),
@@ -3518,6 +3525,7 @@ impl eframe::App for HermesApp {
                     Screen::Research => self.research_ui(ui),
                     Screen::Audit => self.audit_ui(ui),
                     Screen::PlatformDev => self.platform_dev_ui(ui),
+                    Screen::Phone => self.phone_ui(ui),
                     Screen::LittleBit => self.littlebit_ui(ui),
                     Screen::Lobby => self.lobby_ui(ui),
                     Screen::Powerkit => self.powerkit_ui(ui),

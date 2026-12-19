@@ -67,6 +67,27 @@ line on landscape/desktop.
 - Reasoning chip visibility still follows the selected model's `capabilities[model].reasoning` /
   `can_disable_reasoning`.
 
+## Spelling fix and Next suggestions
+
+- **Fix spelling** chip in the composer control row: local pure-Rust dictionary + heuristic pass
+  (`src/composer_assist.rs::spell_fix`). Fixes common typos (map), near-miss words (edit distance
+  ≤ 1 against a built-in word list, only when unambiguous), preserves whitespace/punctuation,
+  skips inline/fenced code between backticks, URLs, paths, `@` tokens, CamelCase/underscore
+  identifiers and contractions. **Undo fix** restores the exact previous draft and disappears as
+  soon as the draft is edited or sent.
+- **Next** chip row under the message pill: up to three suggested next messages/actions.
+  - Trigger: session/last-message/draft key changes (debounced 550 ms for non-empty drafts,
+    immediate when the draft is empty or a turn ends).
+  - Gateway: RPC `composer.suggest {session_id, draft}`; parses `suggestions` or `items`
+    (strings or `{text|prompt|suggestion|label|action}`), max 3. A missing method or error
+    silently keeps the local list.
+  - Fallback: `composer_assist::local_suggestions` inspects the last message — failures/errors →
+    "Run the tests", "Fix the failing test", "Show the full error"; questions → "Yes, go ahead" /
+    "No, keep it as is" / "Explain the options"; commit/git diffs → "Commit and push" / "Show the
+    diff" / "Run the tests"; plans → "Start implementing" / "Refine the plan" / "Run the tests";
+    otherwise "Continue" / "Run the tests" / "Commit and push".
+  - Clicking a suggestion fills the draft input (does not auto-send) and clears the chip row.
+
 ## Media tools — current Rust side (item 4 prep)
 
 What exists in this repo today:

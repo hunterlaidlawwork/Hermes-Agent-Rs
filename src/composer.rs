@@ -384,6 +384,15 @@ struct State {
     style_synced_for: String,
     /// Model capability filter ("" = All).
     cap_filter: String,
+    /// Undo snapshot from the last local spelling fix (cleared when the draft is edited).
+    spell_prev: Option<String>,
+    spell_after: String,
+    /// "Next" suggestion chips under the input: gateway `composer.suggest` with local fallback.
+    sugs: Vec<String>,
+    sugs_rx: Option<Answer>,
+    sugs_rx_key: String,
+    sugs_key: String,
+    sugs_at: Option<Instant>,
     atts: Vec<Att>,
     pick_rx: Option<Receiver<Picked>>,
     menu: bool,
@@ -923,6 +932,27 @@ pub(crate) fn style_from_value(v: &Value) -> Option<(String, Option<String>)> {
     Some((style, custom))
 }
 
+/// FNV-1a key for the suggestion request: session + last message + draft (a change refetches).
+fn suggest_key(sid: &str, messages: &[Msg], draft: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut mix = |s: &str| {
+        for b in s.bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+    };
+    mix(sid);
+    mix("\u{0}");
+    mix(draft);
+    if let Some(last) = messages.last() {
+        mix("\u{0}");
+        mix(&last.role);
+        mix("\u{0}");
+        mix(&last.content);
+    }
+    format!("{sid}:{}:{h:016x}", messages.len())
+}
+
 /// True when a gateway error means the RPC/method is absent (older gateway): keep the local pick.
 fn rpc_missing(err: &str) -> bool {
     let e = err.to_ascii_lowercase();
@@ -1067,6 +1097,13 @@ impl HermesApp {
             s.style_custom_edit.clear();
             s.style_custom_editing = false;
             s.style_synced_for.clear();
+            s.spell_prev = None;
+            s.spell_after.clear();
+            s.sugs.clear();
+            s.sugs_rx = None;
+            s.sugs_rx_key.clear();
+            s.sugs_key.clear();
+            s.sugs_at = None;
             s.atts.clear();
             s.queued.clear();
             s.clarify = None;
@@ -1257,6 +1294,68 @@ impl HermesApp {
             }
         }
         s.was_busy = self.busy;
+        // Drop the spelling undo once the draft changes (typing or a send).
+        if s.spell_prev.is_some() && self.input != s.spell_after {
+            s.spell_prev = None;
+            s.spell_after.clear();
+        }
+
+        // Next suggestions: local heuristics immediately; gateway `composer.suggest` after a
+        // short idle (draft changes debounce, an empty draft is immediate). Errors/empty keep local.
+        if let Some(sid) = self.sid.clone() {
+            let draft = self.input.trim().to_string();
+            let key = suggest_key(&sid, &self.messages, &draft);
+            if key != s.sugs_key {
+                s.sugs_key = key.clone();
+                s.sugs_rx_key.clear();
+                s.sugs = if self.busy {
+                    Vec::new()
+                } else {
+                    composer_assist::local_suggestions(&self.messages)
+                };
+                s.sugs_at = if self.busy {
+                    None
+                } else {
+                    Some(Instant::now())
+                };
+            }
+            if let Some(rx) = &s.sugs_rx {
+                if let Ok(r) = rx.try_recv() {
+                    s.sugs_rx = None;
+                    let reply_key = std::mem::take(&mut s.sugs_rx_key);
+                    if let Ok(v) = r {
+                        let list = composer_assist::parse_suggestions(&v);
+                        if !list.is_empty() && reply_key == s.sugs_key {
+                            s.sugs = list;
+                        }
+                    }
+                }
+            }
+            if !self.busy && s.sugs_rx.is_none() {
+                if let Some(at) = s.sugs_at {
+                    let wait = if draft.is_empty() { 0 } else { 550 };
+                    if at.elapsed() >= Duration::from_millis(wait) {
+                        s.sugs_at = None;
+                        if self.conn == Conn::On {
+                            if let Some(c) = &self.client {
+                                s.sugs_rx_key = s.sugs_key.clone();
+                                s.sugs_rx = Some(c.call(
+                                    "composer.suggest",
+                                    json!({"session_id": sid, "draft": draft}),
+                                ));
+                            }
+                        }
+                    } else {
+                        self.ctx.request_repaint_after(Duration::from_millis(120));
+                    }
+                }
+            }
+        } else {
+            s.sugs.clear();
+            s.sugs_key.clear();
+            s.sugs_at = None;
+        }
+
         if let Some(f) = fail {
             self.status = f;
         }
@@ -1266,6 +1365,7 @@ impl HermesApp {
             || s.pick_rx.is_some()
             || s.style_get_rx.is_some()
             || s.style_rx.is_some()
+            || s.sugs_rx.is_some()
             || s.atts.iter().any(|a| a.rx.is_some())
             || !s.ops.is_empty();
         if pending {
@@ -1845,6 +1945,8 @@ impl HermesApp {
                 }
             }
             let has_text = !self.input.trim().is_empty();
+            let mut do_spell = false;
+            let mut do_undo_spell = false;
             ui.horizontal_wrapped(|ui| {
                 let cur_mode = normalize_agent_mode(&s.mode);
                 let mode_tip = match cur_mode.as_str() {
@@ -1903,6 +2005,21 @@ impl HermesApp {
                         s.menu = false;
                     }
                 }
+                ui.add_enabled_ui(has_text, |ui| {
+                    if chip(ui, "Fix spelling", false, wide)
+                        .on_hover_text("Correct obvious typos in the draft (local dictionary, undoable)")
+                        .clicked()
+                    {
+                        do_spell = true;
+                    }
+                });
+                if s.spell_prev.is_some()
+                    && chip(ui, "Undo fix", true, wide)
+                        .on_hover_text("Restore the draft before the spelling fix")
+                        .clicked()
+                {
+                    do_undo_spell = true;
+                }
                 if self.busy {
                     if chip(ui, "■ Stop", true, wide).clicked() {
                         self.composer_stop(s);
@@ -1926,6 +2043,29 @@ impl HermesApp {
                         "session.mode",
                         json!({"session_id": sid, "mode": s.mode}),
                     );
+                }
+            }
+            if do_spell {
+                let (fixed, n) = composer_assist::spell_fix(&self.input);
+                if n > 0 {
+                    s.spell_prev = Some(self.input.clone());
+                    self.input = fixed.clone();
+                    s.spell_after = fixed;
+                    s.sugs_key.clear();
+                    self.status = format!(
+                        "Fixed {n} spelling issue{}.",
+                        if n == 1 { "" } else { "s" }
+                    );
+                } else {
+                    self.status = "No obvious typos found.".into();
+                }
+            }
+            if do_undo_spell {
+                if let Some(prev) = s.spell_prev.take() {
+                    self.input = prev;
+                    s.spell_after.clear();
+                    s.sugs_key.clear();
+                    self.status = "Spelling fix undone.".into();
                 }
             }
             ui.add_space(4.0);
@@ -1986,7 +2126,35 @@ impl HermesApp {
                     }
                 });
             });
-            ui.add_space(6.0);
+            ui.add_space(4.0);
+            let mut fill_sug: Option<String> = None;
+            if ready && !s.sugs.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Next:").small().color(sub));
+                    for sug in &s.sugs {
+                        let mut label = sug.clone();
+                        if label.chars().count() > 42 {
+                            label = label.chars().take(41).collect::<String>() + "…";
+                        }
+                        if chip(ui, &label, false, wide)
+                            .on_hover_text(format!("Use suggestion: {sug}"))
+                            .clicked()
+                        {
+                            fill_sug = Some(sug.clone());
+                        }
+                    }
+                });
+            }
+            if let Some(t) = fill_sug {
+                self.input = t;
+                s.sugs.clear();
+                s.sugs_key.clear();
+                s.sugs_at = None;
+                s.spell_prev = None;
+                s.spell_after.clear();
+                self.status = "Suggestion added to the draft.".into();
+            }
+            ui.add_space(2.0);
             if do_send && ready {
                 self.composer_send(s);
             }
@@ -2210,6 +2378,25 @@ mod tests {
             "{\"code\": -32601, \"message\": \"Method not found\"}"
         ));
         assert!(!rpc_missing("4 unauthorized"));
+    }
+
+    #[test]
+    fn suggest_key_tracks_session_message_and_draft() {
+        let m = vec![Msg {
+            role: "assistant".into(),
+            content: "Done.".into(),
+        }];
+        let k = suggest_key("s1", &m, "");
+        assert_eq!(k, suggest_key("s1", &m, ""));
+        assert_ne!(k, suggest_key("s2", &m, ""));
+        assert_ne!(k, suggest_key("s1", &m, "next"));
+        let mut m2 = m.clone();
+        m2.push(Msg {
+            role: "assistant".into(),
+            content: "More.".into(),
+        });
+        assert_ne!(k, suggest_key("s1", &m2, ""));
+        assert_eq!(suggest_key("s1", &[], ""), suggest_key("s1", &[], ""));
     }
 
     #[test]

@@ -19,6 +19,17 @@ All notable changes to Hermes-Agent-Rs.
 - Media tool glyphs for `generate_video`, `media.*`, `transcribe`, `tts` and related tool names.
 - `docs/COMPOSER-DROPDOWNS.md` with the wire contract, media-tool inventory and gaps.
 
+- Phone screen (`src/phone.rs`): device list from `platform-dev phone devices --json` / gateway
+  phone plugin, gateway + phone link status, Launch Hermes (with/without scrcpy), Mirror with
+  scrcpy, wireless pairing, adb reverse, screenshot, logcat and APK install. Desktop runs
+  `platform-dev phone …` locally (launch/mirror detached); Android uses gateway
+  `/api/plugins/phone/*` with a `shell.exec` fallback for quick commands. Explicit "not connected"
+  and "no phone connected" guidance instead of a blank panel (`docs/PHONE-SCREEN.md`).
+- Composer assistance (`src/composer_assist.rs`): **Fix spelling** + **Undo fix** on the draft
+  (local typo map + edit-distance dictionary, code/URL/identifier safe) and **Next** suggestion
+  chips under the input (`composer.suggest {session_id, draft}` with local message-based
+  heuristics fallback; click fills the draft).
+
 ### Changed
 
 - Composer mode control is a dropdown list instead of inline Chat/Plan/Build chips; prompt send
