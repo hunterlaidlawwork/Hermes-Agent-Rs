@@ -4,7 +4,15 @@ All notable changes to Hermes-Agent-Rs.
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-19
+
 ### Added
+
+- Debian packages for Linux (`Hermes-Agent-Rs-v0.1.6-linux-amd64.deb` and `...-linux-arm64.deb`):
+  `/usr/bin/hermes-agent-desktop`, `/usr/share/applications/com.hunter.hermes-agent-rs.desktop`,
+  `/usr/share/icons/hicolor/256x256/apps/hermes-agent-rs-desktop.png`, `Package: hermes-agent-rs`
+  with dependencies `libc6, libx11-6, libxkbcommon0, libgl1, libegl1, libfontconfig1`.
+  Install with `sudo apt install ./Hermes-Agent-Rs-v0.1.6-linux-amd64.deb`.
 
 - Composer dropdowns (desktop + Android, same control row): **Mode** dropdown (Chat / Plan /
   Build, replacing the three chips) and **Style** dropdown (Concise, Balanced, Creative, Formal,
@@ -24,7 +32,10 @@ All notable changes to Hermes-Agent-Rs.
   scrcpy, wireless pairing, adb reverse, screenshot, logcat and APK install. Desktop runs
   `platform-dev phone …` locally (launch/mirror detached); Android uses gateway
   `/api/plugins/phone/*` with a `shell.exec` fallback for quick commands. Explicit "not connected"
-  and "no phone connected" guidance instead of a blank panel (`docs/PHONE-SCREEN.md`).
+  and "no phone connected" guidance instead of a blank panel (`docs/PHONE-SCREEN.md`). The
+  Screenshot action decodes the saved PNG into an inline preview on desktop, and Android shows a
+  "Mirror on the PC" card with numbered steps and the gateway-side
+  `platform-dev phone launch|mirror|reverse` commands.
 - Composer assistance (`src/composer_assist.rs`): **Fix spelling** + **Undo fix** on the draft
   (local typo map + edit-distance dictionary, code/URL/identifier safe) and **Next** suggestion
   chips under the input (`composer.suggest {session_id, draft}` with local message-based
