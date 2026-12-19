@@ -5,6 +5,8 @@
 pub mod agents;
 pub mod android;
 pub mod audit;
+pub mod auto_route;
+pub mod autoroute;
 pub mod avatars;
 pub mod center;
 pub mod chatlist;
@@ -1018,6 +1020,7 @@ enum Screen {
     Kanban,
     Connections,
     Commands,
+    AutoRouter,
     Agents,
     Market,
     Routines,
@@ -1050,12 +1053,13 @@ impl Screen {
     /// Every screen variant, for nav coverage tests. The compiler cannot enumerate variants, so
     /// keep this list in sync with the enum (the exhaustive matches in shell.rs catch additions).
     #[allow(dead_code)]
-    pub(crate) const ALL: [Screen; 35] = [
+    pub(crate) const ALL: [Screen; 36] = [
         Screen::Home,
         Screen::Chat,
         Screen::Settings,
         Screen::Skills,
         Screen::Plugins,
+        Screen::AutoRouter,
         Screen::Files,
         Screen::Kanban,
         Screen::Connections,
@@ -1142,6 +1146,7 @@ pub struct HermesApp {
     installing: String,
     plugins: Vec<PluginRow>,
     plugins_rx: Option<Answer>,
+    autoroute: autoroute::State,
     toggle_rx: Option<Answer>,
     path: String,
     want_dir: Option<String>,
@@ -1409,6 +1414,7 @@ impl HermesApp {
             installing: String::new(),
             plugins: vec![],
             plugins_rx: None,
+            autoroute: Default::default(),
             toggle_rx: None,
             path: String::new(),
             want_dir: None,
@@ -2259,6 +2265,7 @@ impl HermesApp {
             }
         }
         self.retry_tick();
+        self.autoroute_poll();
     }
 
     /// Arms the next automatic reconnect attempt and shows when it will happen.
@@ -2621,6 +2628,7 @@ impl HermesApp {
         match sc {
             Screen::Skills if self.skills.is_empty() => self.load_skills(),
             Screen::Plugins => self.load_plugins(),
+            Screen::AutoRouter => self.autoroute_open(),
             Screen::Files if self.path.is_empty() => self.want_dir = Some("~".into()),
             Screen::Kanban => self.load_board(),
             Screen::Connections => self.load_connections(),
@@ -3514,6 +3522,7 @@ impl eframe::App for HermesApp {
                     Screen::Settings => self.prefs_ui(ui, &ctx),
                     Screen::Skills => self.skills_ui(ui),
                     Screen::Plugins => self.plugins_ui(ui),
+                    Screen::AutoRouter => self.autoroute_ui(ui),
                     Screen::Files => self.files_ui(ui),
                     Screen::Kanban => self.kanban_ui(ui),
                     Screen::Connections => self.connections_ui(ui),

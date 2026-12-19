@@ -113,6 +113,10 @@ pub const HERMES_CLI: &[(&str, &str)] = &[
     ),
     ("plugins", "Manage and validate plugins"),
     (
+        "plugins auto",
+        "Shortlist plugins/skills/apps/MCP/agents for a query (auto-use router, kill switch)",
+    ),
+    (
         "curator",
         "Background skill maintenance (curator) — status, run, pause, pin",
     ),
