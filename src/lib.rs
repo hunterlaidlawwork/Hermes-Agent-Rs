@@ -970,6 +970,10 @@ fn rest_call(
             .post(&url)
             .header("X-Hermes-Session-Token", token)
             .send_json(&b),
+        ("PUT", Some(b)) => agent
+            .put(&url)
+            .header("X-Hermes-Session-Token", token)
+            .send_json(&b),
         ("PATCH", Some(b)) => agent
             .patch(&url)
             .header("X-Hermes-Session-Token", token)

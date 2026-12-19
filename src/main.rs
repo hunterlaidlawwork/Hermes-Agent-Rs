@@ -92,7 +92,9 @@ fn main() -> eframe::Result {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if let Some(icon) = desktop_icon {
                 cc.egui_ctx
-                    .send_viewport_cmd(egui::ViewportCommand::Icon(Some(std::sync::Arc::new(icon))));
+                    .send_viewport_cmd(egui::ViewportCommand::Icon(Some(std::sync::Arc::new(
+                        icon,
+                    ))));
             }
             Ok(Box::new(hermes_mobile::HermesApp::new(cc)))
         }),

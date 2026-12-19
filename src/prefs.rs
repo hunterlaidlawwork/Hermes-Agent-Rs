@@ -172,6 +172,7 @@ enum Sec {
     Chat,
     Model,
     Voice,
+    Memory,
     Advanced,
     Gateway,
     About,
@@ -187,6 +188,7 @@ impl Sec {
             Sec::Chat => "Chat",
             Sec::Model => "Model & provider",
             Sec::Voice => "Voice",
+            Sec::Memory => "Memory & context",
             Sec::Advanced => "Advanced",
             Sec::Gateway => "Gateway",
             Sec::About => "About",
@@ -290,6 +292,7 @@ const VOICE_MODES: [&str; 6] = [
 ];
 
 enum Kind {
+    MemSave,
     Cfg(&'static str),
     Set(&'static str, String),
     Status,
@@ -302,8 +305,100 @@ enum Kind {
     VoiceSet(String),
 }
 
+/// Memory & context settings as the gateway keeps them: `memory.*`, `context.engine`, `compression.*`.
+/// Defaults mirror hermes_cli/config_defaults.py so an absent key shows what the agent really uses.
+#[derive(Clone, PartialEq, Debug)]
+struct MemCfg {
+    memory_enabled: bool,
+    user_profile_enabled: bool,
+    write_approval: bool,
+    memory_char_limit: u32,
+    user_char_limit: u32,
+    nudge_interval: u32,
+    provider: String,
+    engine: String,
+    comp_enabled: bool,
+    threshold: f32,
+    target_ratio: f32,
+    protect_last_n: u32,
+    tail_mode: String,
+}
+
+impl Default for MemCfg {
+    fn default() -> Self {
+        MemCfg {
+            memory_enabled: true,
+            user_profile_enabled: true,
+            write_approval: false,
+            memory_char_limit: 2200,
+            user_char_limit: 1375,
+            nudge_interval: 8,
+            provider: String::new(),
+            engine: "compressor".into(),
+            comp_enabled: true,
+            threshold: 0.50,
+            target_ratio: 0.20,
+            protect_last_n: 20,
+            tail_mode: "lean".into(),
+        }
+    }
+}
+
+const TAIL_MODES: [&str; 2] = ["lean", "legacy"];
+
+/// Reads the memory/context/compression keys out of `config.get full`'s `config`; missing or mistyped keys keep their default.
+fn mem_from(cfg: &Value) -> MemCfg {
+    let d = MemCfg::default();
+    let (m, c, z) = (&cfg["memory"], &cfg["context"], &cfg["compression"]);
+    let b = |v: &Value, d: bool| v.as_bool().unwrap_or(d);
+    let n = |v: &Value, d: u32| v.as_u64().map_or(d, |x| x.min(u32::MAX as u64) as u32);
+    let f = |v: &Value, d: f32| v.as_f64().map_or(d, |x| x as f32);
+    let t = |v: &Value, d: &str| v.as_str().map_or(d.to_string(), str::to_string);
+    MemCfg {
+        memory_enabled: b(&m["memory_enabled"], d.memory_enabled),
+        user_profile_enabled: b(&m["user_profile_enabled"], d.user_profile_enabled),
+        write_approval: b(&m["write_approval"], d.write_approval),
+        memory_char_limit: n(&m["memory_char_limit"], d.memory_char_limit),
+        user_char_limit: n(&m["user_char_limit"], d.user_char_limit),
+        nudge_interval: n(&m["nudge_interval"], d.nudge_interval),
+        provider: t(&m["provider"], &d.provider),
+        engine: t(&c["engine"], &d.engine),
+        comp_enabled: b(&z["enabled"], d.comp_enabled),
+        threshold: f(&z["threshold"], d.threshold),
+        target_ratio: f(&z["target_ratio"], d.target_ratio),
+        protect_last_n: n(&z["protect_last_n"], d.protect_last_n),
+        tail_mode: t(&z["tail_mode"], &d.tail_mode),
+    }
+}
+
+/// Body for `PUT /api/config` (deep-merged over config.yaml by the gateway, so only these keys change).
+fn mem_body(m: &MemCfg) -> Value {
+    let r = |x: f32| (f64::from(x) * 100.0).round() / 100.0;
+    json!({"config": {
+        "memory": {
+            "memory_enabled": m.memory_enabled,
+            "user_profile_enabled": m.user_profile_enabled,
+            "write_approval": m.write_approval,
+            "memory_char_limit": m.memory_char_limit,
+            "user_char_limit": m.user_char_limit,
+            "nudge_interval": m.nudge_interval,
+            "provider": m.provider,
+        },
+        "context": {"engine": m.engine},
+        "compression": {
+            "enabled": m.comp_enabled,
+            "threshold": r(m.threshold),
+            "target_ratio": r(m.target_ratio),
+            "protect_last_n": m.protect_last_n,
+            "tail_mode": m.tail_mode,
+        },
+    }})
+}
+
 #[derive(Default)]
 pub(crate) struct State {
+    mem: MemCfg,
+    mem_loaded: bool,
     p: Prefs,
     loaded: bool,
     sec: Option<Sec>,
@@ -647,7 +742,11 @@ impl HermesApp {
                 (Kind::Facts, Ok(v)) => self.prefs.facts = Some(v),
                 (Kind::Models, Ok(v)) => self.prefs.models = Some(v),
                 (Kind::Facts | Kind::Models, Err(e)) => self.prefs.note = format!("Failed: {e}"),
+                (Kind::MemSave, Ok(_)) => self.status = "Saved memory & context settings".into(),
+                (Kind::MemSave, Err(e)) => self.status = format!("Failed: memory & context: {e}"),
                 (Kind::Full, Ok(v)) => {
+                    self.prefs.mem = mem_from(&v["config"]);
+                    self.prefs.mem_loaded = true;
                     let m = text_of(&v["config"]["voice"]["voice_chat_mode"]);
                     self.prefs.voice_mode = if m.is_empty() { "auto".into() } else { m };
                 }
@@ -725,6 +824,12 @@ impl HermesApp {
                 .map(|m| text_of(&m["provider"]))
                 .unwrap_or_default(),
             Sec::Voice => self.prefs.voice_mode.clone(),
+            Sec::Memory if self.prefs.mem_loaded => if self.prefs.mem.memory_enabled {
+                "On"
+            } else {
+                "Off"
+            }
+            .into(),
             Sec::Gateway => self
                 .prefs
                 .gw
@@ -752,36 +857,44 @@ impl HermesApp {
             }
             let sec = self.prefs.sec.unwrap_or(Sec::Connection);
             let mut pick = None;
+            // allocate_ui inherits horizontal_top's left-to-right layout, which laid every nav row side by side
+            // (only the first stayed visible); a top-down layout at the page height stacks them.
+            let page_h = ui.available_height();
             ui.horizontal_top(|ui| {
-                ui.allocate_ui(egui::vec2(240.0, ui.available_height()), |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("prefs-nav")
-                        .show(ui, |ui| {
-                            for s in [
-                                Sec::Connection,
-                                Sec::Model,
-                                Sec::Look,
-                                Sec::Chat,
-                                Sec::Voice,
-                                Sec::Notifications,
-                                Sec::Security,
-                                Sec::Gateway,
-                                Sec::Advanced,
-                                Sec::About,
-                            ] {
-                                if nav_row(ui, s.label(), s == sec).clicked() {
-                                    pick = Some(s);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(240.0, page_h),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("prefs-nav")
+                            .show(ui, |ui| {
+                                for s in [
+                                    Sec::Connection,
+                                    Sec::Model,
+                                    Sec::Look,
+                                    Sec::Chat,
+                                    Sec::Voice,
+                                    Sec::Memory,
+                                    Sec::Notifications,
+                                    Sec::Security,
+                                    Sec::Gateway,
+                                    Sec::Advanced,
+                                    Sec::About,
+                                ] {
+                                    if nav_row(ui, s.label(), s == sec).clicked() {
+                                        pick = Some(s);
+                                    }
                                 }
-                            }
-                            ui.separator();
-                            if nav_row(ui, "Documentation", false).clicked() {
-                                open_link(ctx, "https://hermes-agent.nousresearch.com/docs");
-                            }
-                            if nav_row(ui, "Contact (Discord)", false).clicked() {
-                                open_link(ctx, "https://discord.gg/NousResearch");
-                            }
-                        });
-                });
+                                ui.separator();
+                                if nav_row(ui, "Documentation", false).clicked() {
+                                    open_link(ctx, "https://hermes-agent.nousresearch.com/docs");
+                                }
+                                if nav_row(ui, "Contact (Discord)", false).clicked() {
+                                    open_link(ctx, "https://discord.gg/NousResearch");
+                                }
+                            });
+                    },
+                );
                 ui.vertical(|ui| {
                     ui.heading(sec.label());
                     self.status_line(ui);
@@ -872,7 +985,7 @@ impl HermesApp {
                 });
                 for group in [
                     vec![Sec::Notifications, Sec::Security],
-                    vec![Sec::Look, Sec::Chat, Sec::Model, Sec::Voice],
+                    vec![Sec::Look, Sec::Chat, Sec::Model, Sec::Voice, Sec::Memory],
                     vec![Sec::Advanced, Sec::Gateway],
                 ] {
                     card(ui, false, |ui| {
@@ -967,6 +1080,121 @@ impl HermesApp {
                 .color(Color32::LIGHT_RED)
                 .size(15.0),
             );
+        }
+    }
+
+    /// Memory & context page: `memory.*`, `context.engine` and `compression.*`, saved with one `PUT /api/config`.
+    fn prefs_memory(&mut self, ui: &mut egui::Ui) {
+        let (wide, muted) = (self.wide, self.prefs_muted());
+        let h = if wide { 28.0 } else { 44.0 };
+        let mut save = false;
+        let mut reload = false;
+        let mut engines = vec!["compressor".to_string()];
+        if !engines.contains(&self.prefs.mem.engine) {
+            engines.push(self.prefs.mem.engine.clone());
+        }
+        card(ui, wide, |ui| {
+            if self.prefs_need_conn(ui) {
+                return;
+            }
+            let m = &mut self.prefs.mem;
+            ui.label(RichText::new("Memory (memory.*)").color(muted).size(15.0));
+            ui.checkbox(&mut m.memory_enabled, "Agent memory (MEMORY.md notes)");
+            ui.checkbox(&mut m.user_profile_enabled, "User profile (USER.md)");
+            ui.checkbox(&mut m.write_approval, "Ask before the agent writes memory");
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Memory limit");
+                ui.add(
+                    egui::DragValue::new(&mut m.memory_char_limit)
+                        .range(200..=20000)
+                        .suffix(" chars"),
+                );
+                ui.label("Profile limit");
+                ui.add(
+                    egui::DragValue::new(&mut m.user_char_limit)
+                        .range(200..=20000)
+                        .suffix(" chars"),
+                );
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Review nudge every");
+                ui.add(
+                    egui::DragValue::new(&mut m.nudge_interval)
+                        .range(0..=500)
+                        .suffix(" turns"),
+                );
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Memory provider plugin");
+                ui.add(
+                    egui::TextEdit::singleline(&mut m.provider)
+                        .hint_text("built-in")
+                        .desired_width(160.0),
+                );
+            });
+            ui.add(egui::Label::new(RichText::new("Nudge 0 turns off the periodic review. An empty provider keeps the built-in memory.").color(muted).size(14.0)).wrap());
+        });
+        card(ui, wide, |ui| {
+            if self.conn != Conn::On {
+                return;
+            }
+            let m = &mut self.prefs.mem;
+            ui.label(
+                RichText::new("Context engine (context.engine)")
+                    .color(muted)
+                    .size(15.0),
+            );
+            ui.horizontal_wrapped(|ui| {
+                for e in &engines {
+                    if chip(ui, wide, e, m.engine == *e).clicked() {
+                        m.engine = e.clone();
+                    }
+                }
+            });
+            ui.separator();
+            ui.label(
+                RichText::new("Compression (compression.*)")
+                    .color(muted)
+                    .size(15.0),
+            );
+            ui.checkbox(&mut m.comp_enabled, "Compress long conversations");
+            ui.add(
+                egui::Slider::new(&mut m.threshold, 0.10..=0.95).text("Compress at context usage"),
+            );
+            ui.add(egui::Slider::new(&mut m.target_ratio, 0.05..=0.60).text("Recent tail kept"));
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Always keep last");
+                ui.add(
+                    egui::DragValue::new(&mut m.protect_last_n)
+                        .range(0..=200)
+                        .suffix(" messages"),
+                );
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Tail mode");
+                for t in TAIL_MODES {
+                    if chip(ui, wide, t, m.tail_mode == t).clicked() {
+                        m.tail_mode = t.to_string();
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                save = ui
+                    .add(egui::Button::new("Save").min_size(egui::vec2(0.0, h)))
+                    .clicked();
+                reload = ui
+                    .add(egui::Button::new("Reload").min_size(egui::vec2(0.0, h)))
+                    .clicked();
+            });
+            self.status_line(ui);
+        });
+        if save {
+            let body = mem_body(&self.prefs.mem);
+            let rx = self.rest("PUT", "/api/config".into(), Some(body));
+            self.prefs.pend.push((Kind::MemSave, rx));
+        }
+        if reload {
+            self.prefs_fetch();
         }
     }
 
@@ -1178,6 +1406,7 @@ impl HermesApp {
                     self.status_line(ui);
                 });
             }
+            Sec::Memory => self.prefs_memory(ui),
             Sec::Advanced => {
                 card(ui, wide, |ui| {
                     if self.prefs_need_conn(ui) {
@@ -1670,6 +1899,52 @@ mod tests {
             PRESETS.iter().find(|p| p.id == "nous").unwrap().dark.5,
             0x4a84fe
         );
+    }
+
+    #[test]
+    fn mem_defaults_when_config_is_empty() {
+        assert_eq!(mem_from(&json!({})), MemCfg::default());
+        assert_eq!(
+            mem_from(&json!({"memory": "junk", "compression": 3})),
+            MemCfg::default()
+        );
+    }
+
+    #[test]
+    fn mem_reads_real_config_keys() {
+        let m = mem_from(&json!({
+            "memory": {"memory_enabled": false, "nudge_interval": 4, "provider": "mem0", "memory_char_limit": 3000},
+            "context": {"engine": "lcm"},
+            "compression": {"enabled": false, "threshold": 0.7, "target_ratio": 0.3, "protect_last_n": 12, "tail_mode": "legacy"},
+        }));
+        assert!(!m.memory_enabled && m.user_profile_enabled);
+        assert_eq!(
+            (m.nudge_interval, m.provider.as_str(), m.memory_char_limit),
+            (4, "mem0", 3000)
+        );
+        assert_eq!(m.engine, "lcm");
+        assert!(!m.comp_enabled);
+        assert_eq!(
+            (m.threshold, m.target_ratio, m.protect_last_n),
+            (0.7, 0.3, 12)
+        );
+        assert_eq!(m.tail_mode, "legacy");
+    }
+
+    #[test]
+    fn mem_body_roundtrips_and_targets_config_put() {
+        let m = MemCfg {
+            threshold: 0.55,
+            target_ratio: 0.25,
+            engine: "lcm".into(),
+            provider: "mem0".into(),
+            ..MemCfg::default()
+        };
+        let body = mem_body(&m);
+        assert_eq!(body["config"]["compression"]["threshold"], json!(0.55));
+        assert_eq!(body["config"]["context"]["engine"], json!("lcm"));
+        assert_eq!(body["config"]["memory"]["provider"], json!("mem0"));
+        assert_eq!(mem_from(&body["config"]), m);
     }
 
     #[test]

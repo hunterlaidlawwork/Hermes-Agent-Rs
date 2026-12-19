@@ -4,6 +4,13 @@ All notable changes to Hermes-Agent-Rs.
 
 ## [Unreleased]
 
+### Added
+
+- Settings > **Memory & context** (desktop + Android): `memory.*` (agent memory, user profile, write
+  approval, char limits, review nudge, provider), `context.engine` and `compression.*` (enabled,
+  threshold, target ratio, protected tail, tail mode). Reads `config.get full`, saves with one
+  `PUT /api/config` (deep-merged by the gateway, so only these keys change).
+
 ## [0.1.6] - 2026-12-19
 
 ### Added

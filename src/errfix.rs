@@ -297,7 +297,10 @@ impl HermesApp {
                         let url = s_field(&v, "issue_url");
                         self.errfix.note = match act.as_str() {
                             "queued" => {
-                                format!("queued in local outbox {} — run errfix outbox --flush", url)
+                                format!(
+                                    "queued in local outbox {} — run errfix outbox --flush",
+                                    url
+                                )
                             }
                             "commented" => format!("commented on existing issue {url}"),
                             "dry-run" => "report-github dry-run done".to_string(),
