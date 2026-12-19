@@ -708,6 +708,18 @@ mod tests {
         assert!(parse_phone_stack("").is_err());
     }
 
+    /// Version of the real stack manifest on this host (never hardcode it in assertions).
+    fn real_stack_version() -> String {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let raw = std::fs::read_to_string(format!("{home}/Projects/hermes-stack/stack.json"))
+            .unwrap_or_default();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
+        v.get("version")
+            .and_then(|x| x.as_str())
+            .unwrap_or("0.1.0")
+            .to_string()
+    }
+
     fn has_stack() -> bool {
         std::env::var("HOME")
             .map(|h| {
@@ -722,7 +734,7 @@ mod tests {
             return;
         }
         let (info, rows) = gather_desktop().unwrap();
-        assert_eq!(info.version, "0.1.0");
+        assert_eq!(info.version, real_stack_version());
         assert!(
             rows.len() >= 9,
             "expected every stack part, got {}",
@@ -747,7 +759,7 @@ mod tests {
             .unwrap();
         assert!(out.status.success());
         let (info, rows) = parse_phone_stack(&String::from_utf8_lossy(&out.stdout)).unwrap();
-        assert_eq!(info.version, "0.1.0");
+        assert_eq!(info.version, real_stack_version());
         assert!(
             rows.len() >= 9,
             "expected every stack repo, got {}",

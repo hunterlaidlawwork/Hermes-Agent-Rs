@@ -1,7 +1,10 @@
-//! Shaded realistic-style agent portraits from the `bot-avatars-rs` crate (path dependency).
-//! The generator is deterministic: the same agent name always draws the same portrait (same
-//! face proportions, skin tone, eye colour and studio backdrop — gradient skin, soft shadows,
-//! detailed eyes with catchlights, hair strands, thorn-branch crown and red cheek paint).
+//! Shaded agent portraits from `bot-avatars-rs` 0.4.0 (path dependency), whose avatar style is
+//! **realistic anime** (polished anime key-visual AI art; the crate's offline renderer draws a
+//! shaded portrait in that spirit). The generator is deterministic: the same agent name always
+//! draws the same portrait (same face proportions, skin tone, eye colour and studio backdrop —
+//! gradient skin, soft shadows, detailed eyes with catchlights, hair strands, thorn-branch crown
+//! and red cheek paint). Host-installed profile avatars produced by `bot-avatars install --ai` are
+//! realistic-anime key visuals from the same reference character.
 //! Textures are cached process-wide by (seed, px) so a repaint never re-renders.
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
