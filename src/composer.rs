@@ -78,6 +78,11 @@ struct Clarify {
 #[derive(Default)]
 struct State {
     sid: Option<String>,
+    /// Current chat's agent mode: chat | plan | build.
+    mode: String,
+    /// sid -> mode, kept across tab switches (the gateway is the durable copy via session.info).
+    modes: HashMap<String, String>,
+    mode_rx: Option<Answer>,
     atts: Vec<Att>,
     pick_rx: Option<Receiver<Picked>>,
     menu: bool,
@@ -455,6 +460,34 @@ fn icon_btn(
     r.on_hover_text(tip)
 }
 
+/// Agent modes in picker order: pure talk, read-only planning, full agent.
+const AGENT_MODES: [&str; 3] = ["chat", "plan", "build"];
+
+/// Normalize a mode word; unknown values fall back to build (backwards compatible).
+fn normalize_agent_mode(raw: &str) -> String {
+    match raw.trim().to_lowercase().as_str() {
+        "chat" => "chat".to_string(),
+        "plan" => "plan".to_string(),
+        _ => "build".to_string(),
+    }
+}
+
+fn agent_mode_label(mode: &str) -> &'static str {
+    match mode {
+        "chat" => "Chat",
+        "plan" => "Plan",
+        _ => "Build",
+    }
+}
+
+/// Attach `mode` to a prompt.submit params object (serialized as the wire literal).
+fn with_agent_mode(mut params: Value, mode: &str) -> Value {
+    if let Some(obj) = params.as_object_mut() {
+        obj.insert("mode".into(), json!(normalize_agent_mode(mode)));
+    }
+    params
+}
+
 fn chip(ui: &mut egui::Ui, text: &str, on: bool, wide: bool) -> egui::Response {
     let fill = if on {
         if wide {
@@ -511,11 +544,37 @@ impl HermesApp {
         }
     }
 
+    /// Current chat's agent mode (chat | plan | build), sent with every prompt.submit.
+    #[allow(dead_code)]
+    pub(crate) fn agent_mode_now(&self) -> String {
+        normalize_agent_mode(&state().mode)
+    }
+
+    /// Sync the picker from a gateway session.info / session.resume answer.
+    #[allow(dead_code)]
+    pub(crate) fn set_agent_mode_from_info(&mut self, sid: &str, mode: &str) {
+        let m = normalize_agent_mode(mode);
+        let mut s = state();
+        if !sid.is_empty() {
+            s.modes.insert(sid.to_string(), m.clone());
+        }
+        if sid.is_empty() || s.sid.as_deref() == Some(sid) || s.sid.is_none() {
+            s.mode = m;
+        }
+        drop(s);
+        self.ctx.request_repaint();
+    }
+
     fn composer_poll(&mut self, s: &mut State) {
         let sid = self.sid.clone();
         if s.sid != sid {
             // attachments and pending queue belong to one gateway session
             s.sid = sid;
+            s.mode = s
+                .sid
+                .as_deref()
+                .and_then(|k| s.modes.get(k).cloned())
+                .unwrap_or_else(|| "build".to_string());
             s.atts.clear();
             s.queued.clear();
             s.clarify = None;
@@ -556,6 +615,14 @@ impl HermesApp {
                 if let Err(e) = r {
                     fail = Some(format!("Failed: reasoning: {e}"));
                     s.reason.clear();
+                }
+            }
+        }
+        if let Some(rx) = &s.mode_rx {
+            if let Ok(r) = rx.try_recv() {
+                s.mode_rx = None;
+                if let Err(e) = r {
+                    fail = Some(format!("Failed: agent mode: {e}"));
                 }
             }
         }
@@ -711,7 +778,7 @@ impl HermesApp {
         if self.busy {
             // mid-turn: queue it (gateway `queued: true` forces queue mode; it never becomes a live correction)
             let Some(sid) = self.sid.clone() else { return };
-            if let Some(rx) = self.cx_call("prompt.submit", json!({"session_id": sid, "text": body, "queued": true, "submission_id": format!("phone-{}", nanos())})) {
+            if let Some(rx) = self.cx_call("prompt.submit", with_agent_mode(json!({"session_id": sid, "text": body, "queued": true, "submission_id": format!("phone-{}", nanos())}), &s.mode)) {
                 s.ops.push(("queue", rx));
                 s.queued.push(body);
                 self.input.clear();
@@ -1095,7 +1162,22 @@ impl HermesApp {
                 }
             }
             let has_text = !self.input.trim().is_empty();
+            let mut picked_mode: Option<&'static str> = None;
             ui.horizontal_wrapped(|ui| {
+                for m in AGENT_MODES {
+                    let on = normalize_agent_mode(&s.mode) == m;
+                    let tip = match m {
+                        "chat" => "Chat mode: talk to the agent; no tools run",
+                        "plan" => "Plan mode: read-only research and planning",
+                        _ => "Build mode: full agent with tools, terminal and edits",
+                    };
+                    if chip(ui, agent_mode_label(m), on, wide)
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        picked_mode = Some(m);
+                    }
+                }
                 let mlabel = s.models.as_ref().filter(|m| !m.model.is_empty()).map(|m| short_model(&m.model).to_string()).unwrap_or_else(|| if self.model_line.is_empty() { "Model".into() } else { self.model_line.clone() });
                 if chip(ui, &format!("{mlabel} ▾"), s.model_open, wide).clicked() {
                     s.model_open = !s.model_open;
@@ -1127,6 +1209,16 @@ impl HermesApp {
                     });
                 }
             });
+            if let Some(m) = picked_mode {
+                s.mode = normalize_agent_mode(m);
+                if let Some(sid) = self.sid.clone() {
+                    s.modes.insert(sid.clone(), s.mode.clone());
+                    s.mode_rx = self.cx_call(
+                        "session.mode",
+                        json!({"session_id": sid, "mode": s.mode}),
+                    );
+                }
+            }
             ui.add_space(4.0);
 
             // ── the pill ──
@@ -1330,5 +1422,21 @@ mod tests {
         assert_eq!(approval_label("once"), "Allow once");
         assert_eq!(approval_label("weird"), "weird");
         assert_eq!(short_model("deepseek/deepseek-v4.1"), "deepseek-v4.1");
+    }
+
+    #[test]
+    fn agent_mode_state_and_wire() {
+        assert_eq!(normalize_agent_mode("chat"), "chat");
+        assert_eq!(normalize_agent_mode(" PLAN "), "plan");
+        assert_eq!(normalize_agent_mode("build"), "build");
+        assert_eq!(normalize_agent_mode("nonsense"), "build");
+        assert_eq!(agent_mode_label("chat"), "Chat");
+        let p = with_agent_mode(
+            json!({"session_id": "s1", "text": "hi", "submission_id": "phone-1"}),
+            "plan",
+        );
+        assert_eq!(p["mode"], "plan");
+        assert_eq!(p["session_id"], "s1");
+        assert_eq!(with_agent_mode(json!({"session_id": "s1"}), "CHA.T")["mode"], "build");
     }
 }

@@ -4,6 +4,13 @@ All notable changes to Hermes-Agent-Rs.
 
 ## [Unreleased]
 
+### Added
+
+- Agent modes Chat / Plan / Build: Chat/Plan/Build chips above the chat composer, persisted per
+  session and sent as the `mode` field on `prompt.submit`; the picker syncs from
+  `session.info.agent_mode` and sets the mode through the gateway `session.mode` RPC
+  (`docs/AGENT-MODES.md`).
+
 ## [0.1.4] - 2026-12-18
 
 ### Added

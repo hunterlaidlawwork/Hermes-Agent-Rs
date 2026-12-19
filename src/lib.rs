@@ -1765,7 +1765,7 @@ impl HermesApp {
         self.busy = true;
         self.status = "Hermes is working…".into();
         let params =
-            json!({"session_id": sid, "text": text, "submission_id": format!("phone-{}", nanos())});
+            json!({"session_id": sid, "text": text, "mode": self.agent_mode_now(), "submission_id": format!("phone-{}", nanos())});
         self.submit_rx = Some(c.call("prompt.submit", params));
     }
 
@@ -1882,6 +1882,14 @@ impl HermesApp {
                 match r {
                     Ok(v) => {
                         let sid = v["session_id"].as_str().map(str::to_string);
+                        if let Some(mode) = v["info"]["agent_mode"]
+                            .as_str()
+                            .or_else(|| v["agent_mode"].as_str())
+                        {
+                            if let Some(id) = sid.as_deref() {
+                                self.set_agent_mode_from_info(id, mode);
+                            }
+                        }
                         let msgs = parse_messages(&v["messages"]);
                         let title = v["title"]
                             .as_str()
@@ -2206,6 +2214,15 @@ impl HermesApp {
                 if let Some(c) = &self.client {
                     self.list_rx = Some(c.call("session.list", json!({"limit": 50})));
                 }
+            }
+            return;
+        }
+        if kind == "session.info" {
+            if let Some(mode) = p["agent_mode"]
+                .as_str()
+                .or_else(|| p["info"]["agent_mode"].as_str())
+            {
+                self.set_agent_mode_from_info(sid, mode);
             }
             return;
         }

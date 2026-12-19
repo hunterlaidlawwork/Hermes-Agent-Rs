@@ -19,6 +19,8 @@ Hermes gateway over the same WebSocket JSON-RPC and REST API the official apps u
   screen by screen against the official desktop source and the unpacked official phone APK.
 - **Companion Rust stack built in**: powerkit, free-council, lobby (hub + multiplayer), researcher-loop,
   audit-agent, littlebit, hermes-tui, bot-avatars, stack hub.
+- **Agent modes**: Chat / Plan / Build chips in the chat composer, persisted per session and sent
+  with each turn — see [docs/AGENT-MODES.md](docs/AGENT-MODES.md).
 
 ## Quick start
 
