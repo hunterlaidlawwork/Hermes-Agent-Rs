@@ -114,6 +114,49 @@ cargo test --locked --lib      # unit tests, no gateway or network needed
 CI (`.github/workflows/ci.yml`) runs the same tests on Linux; the Android build lives in
 `release.yml` and [ANDROID-BUILD.md](ANDROID-BUILD.md).
 
+## Built by community, for community
+
+Hermes-Agent-Rs is open source and built in the open: anyone can push a change.
+
+```sh
+# fork on GitHub -> branch -> PR
+git clone git@github.com:<you>/Hermes-Agent-Rs.git && cd Hermes-Agent-Rs
+git remote add upstream https://github.com/Hermes-cli-rs/Hermes-Agent-Rs.git
+git switch -c feat/my-change
+git commit -s -m "feat(scope): imperative summary"   # Conventional Commits + DCO sign-off
+git push -u origin feat/my-change
+gh pr create --repo Hermes-cli-rs/Hermes-Agent-Rs --base main --fill
+```
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) — branch naming, Conventional Commits, DCO (`git commit -s`,
+  no CLA form), the fmt / clippy / test / doc gates and how to run CI locally; licence
+  MIT OR Apache-2.0.
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) · [SECURITY.md](SECURITY.md) · [docs/LABELS.md](docs/LABELS.md)
+  (`good first issue`, `help wanted`, `build-request`).
+- Issue forms in `.github/ISSUE_TEMPLATE/`: bug report, feature request and **build request**;
+  PR template in `.github/PULL_REQUEST_TEMPLATE.md`.
+- CI is the gate: `ci.yml` (fmt, clippy `-D warnings`, tests, build), `audit.yml` and
+  `community.yml` (Conventional Commit PR title + first-time-contributor welcome). A maintainer
+  reviews and squash-merges; a release is tagged `vX.Y.Z` and built automatically.
+
+**Community release loop.** Issues, feature requests and build requests are the input; a reviewed
+PR and the next version are the output. [`community-build-rs`](https://github.com/Hermes-cli-rs/community-build-rs)
+(`community-build` CLI) reads them, asks the master brain (the default Hermes profile) for a plan,
+applies it on a branch behind the gates, opens the PR, and cuts the next release:
+
+```text
+issue / build request ──► community-build scan ──► plan (master brain) ──► branch + gates ──► PR ──► merge ──► release vX.Y.Z
+```
+
+```sh
+community-build scan --repo Hermes-cli-rs/Hermes-Agent-Rs --json
+community-build plan --repo Hermes-cli-rs/Hermes-Agent-Rs --from-issues 12,34
+community-build build --plan <id> --dry-run --json   # then --apply
+community-build release --repo Hermes-cli-rs/Hermes-Agent-Rs --bump patch   # then --apply
+```
+
+Full flow, contracts and the diagram: [HOW-IT-WORKS.md §2.15](https://github.com/Hermes-cli-rs/hermes-stack/blob/main/HOW-IT-WORKS.md).
+
 ## Stack
 
 This app is the front end of the companion Rust stack documented in
