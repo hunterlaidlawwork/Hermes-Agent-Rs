@@ -91,11 +91,16 @@ jobs:
       - name: Release keystore (from secrets)
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           test -n "$ANDROID_KEYSTORE_B64" || { echo "ANDROID_KEYSTORE_B64 secret is missing"; exit 1; }
+          test -n "$ANDROID_KEYSTORE_PASSWORD" || { echo "ANDROID_KEYSTORE_PASSWORD secret is missing"; exit 1; }
           KS="$RUNNER_TEMP/hermes-release.keystore"
           printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$KS"
           test -s "$KS"
+          # cargo-apk 0.10 refuses a --release build without a keystore; give it the same one.
+          echo "CARGO_APK_RELEASE_KEYSTORE=$KS" >> "$GITHUB_ENV"
+          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
       - name: cargo-apk
         run: cargo install cargo-apk --locked
       - name: Build APK
