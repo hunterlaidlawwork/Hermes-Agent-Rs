@@ -37,6 +37,7 @@ pub(crate) enum Action {
     Report,
     Dry,
     Fix,
+    Github,
     Status,
 }
 
@@ -71,6 +72,12 @@ pub(crate) fn argv_for(action: Action, arg: &str) -> Vec<String> {
                 ]
             }
         }
+        Action::Github => vec![
+            BIN.into(),
+            "report-github".into(),
+            arg.into(),
+            "--json".into(),
+        ],
         Action::Status => vec![BIN.into(), "fix".into(), "--status".into(), "--json".into()],
     }
 }
@@ -206,6 +213,7 @@ impl HermesApp {
             Action::Report => "loading detail…".into(),
             Action::Dry => "planning fix…".into(),
             Action::Fix => "fixing…".into(),
+            Action::Github => "reporting to GitHub…".into(),
             Action::Status => "checking jobs…".into(),
         };
 
@@ -283,6 +291,18 @@ impl HermesApp {
                     }
                     Action::Status => {
                         self.errfix.jobs = list_field(&v, "jobs");
+                    }
+                    Action::Github => {
+                        let act = s_field(&v, "action");
+                        let url = s_field(&v, "issue_url");
+                        self.errfix.note = match act.as_str() {
+                            "queued" => {
+                                format!("queued in local outbox {} — run errfix outbox --flush", url)
+                            }
+                            "commented" => format!("commented on existing issue {url}"),
+                            "dry-run" => "report-github dry-run done".to_string(),
+                            _ => format!("created GitHub issue {url}"),
+                        };
                     }
                     Action::Dry | Action::Fix => {
                         let jobs = list_field(&v, "jobs");
@@ -478,6 +498,13 @@ impl HermesApp {
                             if ui.small_button("Dry").clicked() {
                                 action = Some((Action::Dry, id.clone()));
                             }
+                            if ui
+                                .small_button("GitHub")
+                                .on_hover_text("Report to GitHub (labels bug, errfix, auto-fix)")
+                                .clicked()
+                            {
+                                action = Some((Action::Github, id.clone()));
+                            }
                         });
                     }
                 });
@@ -501,6 +528,9 @@ impl HermesApp {
                         ui.label(egui::RichText::new(&id).color(E_SUB).size(11.0));
                         if ui.small_button("Dry run").clicked() {
                             action = Some((Action::Dry, id.clone()));
+                        }
+                        if ui.small_button("Report to GitHub").clicked() {
+                            action = Some((Action::Github, id.clone()));
                         }
                         if ui.button("Fix").clicked() {
                             action = Some((Action::Fix, id.clone()));
@@ -649,6 +679,10 @@ mod tests {
         assert_eq!(
             argv_for(Action::Fix, "--all"),
             vec!["errfix", "fix", "--all", "--yes", "--json"]
+        );
+        assert_eq!(
+            argv_for(Action::Github, "e123"),
+            vec!["errfix", "report-github", "e123", "--json"]
         );
     }
 
