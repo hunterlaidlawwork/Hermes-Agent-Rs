@@ -147,6 +147,21 @@ const AVATARS: [Color32; 8] = [
 ];
 
 /// User home directory: HOME on Unix/Android, USERPROFILE on Windows.
+/// Path of eframe's `app.ron` inside our own config dir. eframe's default `storage_dir()` is
+/// None on Android and iOS (`Saving disabled: Failed to find path to data_dir`), so both
+/// entry points pass this to `NativeOptions::persistence_path`.
+pub fn storage_path() -> Option<std::path::PathBuf> {
+    let dir = secrets::config_dir()?;
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir.join("app.ron"))
+}
+
+/// Exponential backoff for automatic reconnects: 2s, 4s, 8s, 16s, then 30s cap.
+fn reconnect_delay(attempt: u32) -> Duration {
+    let secs = 2u64.saturating_mul(1u64 << attempt.min(4)).min(30);
+    Duration::from_secs(secs)
+}
+
 pub(crate) fn home_dir() -> Option<std::path::PathBuf> {
     #[cfg(windows)]
     {
@@ -1082,6 +1097,9 @@ pub struct HermesApp {
     scrub_legacy_storage: bool,
     screen: Screen,
     conn: Conn,
+    /// Automatic reconnect: next attempt time and consecutive failure count.
+    retry_at: Option<Instant>,
+    retry_n: u32,
     status: String,
     boot_rx: Option<Receiver<Booted>>,
     client: Option<Client>,
@@ -1298,6 +1316,11 @@ impl HermesApp {
             .storage
             .and_then(|st| eframe::get_value(st, KEY_SETTINGS))
             .unwrap_or_default();
+        if let Some(d) = secrets::config_dir() {
+            if let Err(e) = std::fs::create_dir_all(&d) {
+                log::warn!("could not create config dir {}: {e}", d.display());
+            }
+        }
         let secrets = secrets::Store::open();
         // Migrate any legacy plaintext token out of eframe storage (and defensively out of
         // prefs.json) into the secure store. `adopt_gateway_token` also loads the stored token
@@ -1342,6 +1365,8 @@ impl HermesApp {
                 Screen::Settings
             },
             conn: Conn::Off,
+            retry_at: None,
+            retry_n: 0,
             status: String::new(),
             boot_rx: None,
             client: None,
@@ -1788,6 +1813,8 @@ impl HermesApp {
                         self.client = Some(client);
                         self.incoming = Some(incoming);
                         self.conn = Conn::On;
+                        self.retry_n = 0;
+                        self.retry_at = None;
                         self.status.clear();
                         self.refresh();
                         if self.screen == Screen::Settings {
@@ -1796,9 +1823,9 @@ impl HermesApp {
                     }
                     Err(e) => {
                         self.conn = Conn::Off;
-                        self.status = format!("Failed: {e}");
                         // Never force the Settings page: the Chats panel offers "Open Settings",
                         // and the phone nav / More sheet always lead somewhere.
+                        self.schedule_retry(format!("Failed: {e}"));
                     }
                 }
             }
@@ -2200,8 +2227,34 @@ impl HermesApp {
                     self.incoming = None;
                     self.util_sid = None;
                     self.busy = false;
-                    self.status = format!("Failed: disconnected ({why})");
+                    // A dropped socket (sleep, tailnet blip, gateway restart) must not stick the
+                    // app on "disconnected": retry with backoff until the gateway answers.
+                    self.schedule_retry(format!("Disconnected ({why})"));
                 }
+            }
+        }
+        self.retry_tick();
+    }
+
+    /// Arms the next automatic reconnect attempt and shows when it will happen.
+    fn schedule_retry(&mut self, why: String) {
+        let delay = reconnect_delay(self.retry_n);
+        self.retry_n = self.retry_n.saturating_add(1);
+        self.retry_at = Some(Instant::now() + delay);
+        self.status = format!("{why} · retrying in {}s", delay.as_secs());
+        self.ctx.request_repaint_after(delay);
+    }
+
+    /// Fires the scheduled reconnect when it is due (called every frame from `poll`).
+    fn retry_tick(&mut self) {
+        if self.conn != Conn::Off || self.settings.token.trim().is_empty() {
+            return;
+        }
+        if let Some(at) = self.retry_at {
+            if Instant::now() >= at {
+                self.retry_at = None;
+                let ctx = self.ctx.clone();
+                self.connect(&ctx);
             }
         }
     }
@@ -2452,6 +2505,8 @@ impl HermesApp {
                         .add_enabled(self.conn != Conn::Connecting, egui::Button::new(label))
                         .clicked()
                     {
+                        self.retry_n = 0;
+                        self.retry_at = None;
                         self.connect(ctx);
                     }
                     self.status_line(ui);
@@ -3476,6 +3531,8 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
     android::set_activity(app.activity_as_ptr());
     let options = eframe::NativeOptions {
         android_app: Some(app),
+        // eframe has no default data_dir on Android; save app.ron in our app-private files dir.
+        persistence_path: storage_path(),
         ..Default::default()
     };
     eframe::run_native(
@@ -3484,6 +3541,17 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
         Box::new(|cc| Ok(Box::new(HermesApp::new(cc)))),
     )
     .unwrap();
+}
+
+#[cfg(test)]
+mod reconnect_tests {
+    use super::*;
+
+    #[test]
+    fn reconnect_delay_backs_off_and_caps_at_30s() {
+        let secs: Vec<u64> = (0..7).map(|n| reconnect_delay(n).as_secs()).collect();
+        assert_eq!(secs, vec![2, 4, 8, 16, 30, 30, 30]);
+    }
 }
 
 #[cfg(test)]

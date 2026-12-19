@@ -33,6 +33,17 @@ All notable changes to Hermes-Agent-Rs.
 - Android release APKs are zipaligned and signed in CI with the repo keystore secrets
   (`ANDROID_KEYSTORE_B64` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` /
   `ANDROID_KEY_PASSWORD`), verified with `apksigner verify`; installs update in place.
+- Android SIGABRT on activity recreate: `set_activity` keeps its own leaked JNI global ref so
+  the cached activity pointer never goes stale in `window_insets`.
+- Dropped gateway sockets auto-reconnect with backoff (2/4/8/16/30s) instead of sticking on
+  "disconnected"; manual Connect resets the backoff.
+- Settings persist on Android/iOS: `config_dir` uses Application Support on iOS, creates the
+  config dir at boot, and eframe's `persistence_path` points at `config_dir()/app.ron` (no more
+  "Saving disabled: Failed to find path to data_dir").
+- Desktop window has the app icon (`_NET_WM_ICON`) and the title "Hermes Agent (Rust)".
+- iOS reserves the status-bar/home-indicator safe area so the header title clears the clock.
+- Release job waits for the experimental `ios` artifacts (iossim tarball/device ipa) so they
+  ship with the release.
 
 ## [0.1.3] - 2026-12-18
 

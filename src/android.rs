@@ -48,15 +48,49 @@ pub(crate) struct PxInsets {
 #[cfg(target_os = "android")]
 const FALLBACK_INSET_POINTS: f32 = 24.0;
 
-/// The Java NativeActivity jobject (global ref owned by android-activity). `ndk_context` hands out
-/// the Application, which has no `getWindow()`; `android_main` stores the real Activity here.
-#[cfg(target_os = "android")]
+/// The Java NativeActivity jobject. On Android this is our own leaked JNI global ref, valid for
+/// the process lifetime (never the raw ref owned by android-activity, which dies on recreate).
+#[cfg(any(target_os = "android", test))]
 static ACTIVITY: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
+/// Stores the activity pointer only when `keepalive` returns an owned reference for it. Null
+/// pointers and failed keepalives leave the previous pointer untouched.
+#[cfg(any(target_os = "android", test))]
+fn publish_activity(
+    ptr: *mut std::ffi::c_void,
+    keepalive: impl FnOnce(*mut std::ffi::c_void) -> Option<*mut std::ffi::c_void>,
+) -> bool {
+    if ptr.is_null() {
+        return false;
+    }
+    match keepalive(ptr) {
+        Some(owned) if !owned.is_null() => {
+            ACTIVITY.store(owned, std::sync::atomic::Ordering::Release);
+            true
+        }
+        _ => false,
+    }
+}
+
 #[cfg(target_os = "android")]
 pub(crate) fn set_activity(ptr: *mut std::ffi::c_void) {
-    ACTIVITY.store(ptr, std::sync::atomic::Ordering::Release);
+    use jni::objects::JObject;
+    use jni::JavaVM;
+    // Own a JNI global ref of the current activity. android-activity's ref is dropped with its
+    // AndroidApp (activity recreate); a cached raw jobject then goes stale (serial number reused)
+    // and `window_insets` aborts the app in GetObjectClass. Leaking one ref per activity start
+    // keeps the cached pointer valid for the process lifetime.
+    publish_activity(ptr, |ptr| {
+        let ctx = ndk_context::android_context();
+        let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
+        let env = vm.attach_current_thread().ok()?;
+        let activity = unsafe { JObject::from_raw(ptr as jni::sys::jobject) };
+        let gref = env.new_global_ref(activity).ok()?;
+        let raw = gref.as_obj().as_raw();
+        std::mem::forget(gref); // our ref: never DeleteGlobalRef; the ptr stays valid
+        Some(raw as *mut std::ffi::c_void)
+    });
 }
 
 #[cfg(target_os = "android")]
@@ -106,6 +140,17 @@ pub(crate) fn safe_inset(ppp: f32) -> Insets {
                 bottom: FALLBACK_INSET_POINTS,
                 ..Default::default()
             },
+        };
+    }
+    #[cfg(target_os = "ios")]
+    {
+        // eframe/egui gets no safe-area insets on iOS; reserve the notch/Dynamic Island status
+        // bar and home indicator so the header title never sits under the clock.
+        let _ = ppp;
+        return Insets {
+            top: 54.0,
+            bottom: 34.0,
+            ..Default::default()
         };
     }
     #[allow(unreachable_code)]
@@ -852,5 +897,28 @@ mod tests {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod activity_ref_tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn publish_activity_keeps_previous_ref_on_null_or_failure() {
+        let a = 0x1111usize as *mut std::ffi::c_void;
+        let b = 0x2222usize as *mut std::ffi::c_void;
+        assert!(publish_activity(a, Some));
+        assert_eq!(ACTIVITY.load(Ordering::Acquire), a);
+        // Null activity (destroyed) must not clear or replace the cached ref.
+        assert!(!publish_activity(std::ptr::null_mut(), Some));
+        assert_eq!(ACTIVITY.load(Ordering::Acquire), a);
+        // Failed global-ref creation must not install a dangling pointer.
+        assert!(!publish_activity(b, |_| None));
+        assert_eq!(ACTIVITY.load(Ordering::Acquire), a);
+        // A fresh owned ref replaces the old one (activity recreate).
+        assert!(publish_activity(b, Some));
+        assert_eq!(ACTIVITY.load(Ordering::Acquire), b);
     }
 }

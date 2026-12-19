@@ -361,7 +361,7 @@ jobs:
 
   release:
     name: release
-    needs: [desktop, desktop-arm64, android, windows, windows-arm64, macos]
+    needs: [desktop, desktop-arm64, android, windows, windows-arm64, macos, ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write

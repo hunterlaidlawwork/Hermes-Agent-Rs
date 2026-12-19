@@ -194,7 +194,7 @@ pub(crate) fn config_dir() -> Option<PathBuf> {
             .or_else(|| home_dir().map(|h| h.join("AppData").join("Roaming")))
             .map(|p| p.join("hermes-mobile"))
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         home_dir().map(|h| {
             h.join("Library")

@@ -56,17 +56,28 @@ fn main() -> eframe::Result {
         log::set_max_level(log::LevelFilter::Debug);
     }
     hermes_mobile::install_crypto_provider();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1180.0, 780.0])
+        .with_min_inner_size([360.0, 560.0]);
+    // Desktop window: taskbar/dock icon from assets/icon.png and a title distinct from the OG app.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        viewport = viewport.with_title("Hermes Agent (Rust)");
+        if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
+            viewport = viewport.with_icon(icon);
+        }
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1180.0, 780.0])
-            .with_min_inner_size([360.0, 560.0]),
+        viewport,
         persist_window: false,
+        // eframe has no default data_dir on iOS; use our config dir so app.ron persists.
+        persistence_path: hermes_mobile::storage_path(),
         #[cfg(target_os = "ios")]
         wgpu_options: ios_wgpu_options(),
         ..Default::default()
     };
     eframe::run_native(
-        "Hermes",
+        "Hermes Agent (Rust)",
         options,
         Box::new(|cc| Ok(Box::new(hermes_mobile::HermesApp::new(cc)))),
     )
