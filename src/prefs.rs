@@ -3,7 +3,9 @@
 //! The shell must call `self.prefs_apply(&ctx)` once at boot and again right after it resets visuals on a wide/narrow flip.
 use super::*;
 use egui::Id;
+use serde_json::Map;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 enum Mode {
@@ -171,9 +173,11 @@ enum Sec {
     Look,
     Chat,
     Model,
+    Providers,
     Voice,
     Memory,
     Delegation,
+    Rules,
     Advanced,
     Gateway,
     About,
@@ -188,9 +192,11 @@ impl Sec {
             Sec::Look => "Look & Feel",
             Sec::Chat => "Chat",
             Sec::Model => "Model & provider",
+            Sec::Providers => "Providers & keys",
             Sec::Voice => "Voice",
             Sec::Memory => "Memory & context",
             Sec::Delegation => "Delegation",
+            Sec::Rules => "Rules router",
             Sec::Advanced => "Advanced",
             Sec::Gateway => "Gateway",
             Sec::About => "About",
@@ -296,6 +302,7 @@ const VOICE_MODES: [&str; 6] = [
 enum Kind {
     MemSave,
     DelSave,
+    RuleSave,
     SafeSave,
     Cfg(&'static str),
     Set(&'static str, String),
@@ -307,6 +314,13 @@ enum Kind {
     Raw,
     Test,
     VoiceSet(String),
+    FbSave,
+    KeySave(String),
+    Discard(String),
+    OAuthList,
+    OAuthStart(String),
+    OAuthSubmit(String),
+    OAuthPoll((String, String)),
 }
 
 /// Memory & context settings as the gateway keeps them: `memory.*`, `context.engine`, `compression.*`.
@@ -481,6 +495,57 @@ fn safe_body(c: &SafeCfg) -> Value {
     }})
 }
 
+/// Rules router settings as the gateway keeps them: `rules.routing.enabled`,
+/// `rules.routing.max_chars`, `rules.routing.top_k` and `rules.routing.model`.
+/// Defaults mirror hermes_cli/rules_router.py (routing_config) so an absent key shows what the agent
+/// really uses: full SOUL, nothing routed, 8192 chars, top-12 pool, no model pick.
+#[derive(Clone, PartialEq, Debug)]
+struct RulesCfg {
+    enabled: bool,
+    /// Hard char cap for the routed core+pool block (200..=200_000 in the router).
+    max_chars: u32,
+    /// Max pool rules routed per task (1..=100 in the router).
+    top_k: u32,
+    /// Ask the local LittleBit seat to pick the pool instead of keyword scoring.
+    model: bool,
+}
+
+impl Default for RulesCfg {
+    fn default() -> Self {
+        RulesCfg {
+            enabled: false,
+            max_chars: 8192,
+            top_k: 12,
+            model: false,
+        }
+    }
+}
+
+/// Reads `rules.routing.*` out of `config.get full`'s `config`; missing or mistyped keys keep their default.
+fn rules_from(cfg: &Value) -> RulesCfg {
+    let d = RulesCfg::default();
+    let r = &cfg["rules"]["routing"];
+    let b = |v: &Value, d: bool| v.as_bool().unwrap_or(d);
+    let n = |v: &Value, d: u32| v.as_u64().map_or(d, |x| x.min(u32::MAX as u64) as u32);
+    RulesCfg {
+        enabled: b(&r["enabled"], d.enabled),
+        max_chars: n(&r["max_chars"], d.max_chars),
+        top_k: n(&r["top_k"], d.top_k),
+        model: b(&r["model"], d.model),
+    }
+}
+
+/// Body for `PUT /api/config` (deep-merged over config.yaml, so only these keys change).
+/// Same bounds the router clamps to: max_chars 200..=200_000, top_k 1..=100.
+fn rules_body(r: &RulesCfg) -> Value {
+    json!({"config": {"rules": {"routing": {
+        "enabled": r.enabled,
+        "max_chars": r.max_chars.clamp(200, 200_000),
+        "top_k": r.top_k.clamp(1, 100),
+        "model": r.model,
+    }}}})
+}
+
 /// Adds one pattern to the allowlist; returns false for blank input or a pattern already present.
 fn allow_add(list: &mut Vec<String>, pat: &str) -> bool {
     let p = pat.trim();
@@ -568,10 +633,236 @@ fn del_body(d: &DelCfg) -> Value {
     }}})
 }
 
+/// One entry of the fallback chain: `fallback_providers` in config.yaml, each
+/// `{provider, model, base_url?}`. `legacy` marks the old single-pair `fallback_model`, which the
+/// gateway still honors when `fallback_providers` is absent.
+#[derive(Clone, Debug, PartialEq)]
+struct FbEntry {
+    provider: String,
+    model: String,
+    base_url: String,
+    legacy: bool,
+}
+
+fn fb_entry(o: &Map<String, Value>, legacy: bool) -> Option<FbEntry> {
+    let provider = o
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let model = o.get("model").and_then(Value::as_str).unwrap_or("").trim();
+    // An entry needs both halves; a partial or mistyped row is dropped rather than sent.
+    if provider.is_empty() || model.is_empty() {
+        return None;
+    }
+    Some(FbEntry {
+        provider: provider.into(),
+        model: model.into(),
+        base_url: o
+            .get("base_url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+        legacy,
+    })
+}
+
+/// Reads the live chain out of `config.get full`'s `config`; a mistyped key yields an empty chain,
+/// never a panic. The legacy `fallback_model` pair is shown as one entry when the plural list is empty.
+fn fallback_from(cfg: &Value) -> Vec<FbEntry> {
+    let mut out: Vec<FbEntry> = cfg["fallback_providers"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_object().and_then(|o| fb_entry(o, false)))
+                .collect()
+        })
+        .unwrap_or_default();
+    if out.is_empty() {
+        if let Some(o) = cfg["fallback_model"].as_object() {
+            if let Some(e) = fb_entry(o, true) {
+                out.push(e);
+            }
+        }
+    }
+    out
+}
+
+/// PUT /api/config body for the chain: the gateway deep-merges `fallback_providers`, so sending the
+/// whole list replaces it without touching any other key. `base_url` is omitted when empty.
+fn fallback_body(entries: &[FbEntry]) -> Value {
+    let list: Vec<Value> = entries
+        .iter()
+        .map(|e| {
+            let mut o = serde_json::Map::new();
+            o.insert("provider".into(), json!(e.provider.trim()));
+            o.insert("model".into(), json!(e.model.trim()));
+            let u = e.base_url.trim();
+            if !u.is_empty() {
+                o.insert("base_url".into(), json!(u));
+            }
+            Value::Object(o)
+        })
+        .collect();
+    json!({"config": {"fallback_providers": list}})
+}
+
+/// One OAuth provider row from GET /api/providers/oauth: `{id, name, status:{logged_in, account_email}}`.
+#[derive(Clone, Debug, Default)]
+struct OAuthRow {
+    id: String,
+    name: String,
+    logged_in: bool,
+    account: String,
+}
+
+fn oauth_rows(v: &Value) -> Vec<OAuthRow> {
+    let empty: &[Value] = &[];
+    let arr = v["providers"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_else(|| v.as_array().map(Vec::as_slice).unwrap_or(empty));
+    arr.iter()
+        .filter_map(|p| {
+            let id = p.get("id").and_then(Value::as_str).unwrap_or("").trim();
+            if id.is_empty() {
+                return None;
+            }
+            let s = &p["status"];
+            Some(OAuthRow {
+                id: id.into(),
+                name: p
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                logged_in: s.get("logged_in").and_then(Value::as_bool).unwrap_or(false),
+                account: s
+                    .get("account_email")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Start response of POST /api/providers/oauth/<id>/start: a device_code flow (user_code +
+/// verification_url) or an external flow the user pastes a code for.
+#[derive(Clone, Debug, Default)]
+struct OAuthStart {
+    session_id: String,
+    flow: String,
+    user_code: String,
+    verify_url: String,
+    interval: u64,
+}
+
+fn oauth_start_from(v: &Value) -> Option<OAuthStart> {
+    let session_id = v.get("session_id").and_then(Value::as_str)?.trim();
+    if session_id.is_empty() {
+        return None;
+    }
+    Some(OAuthStart {
+        interval: v
+            .get("poll_interval")
+            .and_then(Value::as_u64)
+            .unwrap_or(3)
+            .max(2),
+        session_id: session_id.into(),
+        flow: v
+            .get("flow")
+            .and_then(Value::as_str)
+            .unwrap_or("device_code")
+            .to_string(),
+        user_code: v
+            .get("user_code")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+        verify_url: v
+            .get("verification_url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+    })
+}
+
+/// (status, detail) from a poll: status is pending, approved, denied, expired, error or cancelled.
+fn oauth_poll_from(v: &Value) -> (String, String) {
+    let status = v
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
+    let detail = v
+        .get("error_message")
+        .or_else(|| v.get("reason"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    (status, detail)
+}
+
+/// An open device-code flow: what to show and where to poll next.
+#[derive(Clone)]
+struct OAuthFlow {
+    provider: String,
+    session_id: String,
+    poll_url: String,
+    flow: String,
+    user_code: String,
+    verify_url: String,
+    interval: u64,
+    next: Instant,
+    status: String,
+    detail: String,
+}
+
+#[derive(Clone, Debug, Default)]
+struct MoaSlot {
+    provider: String,
+    model: String,
+    reasoning_effort: String,
+}
+
+fn moa_slot(v: &Value) -> MoaSlot {
+    let t = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    MoaSlot {
+        provider: t("provider"),
+        model: t("model"),
+        reasoning_effort: t("reasoning_effort"),
+    }
+}
+
+/// `moa.presets.<name>` from `config.get full`, sorted by name so the page is stable.
+fn moa_presets(cfg: &Value) -> Vec<(String, Value)> {
+    let mut out: Vec<(String, Value)> = cfg["moa"]["presets"]
+        .as_object()
+        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     del: DelCfg,
     del_loaded: bool,
+    rules: RulesCfg,
+    rules_loaded: bool,
     mem: MemCfg,
     mem_loaded: bool,
     safe: SafeCfg,
@@ -594,6 +885,18 @@ pub(crate) struct State {
     raw_val: String,
     raw_out: String,
     note: String,
+    /// Last `config.get full` body: fallback chain, MoA presets and safety keys are read from it.
+    full: Option<Value>,
+    /// Open device-code sign-in (provider, session, poll URL, next poll time).
+    oauth: Option<OAuthFlow>,
+    /// GET /api/providers/oauth snapshot (the signed-in list).
+    oauth_list: Option<Value>,
+    /// Slug whose API key field is open, and the key typed into it (never persisted).
+    key_slug: String,
+    key_draft: String,
+    /// Fallback chain being edited, plus the three fields of the pending add.
+    fb: Vec<FbEntry>,
+    fb_add: [String; 3],
 }
 
 /// Pulls (base_url, token) out of scanned text. The official QR format is not documented anywhere I can read,
@@ -926,15 +1229,23 @@ impl HermesApp {
                 (Kind::DelSave, Err(e)) => {
                     self.status = format!("Failed: delegation settings: {e}")
                 }
+                (Kind::RuleSave, Ok(_)) => self.status = "Saved rules router settings".into(),
+                (Kind::RuleSave, Err(e)) => {
+                    self.status = format!("Failed: rules router settings: {e}")
+                }
                 (Kind::SafeSave, Ok(_)) => self.status = "Saved safety settings".into(),
                 (Kind::SafeSave, Err(e)) => self.status = format!("Failed: safety settings: {e}"),
                 (Kind::Full, Ok(v)) => {
+                    self.prefs.full = Some(v["config"].clone());
                     self.prefs.del = del_from(&v["config"]);
                     self.prefs.del_loaded = true;
                     self.prefs.mem = mem_from(&v["config"]);
                     self.prefs.mem_loaded = true;
                     self.prefs.safe = safe_from(&v["config"]);
                     self.prefs.safe_loaded = true;
+                    self.prefs.fb = fallback_from(&v["config"]);
+                    self.prefs.rules = rules_from(&v["config"]);
+                    self.prefs.rules_loaded = true;
                     let m = text_of(&v["config"]["voice"]["voice_chat_mode"]);
                     self.prefs.voice_mode = if m.is_empty() { "auto".into() } else { m };
                 }
@@ -967,8 +1278,571 @@ impl HermesApp {
                     )
                 }
                 (Kind::Test, Err(e)) => self.prefs.note = format!("Failed: {e}"),
+                (Kind::FbSave, Ok(_)) => {
+                    self.status = "Saved fallback chain".into();
+                    self.prefs_fetch();
+                }
+                (Kind::FbSave, Err(e)) => self.status = format!("Failed: fallback chain: {e}"),
+                (Kind::KeySave(slug), Ok(v)) => {
+                    let auth = v["authenticated"].as_bool().unwrap_or(false);
+                    self.status = if auth {
+                        format!("Key saved for {slug}.")
+                    } else {
+                        format!("{slug} is still not signed in")
+                    };
+                    self.prefs_fetch_models();
+                }
+                (Kind::KeySave(slug), Err(e)) => self.status = format!("Failed: {slug}: {e}"),
+                (Kind::Discard(slug), Ok(_)) => {
+                    self.status = format!("Disconnected {slug}.");
+                    self.prefs_fetch_models();
+                }
+                (Kind::Discard(slug), Err(e)) => {
+                    self.status = format!("Failed: disconnect {slug}: {e}")
+                }
+                (Kind::OAuthList, Ok(v)) => self.prefs.oauth_list = Some(v),
+                (Kind::OAuthList, Err(e)) => {
+                    self.prefs.note = format!("Failed: OAuth providers: {e}")
+                }
+                (Kind::OAuthStart(id), Ok(v)) => match oauth_start_from(&v) {
+                    Some(s) => {
+                        let poll_url =
+                            format!("/api/providers/oauth/{}/poll/{}?wait=25", id, s.session_id);
+                        self.prefs.oauth = Some(OAuthFlow {
+                            provider: id.clone(),
+                            session_id: s.session_id.clone(),
+                            poll_url,
+                            user_code: s.user_code,
+                            verify_url: s.verify_url,
+                            flow: s.flow,
+                            interval: s.interval,
+                            next: Instant::now() + Duration::from_secs(s.interval),
+                            status: "pending".into(),
+                            detail: String::new(),
+                        });
+                        self.status = format!("Waiting for approval in the browser ({id}).");
+                    }
+                    None => self.status = "Failed: the gateway returned no OAuth session".into(),
+                },
+                (Kind::OAuthStart(_), Err(e)) => {
+                    self.status = format!("Failed: OAuth sign-in: {e}")
+                }
+                (Kind::OAuthSubmit(id), Ok(v)) => {
+                    let (st, det) = oauth_poll_from(&v);
+                    if let Some(f) = self.prefs.oauth.as_mut() {
+                        if f.provider == id {
+                            f.status = st.clone();
+                            f.detail = det.clone();
+                        }
+                    }
+                    if !matches!(st.as_str(), "pending") {
+                        self.finish_oauth(&id, &st, &det);
+                    }
+                }
+                (Kind::OAuthSubmit(_), Err(e)) => self.status = format!("Failed: OAuth code: {e}"),
+                (Kind::OAuthPoll((provider, session)), Ok(v)) => {
+                    let (st, det) = oauth_poll_from(&v);
+                    let pending = st == "pending";
+                    if let Some(f) = self.prefs.oauth.as_mut() {
+                        if f.provider == provider && f.session_id == session {
+                            f.status = st.clone();
+                            f.detail = det.clone();
+                            if pending {
+                                f.next = Instant::now() + Duration::from_secs(f.interval);
+                            }
+                        }
+                    }
+                    if !pending {
+                        self.finish_oauth(&provider, &st, &det);
+                    }
+                }
+                (Kind::OAuthPoll(_), Err(e)) => {
+                    // A dead session (expired, revoked) must not poll forever.
+                    self.prefs.oauth = None;
+                    self.status = format!("Failed: OAuth poll: {e}");
+                }
             }
         }
+    }
+
+    /// Close an OAuth flow that reached a terminal status: refresh the model list and the
+    /// signed-in list so the next draw shows the real state.
+    fn finish_oauth(&mut self, provider: &str, status: &str, detail: &str) {
+        let label = if detail.is_empty() {
+            status.to_string()
+        } else {
+            format!("{status}: {detail}")
+        };
+        self.status = format!("OAuth {provider}: {label}");
+        self.prefs.oauth = None;
+        self.prefs_fetch_models();
+        let rx = self.rest("GET", "/api/providers/oauth".into(), None);
+        self.prefs.pend.push((Kind::OAuthList, rx));
+    }
+
+    /// Providers & keys page: API-key accounts, OAuth sign-ins, the fallback chain and MoA presets.
+    /// Keys go to the gateway (`model.save_key`) and are never kept on the device; OAuth uses the
+    /// gateway's device-code routes; the chain is read/written through config.get and PUT /api/config.
+    fn prefs_providers(&mut self, ui: &mut egui::Ui) {
+        let (wide, muted) = (self.wide, self.prefs_muted());
+        let h = if wide { 28.0 } else { 44.0 };
+        self.prefs_accounts(ui, wide, muted, h);
+        self.prefs_fallback(ui, wide, muted, h);
+        self.prefs_moa(ui, wide, muted, h);
+    }
+
+    /// Accounts card: every `model.options` provider with its auth state, a key entry per provider,
+    /// and the gateway's OAuth sign-ins with device-code start/poll/submit and disconnect.
+    fn prefs_accounts(&mut self, ui: &mut egui::Ui, wide: bool, muted: Color32, h: f32) {
+        // Poll an open flow once its interval has elapsed; the poll result lands in prefs_poll.
+        let due = self
+            .prefs
+            .oauth
+            .as_ref()
+            .map(|f| f.status == "pending" && Instant::now() >= f.next)
+            .unwrap_or(false);
+        if due {
+            if let Some(f) = self.prefs.oauth.as_ref() {
+                let url = f.poll_url.clone();
+                let rx = self.rest("GET", url, None);
+                let key = (f.provider.clone(), f.session_id.clone());
+                self.prefs.pend.push((Kind::OAuthPoll(key), rx));
+                if let Some(f) = self.prefs.oauth.as_mut() {
+                    f.next = Instant::now() + Duration::from_secs(f.interval);
+                }
+            }
+        }
+        let mut refresh = false;
+        let mut save_key: Option<(String, String)> = None;
+        let mut disconnect: Option<String> = None;
+        let mut oauth_start: Option<String> = None;
+        let mut oauth_submit: Option<(String, String)> = None;
+        card(ui, wide, |ui| {
+            if self.prefs_need_conn(ui) {
+                return;
+            }
+            ui.label(
+                RichText::new("Provider accounts & OAuth")
+                    .color(muted)
+                    .size(15.0),
+            );
+            ui.horizontal(|ui| {
+                if ui
+                    .add(egui::Button::new("Refresh").min_size(egui::vec2(0.0, h)))
+                    .clicked()
+                {
+                    refresh = true;
+                }
+                if ui
+                    .add(egui::Button::new("Check API keys").min_size(egui::vec2(0.0, h)))
+                    .clicked()
+                {
+                    self.prefs_fetch_models();
+                }
+            });
+            // API-key accounts from model.options: slug, auth state, key entry, save, disconnect.
+            if let Some(m) = self.prefs.models.clone() {
+                let ok = Color32::from_rgb(90, 220, 130);
+                for p in m["providers"].as_array().into_iter().flatten() {
+                    let slug = text_of(&p["slug"]);
+                    if slug.is_empty() {
+                        continue;
+                    }
+                    let auth = p["authenticated"].as_bool() == Some(true);
+                    let editing = self.prefs.key_slug == slug;
+                    let mut draft = self.prefs.key_draft.clone();
+                    ui.add_space(3.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(if auth { "●" } else { "○" }).color(if auth {
+                            ok
+                        } else {
+                            muted
+                        }));
+                        ui.label(RichText::new(slug.clone()).monospace().size(14.0));
+                        ui.label(
+                            RichText::new(if auth { "signed in" } else { "no key" })
+                                .color(muted)
+                                .size(13.0),
+                        );
+                        if auth && ui.button("Disconnect").clicked() {
+                            disconnect = Some(slug.clone());
+                        }
+                        if !auth && !editing && ui.button("Add key").clicked() {
+                            self.prefs.key_slug = slug.clone();
+                            self.prefs.key_draft.clear();
+                        }
+                    });
+                    if editing {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut draft)
+                                .hint_text(format!(
+                                    "API key for {slug} — sent to the gateway, never kept here"
+                                ))
+                                .password(true)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !draft.trim().is_empty(),
+                                    egui::Button::new("Save key").min_size(egui::vec2(0.0, h)),
+                                )
+                                .clicked()
+                            {
+                                save_key = Some((slug.clone(), draft.trim().to_string()));
+                                self.prefs.key_slug.clear();
+                                self.prefs.key_draft.clear();
+                            }
+                            if ui.button("Cancel").clicked() {
+                                self.prefs.key_slug.clear();
+                                self.prefs.key_draft.clear();
+                            }
+                        });
+                    }
+                }
+            }
+            // OAuth sign-ins from GET /api/providers/oauth (device_code and external flows).
+            ui.add_space(6.0);
+            ui.label(RichText::new("OAuth sign-ins").color(muted).size(15.0));
+            let rows: Vec<OAuthRow> = self
+                .prefs
+                .oauth_list
+                .as_ref()
+                .map(oauth_rows)
+                .unwrap_or_default();
+            if rows.is_empty() {
+                ui.label(
+                    RichText::new("Not loaded — press Refresh.")
+                        .color(muted)
+                        .size(13.0),
+                );
+            }
+            for r in &rows {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&r.name).size(14.0));
+                    ui.label(
+                        RichText::new(if r.logged_in {
+                            format!("signed in {}", r.account)
+                        } else {
+                            "signed out".to_string()
+                        })
+                        .color(muted)
+                        .size(13.0),
+                    );
+                    if r.logged_in {
+                        if ui.button("Disconnect").clicked() {
+                            disconnect = Some(r.id.clone());
+                        }
+                    } else if ui.button("Sign in").clicked() {
+                        oauth_start = Some(r.id.clone());
+                    }
+                });
+            }
+            // The open flow: code to type, URL to open, then the gateway is polled.
+            if let Some(f) = self.prefs.oauth.clone() {
+                ui.add_space(4.0);
+                ui.group(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Signing in to {} — {}",
+                            f.provider,
+                            if f.status == "pending" { "waiting for approval" } else { f.status.as_str() }
+                        ))
+                        .size(14.0),
+                    );
+                    if !f.user_code.is_empty() {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Code").monospace());
+                            ui.label(RichText::new(&f.user_code).monospace().size(18.0));
+                        });
+                    }
+                    if !f.verify_url.is_empty()
+                        && ui.button("Open verification page").clicked()
+                    {
+                        open_link(ui.ctx(), &f.verify_url);
+                    }
+                    if f.flow == "external" {
+                        let mut code = String::new();
+                        ui.horizontal(|ui| {
+                            ui.label("Paste code");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut code)
+                                    .desired_width(200.0),
+                            );
+                            if ui
+                                .add_enabled(
+                                    !code.trim().is_empty(),
+                                    egui::Button::new("Submit").min_size(egui::vec2(0.0, h)),
+                                )
+                                .clicked()
+                            {
+                                oauth_submit = Some((f.provider.clone(), code.trim().to_string()));
+                            }
+                        });
+                    }
+                    ui.label(
+                        RichText::new("Approve it in the browser; this page polls the gateway until it closes.")
+                            .color(muted)
+                            .size(12.0),
+                    );
+                    if !f.detail.is_empty() {
+                        ui.label(RichText::new(&f.detail).color(Color32::LIGHT_RED).size(13.0));
+                    }
+                });
+            }
+            self.status_line(ui);
+        });
+        if refresh {
+            self.prefs_fetch_models();
+            let rx = self.rest("GET", "/api/providers/oauth".into(), None);
+            self.prefs.pend.push((Kind::OAuthList, rx));
+        }
+        if let Some((slug, key)) = save_key {
+            let Some(c) = self.client.clone() else {
+                self.status = "Failed: not connected".into();
+                return;
+            };
+            self.status = format!("Saving key for {slug}…");
+            self.prefs.pend.push((
+                Kind::KeySave(slug.clone()),
+                c.call("model.save_key", json!({"slug": slug, "api_key": key})),
+            ));
+        }
+        if let Some(slug) = disconnect {
+            let Some(c) = self.client.clone() else {
+                self.status = "Failed: not connected".into();
+                return;
+            };
+            self.prefs.pend.push((
+                Kind::Discard(slug.clone()),
+                c.call("model.disconnect", json!({"slug": slug})),
+            ));
+        }
+        if let Some(id) = oauth_start {
+            let rx = self.rest(
+                "POST",
+                format!("/api/providers/oauth/{}/start", id),
+                Some(json!({})),
+            );
+            self.prefs.pend.push((Kind::OAuthStart(id), rx));
+        }
+        if let Some((id, code)) = oauth_submit {
+            let session = self
+                .prefs
+                .oauth
+                .as_ref()
+                .map(|f| f.session_id.clone())
+                .unwrap_or_default();
+            let rx = self.rest(
+                "POST",
+                format!("/api/providers/oauth/{}/submit", id),
+                Some(json!({"session_id": session, "code": code})),
+            );
+            self.prefs.pend.push((Kind::OAuthSubmit(id), rx));
+        }
+    }
+
+    /// Fallback card: the `fallback_providers` chain (or the legacy `fallback_model` pair), with
+    /// add/remove/clear, saved with one PUT /api/config that replaces only that key.
+    fn prefs_fallback(&mut self, ui: &mut egui::Ui, wide: bool, muted: Color32, h: f32) {
+        let mut save = false;
+        let mut reload = false;
+        let mut remove: Option<usize> = None;
+        let mut add = false;
+        card(ui, wide, |ui| {
+            if self.prefs_need_conn(ui) {
+                return;
+            }
+            ui.label(
+                RichText::new("Fallback providers (fallback_providers)")
+                    .color(muted)
+                    .size(15.0),
+            );
+            ui.add(
+                egui::Label::new(
+                    RichText::new("Tried in order when the primary model fails; the primary is restored each turn. An empty list means no fallback.")
+                        .color(muted)
+                        .size(13.0),
+                )
+                .wrap(),
+            );
+            if self.prefs.fb.is_empty() {
+                ui.label(
+                    RichText::new("No fallback configured.")
+                        .color(muted)
+                        .size(14.0),
+                );
+            }
+            for (i, e) in self.prefs.fb.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{}.", i + 1)).monospace().size(14.0));
+                    ui.label(
+                        RichText::new(format!("{} / {}", e.provider, e.model))
+                            .monospace()
+                            .size(14.0),
+                    );
+                    if !e.base_url.is_empty() {
+                        ui.label(RichText::new("custom endpoint").color(muted).size(12.0));
+                    }
+                    if e.legacy {
+                        ui.label(
+                            RichText::new("legacy fallback_model")
+                                .color(Color32::from_rgb(255, 190, 90))
+                                .size(12.0),
+                        );
+                    }
+                    if ui.button("Remove").clicked() {
+                        remove = Some(i);
+                    }
+                });
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label("Provider");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.prefs.fb_add[0])
+                        .hint_text("openrouter")
+                        .desired_width(150.0),
+                );
+                ui.label("Model");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.prefs.fb_add[1])
+                        .hint_text("anthropic/claude-sonnet-4")
+                        .desired_width(210.0),
+                );
+                ui.label("Base URL (optional)");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.prefs.fb_add[2])
+                        .hint_text("https://…")
+                        .desired_width(190.0),
+                );
+            });
+            ui.horizontal(|ui| {
+                let ok = !self.prefs.fb_add[0].trim().is_empty()
+                    && !self.prefs.fb_add[1].trim().is_empty();
+                if ui
+                    .add_enabled(ok, egui::Button::new("Add").min_size(egui::vec2(0.0, h)))
+                    .clicked()
+                {
+                    add = true;
+                }
+                if ui
+                    .add_enabled(
+                        !self.prefs.fb.is_empty(),
+                        egui::Button::new("Clear").min_size(egui::vec2(0.0, h)),
+                    )
+                    .clicked()
+                {
+                    self.prefs.fb.clear();
+                }
+                if ui
+                    .add(egui::Button::new("Save").min_size(egui::vec2(0.0, h)))
+                    .clicked()
+                {
+                    save = true;
+                }
+                if ui
+                    .add(egui::Button::new("Reload").min_size(egui::vec2(0.0, h)))
+                    .clicked()
+                {
+                    reload = true;
+                }
+            });
+            self.status_line(ui);
+        });
+        if add {
+            self.prefs.fb.push(FbEntry {
+                provider: self.prefs.fb_add[0].trim().to_string(),
+                model: self.prefs.fb_add[1].trim().to_string(),
+                base_url: self.prefs.fb_add[2].trim().to_string(),
+                legacy: false,
+            });
+            self.prefs.fb_add = [String::new(), String::new(), String::new()];
+        }
+        if let Some(i) = remove {
+            self.prefs.fb.remove(i);
+        }
+        if save {
+            let rx = self.rest(
+                "PUT",
+                "/api/config".into(),
+                Some(fallback_body(&self.prefs.fb)),
+            );
+            self.prefs.pend.push((Kind::FbSave, rx));
+        }
+        if reload {
+            self.prefs_fetch();
+        }
+    }
+
+    /// MoA card: the presets in `moa.presets` and their aggregator/references, with "Use as
+    /// default" selecting the preset through the same model path as the Model & provider page.
+    fn prefs_moa(&mut self, ui: &mut egui::Ui, wide: bool, muted: Color32, h: f32) {
+        let mut use_preset: Option<String> = None;
+        card(ui, wide, |ui| {
+            if self.prefs_need_conn(ui) {
+                return;
+            }
+            ui.label(RichText::new("Mixture of Agents").color(muted).size(15.0));
+            let presets: Vec<(String, Value)> = self
+                .prefs
+                .full
+                .as_ref()
+                .map(moa_presets)
+                .unwrap_or_default();
+            if presets.is_empty() {
+                ui.label(
+                    RichText::new("No presets yet — add a moa.presets block in config.yaml.")
+                        .color(muted)
+                        .size(14.0),
+                );
+            }
+            for (name, p) in &presets {
+                let agg = moa_slot(&p["aggregator"]);
+                let refs = p["reference_models"]
+                    .as_array()
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(name).monospace().size(14.0));
+                    ui.label(
+                        RichText::new(format!(
+                            "aggregator {} / {}{}",
+                            agg.provider,
+                            agg.model,
+                            if agg.reasoning_effort.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" · {}", agg.reasoning_effort)
+                            }
+                        ))
+                        .color(muted)
+                        .size(13.0),
+                    );
+                    ui.label(
+                        RichText::new(format!("{refs} references"))
+                            .color(muted)
+                            .size(13.0),
+                    );
+                    if ui.button("Use as default").clicked() {
+                        use_preset = Some(name.clone());
+                    }
+                });
+            }
+            ui.add(
+                egui::Label::new(
+                    RichText::new("Selecting a preset makes --provider moa the default; /moa runs the default preset for one prompt. Custom endpoints and keys live under providers: and show in Model & provider as custom:<name>.")
+                        .color(muted)
+                        .size(12.0),
+                )
+                .wrap(),
+            );
+            self.status_line(ui);
+        });
+        if let Some(name) = use_preset {
+            self.prefs_set_model(&model_value(&name, "moa"), false);
+        }
+        let _ = h;
     }
 
     fn prefs_fetch_models(&mut self) {
@@ -1026,6 +1900,30 @@ impl HermesApp {
                     d.model.clone()
                 }
             }
+            Sec::Rules if self.prefs.rules_loaded => {
+                if self.prefs.rules.enabled {
+                    "On".into()
+                } else {
+                    "Off".into()
+                }
+            }
+            Sec::Providers => self
+                .prefs
+                .models
+                .as_ref()
+                .and_then(|m| m["providers"].as_array())
+                .map(|a| {
+                    let n = a
+                        .iter()
+                        .filter(|p| p["authenticated"].as_bool() == Some(true))
+                        .count();
+                    if n > 0 {
+                        format!("{n} signed in")
+                    } else {
+                        "No provider signed in".to_string()
+                    }
+                })
+                .unwrap_or_default(),
             Sec::Gateway => self
                 .prefs
                 .gw
@@ -1067,11 +1965,13 @@ impl HermesApp {
                                 for s in [
                                     Sec::Connection,
                                     Sec::Model,
+                                    Sec::Providers,
                                     Sec::Look,
                                     Sec::Chat,
                                     Sec::Voice,
                                     Sec::Memory,
                                     Sec::Delegation,
+                                    Sec::Rules,
                                     Sec::Notifications,
                                     Sec::Security,
                                     Sec::Gateway,
@@ -1186,9 +2086,11 @@ impl HermesApp {
                         Sec::Look,
                         Sec::Chat,
                         Sec::Model,
+                        Sec::Providers,
                         Sec::Voice,
                         Sec::Memory,
                         Sec::Delegation,
+                        Sec::Rules,
                     ],
                     vec![Sec::Advanced, Sec::Gateway],
                 ] {
@@ -1399,6 +2301,71 @@ impl HermesApp {
             let body = del_body(&self.prefs.del);
             let rx = self.rest("PUT", "/api/config".into(), Some(body));
             self.prefs.pend.push((Kind::DelSave, rx));
+        }
+        if reload {
+            self.prefs_fetch();
+        }
+    }
+
+    /// Rules router page: `rules.routing.enabled/max_chars/top_k/model`, saved with one `PUT /api/config`.
+    fn prefs_rules(&mut self, ui: &mut egui::Ui) {
+        let (wide, muted) = (self.wide, self.prefs_muted());
+        let h = if wide { 28.0 } else { 44.0 };
+        let mut save = false;
+        let mut reload = false;
+        card(ui, wide, |ui| {
+            if self.prefs_need_conn(ui) {
+                return;
+            }
+            let r = &mut self.prefs.rules;
+            ui.label(
+                RichText::new("Rules router (rules.routing.*)")
+                    .color(muted)
+                    .size(15.0),
+            );
+            ui.add(
+                egui::Label::new(
+                    RichText::new("When on, only the always-on core rules plus the top-k pool rules (inside max_chars) go into the ephemeral task context; the full SOUL stays on disk. Off sends the full SOUL and changes nothing.")
+                        .color(muted)
+                        .size(14.0),
+                )
+                .wrap(),
+            );
+            ui.checkbox(&mut r.enabled, "Route rules instead of the full SOUL");
+            ui.checkbox(
+                &mut r.model,
+                "Ask the local LittleBit seat to pick the pool",
+            );
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Max chars for the routed block");
+                ui.add(egui::DragValue::new(&mut r.max_chars).range(200..=200_000));
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Pool rules per task");
+                ui.add(egui::DragValue::new(&mut r.top_k).range(1..=100));
+            });
+            ui.add(
+                egui::Label::new(
+                    RichText::new("The gateway clamps both numbers (max_chars 200..=200_000, top_k 1..=100); the router defaults are 8192 / 12 with routing off.")
+                        .color(muted)
+                        .size(14.0),
+                )
+                .wrap(),
+            );
+            ui.horizontal(|ui| {
+                save = ui
+                    .add(egui::Button::new("Save").min_size(egui::vec2(0.0, h)))
+                    .clicked();
+                reload = ui
+                    .add(egui::Button::new("Reload").min_size(egui::vec2(0.0, h)))
+                    .clicked();
+            });
+            self.status_line(ui);
+        });
+        if save {
+            let body = rules_body(&self.prefs.rules);
+            let rx = self.rest("PUT", "/api/config".into(), Some(body));
+            self.prefs.pend.push((Kind::RuleSave, rx));
         }
         if reload {
             self.prefs_fetch();
@@ -1839,6 +2806,7 @@ impl HermesApp {
                 });
             }
             Sec::Model => self.prefs_model(ui),
+            Sec::Providers => self.prefs_providers(ui),
             Sec::Voice => {
                 card(ui, wide, |ui| {
                     if self.prefs_need_conn(ui) {
@@ -1881,6 +2849,7 @@ impl HermesApp {
             }
             Sec::Memory => self.prefs_memory(ui),
             Sec::Delegation => self.prefs_delegation(ui),
+            Sec::Rules => self.prefs_rules(ui),
             Sec::Advanced => {
                 card(ui, wide, |ui| {
                     if self.prefs_need_conn(ui) {
@@ -2376,6 +3345,147 @@ mod tests {
     }
 
     #[test]
+    fn fallback_reads_plural_and_legacy() {
+        let cfg = json!({
+            "fallback_providers": [
+                {"provider": "openrouter", "model": "anthropic/claude-sonnet-4"},
+                {"provider": "my-relay", "model": "m", "base_url": "https://relay.example/v1"}
+            ]
+        });
+        let fb = fallback_from(&cfg);
+        assert_eq!(fb.len(), 2);
+        assert_eq!(fb[0].provider, "openrouter");
+        assert_eq!(fb[0].model, "anthropic/claude-sonnet-4");
+        assert_eq!(fb[1].base_url, "https://relay.example/v1");
+        assert!(!fb[1].legacy);
+
+        let legacy =
+            json!({"fallback_model": {"provider": "anthropic", "model": "claude-sonnet-4"}});
+        let fb = fallback_from(&legacy);
+        assert_eq!(fb.len(), 1);
+        assert!(fb[0].legacy);
+        assert_eq!(fb[0].provider, "anthropic");
+
+        // The plural list wins when both are set.
+        let both = json!({
+            "fallback_providers": [{"provider": "a", "model": "b"}],
+            "fallback_model": {"provider": "c", "model": "d"}
+        });
+        assert_eq!(fallback_from(&both).len(), 1);
+        assert_eq!(fallback_from(&both)[0].provider, "a");
+    }
+
+    #[test]
+    fn fallback_body_replaces_only_the_chain() {
+        let fb = vec![
+            FbEntry {
+                provider: "openrouter".into(),
+                model: "m".into(),
+                base_url: String::new(),
+                legacy: false,
+            },
+            FbEntry {
+                provider: "relay".into(),
+                model: "m2".into(),
+                base_url: "https://r/v1".into(),
+                legacy: false,
+            },
+        ];
+        let body = fallback_body(&fb);
+        let list = body["config"]["fallback_providers"].as_array().unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["provider"], "openrouter");
+        // base_url is omitted when empty, so the gateway keeps its own default.
+        assert!(list[0].get("base_url").is_none());
+        assert_eq!(list[1]["base_url"], "https://r/v1");
+        assert!(body["config"].get("fallback_model").is_none());
+        // An empty chain clears it instead of sending a stale one.
+        let body = fallback_body(&[]);
+        assert!(body["config"]["fallback_providers"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn fallback_drops_partial_or_mistyped_rows() {
+        let cfg = json!({"fallback_providers": [
+            "nope",
+            {"provider": ""},
+            {"model": "only-model"},
+            {"provider": "ok", "model": "pair"},
+            3,
+            null
+        ]});
+        let fb = fallback_from(&cfg);
+        assert_eq!(fb.len(), 1);
+        assert_eq!(fb[0].provider, "ok");
+        assert_eq!(fb[0].model, "pair");
+        assert!(fallback_from(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn oauth_rows_and_start_poll_parse() {
+        let list = json!({"providers": [
+            {"id": "nous", "name": "Nous Portal", "status": {"logged_in": true, "account_email": "a@example.com"}},
+            {"id": "openai-codex", "name": "ChatGPT", "status": {"logged_in": false}}
+        ]});
+        let rows = oauth_rows(&list);
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].logged_in);
+        assert_eq!(rows[0].account, "a@example.com");
+        assert!(!rows[1].logged_in);
+        assert!(oauth_rows(&json!({})).is_empty());
+
+        let start = oauth_start_from(&json!({
+            "session_id": "s1",
+            "flow": "device_code",
+            "user_code": "ABCD-1234",
+            "verification_url": "https://example.com/verify",
+            "poll_interval": 5
+        }))
+        .unwrap();
+        assert_eq!(start.session_id, "s1");
+        assert_eq!(start.user_code, "ABCD-1234");
+        assert_eq!(start.interval, 5);
+        assert!(oauth_start_from(&json!({"session_id": ""})).is_none());
+
+        let (st, det) =
+            oauth_poll_from(&json!({"status": "approved", "account_email": "a@example.com"}));
+        assert_eq!(st, "approved");
+        assert!(det.is_empty());
+        let (st, det) =
+            oauth_poll_from(&json!({"status": "error", "error_message": "denied by user"}));
+        assert_eq!(st, "error");
+        assert_eq!(det, "denied by user");
+    }
+
+    #[test]
+    fn moa_presets_read_aggregator_and_references() {
+        let cfg = json!({"moa": {"presets": {
+            "zeta": {
+                "aggregator": {"provider": "openai", "model": "gpt-5"},
+                "reference_models": [
+                    {"provider": "a", "model": "m1"},
+                    {"provider": "b", "model": "m2"}
+                ]
+            },
+            "alpha": {
+                "aggregator": {"provider": "x", "model": "y"},
+                "reference_models": []
+            }
+        }}});
+        let presets = moa_presets(&cfg);
+        assert_eq!(presets.len(), 2);
+        assert_eq!(presets[0].0, "alpha"); // sorted by name
+        let (name, p) = &presets[1];
+        assert_eq!(name, "zeta");
+        assert_eq!(moa_slot(&p["aggregator"]).model, "gpt-5");
+        assert_eq!(p["reference_models"].as_array().unwrap().len(), 2);
+        assert!(moa_presets(&json!({})).is_empty());
+    }
+
+    #[test]
     fn del_defaults_when_config_is_empty() {
         assert_eq!(del_from(&json!({})), DelCfg::default());
         assert_eq!(del_from(&json!({"delegation": 7})), DelCfg::default());
@@ -2438,6 +3548,74 @@ mod tests {
             open["config"]["delegation"]["child_timeout_seconds"],
             json!(0)
         );
+    }
+
+    #[test]
+    fn rules_defaults_when_config_is_empty() {
+        assert_eq!(rules_from(&json!({})), RulesCfg::default());
+        assert_eq!(
+            rules_from(&json!({"rules": 3, "routing": 7})),
+            RulesCfg::default()
+        );
+    }
+
+    #[test]
+    fn rules_reads_real_config_keys() {
+        let r = rules_from(&json!({"rules": {"routing": {
+            "enabled": true,
+            "max_chars": 4096,
+            "top_k": 5,
+            "model": true,
+        }}}));
+        assert_eq!(
+            r,
+            RulesCfg {
+                enabled: true,
+                max_chars: 4096,
+                top_k: 5,
+                model: true,
+            }
+        );
+        // absent keys fall back to the router defaults (8192 / 12 / off / off)
+        let partial = rules_from(&json!({"rules": {"routing": {"enabled": true}}}));
+        assert_eq!(
+            (partial.max_chars, partial.top_k, partial.model),
+            (8192, 12, false)
+        );
+    }
+
+    #[test]
+    fn rules_body_roundtrips_and_clamps() {
+        let r = RulesCfg {
+            enabled: true,
+            max_chars: 4096,
+            top_k: 5,
+            model: true,
+        };
+        let body = rules_body(&r);
+        assert_eq!(
+            body["config"]["rules"]["routing"],
+            json!({"enabled": true, "max_chars": 4096, "top_k": 5, "model": true})
+        );
+        assert_eq!(rules_from(&body["config"]), r);
+        // the same bounds the router clamps to
+        let wide = rules_body(&RulesCfg {
+            max_chars: 10,
+            top_k: 0,
+            ..RulesCfg::default()
+        });
+        assert_eq!(wide["config"]["rules"]["routing"]["max_chars"], json!(200));
+        assert_eq!(wide["config"]["rules"]["routing"]["top_k"], json!(1));
+        let huge = rules_body(&RulesCfg {
+            max_chars: 999_999,
+            top_k: 1_000,
+            ..RulesCfg::default()
+        });
+        assert_eq!(
+            huge["config"]["rules"]["routing"]["max_chars"],
+            json!(200_000)
+        );
+        assert_eq!(huge["config"]["rules"]["routing"]["top_k"], json!(100));
     }
 
     #[test]
