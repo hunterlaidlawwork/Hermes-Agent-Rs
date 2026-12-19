@@ -61,12 +61,19 @@ fn main() -> eframe::Result {
         .with_min_inner_size([360.0, 560.0]);
     // Desktop window: taskbar/dock icon from assets/icon.png and a title distinct from the OG app.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
+    let desktop_icon = {
         viewport = viewport.with_title("Hermes Agent (Rust)");
-        if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
-            viewport = viewport.with_icon(icon);
+        match eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
+            Ok(icon) => {
+                viewport = viewport.with_icon(icon.clone());
+                Some(icon)
+            }
+            Err(e) => {
+                eprintln!("window icon: {e}");
+                None
+            }
         }
-    }
+    };
     let options = eframe::NativeOptions {
         viewport,
         persist_window: false,
@@ -79,6 +86,15 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Hermes Agent (Rust)",
         options,
-        Box::new(|cc| Ok(Box::new(hermes_mobile::HermesApp::new(cc)))),
+        Box::new(move |cc| {
+            // Some Linux WMs drop the build-time icon when glutin finalizes the window; re-apply
+            // it once the window exists so _NET_WM_ICON is always populated.
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if let Some(icon) = desktop_icon {
+                cc.egui_ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Icon(Some(std::sync::Arc::new(icon))));
+            }
+            Ok(Box::new(hermes_mobile::HermesApp::new(cc)))
+        }),
     )
 }
